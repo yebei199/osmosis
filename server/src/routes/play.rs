@@ -35,21 +35,49 @@ const PLAY_TIER: Tier = Tier::HIGHEST;
 
 /// `GET /play/{track_id}` —— 取一条临时直链。
 ///
-/// 桶里有无损就给对象存储的签名链接,不再找网易云(#126、#147);没有、或对象
-/// 存储此刻不可用,就向上游按「最高」现取。上游的直链带签名会过期,只在剩余
-/// 有效期还够放完整首时复用上一次拿到的那条(#139,见 [`links`])。
-/// 两条路都在响应里带上实际音质。
+/// 只为当前账号收藏的歌查归档。桶里可能还有别人的收藏或旧版留下的未听歌曲。
 pub(crate) async fn play(
     State(state): State<AppState>,
     account: Account,
     Path(track_id): Path<String>,
 ) -> Result<Json<PlaySourceDto>, Failure> {
-    if let Some(stored) =
-        archive::stored_source(&state, &track_id).await
-    {
-        return Ok(Json(stored));
+    if state.archive.is_some() {
+        let collector = {
+            let mut conn = crate::conn(&state.pool).await?;
+            server::store::liked::collector(
+                &mut conn,
+                account.id,
+                archive::NETEASE,
+                &track_id,
+            )
+            .await
+            .map_err(|err| server::error::map_error(&err))?
+        };
+        if collector == Some(account.id) {
+            if let Some(stored) =
+                archive::stored_source(&state, &track_id)
+                    .await
+            {
+                return Ok(Json(stored));
+            }
+            // 归档缺失时继续播放，并让队列补存这首红心。
+            let track = server::store::playlist::TrackRef {
+                platform: archive::NETEASE.to_owned(),
+                track_id: track_id.clone(),
+            };
+            prefetch::enqueue(&state, account.id, &[track])
+                .await;
+        }
     }
+    direct(State(state), account, Path(track_id)).await
+}
 
+/// Fetch a platform URL when the client cannot open the archived object.
+pub(crate) async fn direct(
+    State(state): State<AppState>,
+    account: Account,
+    Path(track_id): Path<String>,
+) -> Result<Json<PlaySourceDto>, Failure> {
     let level = netease::level_of(PLAY_TIER) as i32;
     let key = (account.id, track_id, level);
     if let Some(cached) =

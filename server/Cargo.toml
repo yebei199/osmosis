@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 description = "后端:与客户端共享 contract,并把 bang-dream 的 gRPC 翻译成 HTTP/JSON"
 
+# tonic::include_proto! 在 OUT_DIR 中引入生成的 Message 和 ProstCodec。
+[package.metadata.cargo-shear]
+ignored = ["prost", "tonic-prost"]
+
 [dependencies]
 contract.workspace = true
 serde.workspace = true
@@ -39,7 +43,7 @@ serde_json = "1"
 # 依赖一个跑着的 Postgres,或者养一个 `.sqlx` 离线目录跟着每次改 SQL 更新。
 # 一律用运行时的 `query_as` —— 代价是 SQL 写错要到测试才发现,
 # 而这些 SQL 每一条都有测试盖着。
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros"] }
 # 密码哈希。argon2 是当前的推荐算法,自带盐与参数编码,不必自己拼格式。
 argon2 = "0.6"
 # 会话 token 的随机字节。argon2 的 password-hash 本就经它取盐,不新增下载。
@@ -62,7 +66,7 @@ tower = { version = "0.5", default-features = false }
 governor = { version = "0.10", default-features = false, features = ["std", "quanta"] }
 # 听过的歌存进 RustFS(#126,见 `objects`)。只要它签名的那一半:HTTP 仍走上面
 # 那份 reqwest,xml 与 full 两组特性管的是列桶、批删这些用不上的动作。
-rusty-s3 = { version = "0.11", default-features = false, features = ["rustcrypto"] }
+rusty-s3 = { version = "0.12", default-features = false, features = ["rustcrypto"] }
 
 [build-dependencies]
 tonic-prost-build.workspace = true

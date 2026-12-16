@@ -130,6 +130,7 @@ pub fn play_source_to_dto(
     source: proto::PlaySource,
 ) -> PlaySourceDto {
     PlaySourceDto {
+        archived: false,
         quality: Some(
             crate::quality::netease::quality_of(&source)
                 .to_dto(),

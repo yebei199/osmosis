@@ -25,7 +25,6 @@ use super::for_account;
 use super::likes::PageQuery;
 use crate::routes::catalog::radio::spawn_top_up;
 use crate::routes::catalog::search::remember_details;
-use crate::routes::play::archive;
 use crate::{AppState, conn, fail};
 
 /// 「最近播放」默认给多少首。
@@ -53,8 +52,6 @@ pub(crate) async fn record_play(
         .map_err(|err| error::map_error(&err))?;
 
     // 起播不算听过:电台与日推的「已听过」等补记听了多久时再判(见 `server::heard`)。
-    // 声音已经出来了,这首值得存:后台去,不等它(#126)
-    archive::spawn_keep(&state, account, track);
 
     Ok(Json(PlayedAckDto { id }))
 }

@@ -81,6 +81,24 @@ impl TempBus {
             address: address.trim().to_owned(),
         }
     }
+
+    fn publish(
+        &self,
+    ) -> (Mpris, mpsc::Receiver<ui::MediaCommand>) {
+        let (hooks, commands) = recording_hooks();
+        let mpris = serve(Some(&self.address), hooks)
+            .expect("接不上临时总线");
+        mpris.publish(&now_playing());
+        (mpris, commands)
+    }
+    async fn client(&self) -> zbus::Connection {
+        zbus::connection::Builder::address(
+            self.address.as_str(),
+        )
+        .build()
+        .await
+        .unwrap()
+    }
 }
 
 impl Drop for TempBus {
@@ -90,6 +108,19 @@ impl Drop for TempBus {
     }
 }
 
+async fn player_proxy(
+    client: &zbus::Connection,
+) -> zbus::Proxy<'static> {
+    zbus::Proxy::new(
+        client,
+        BUS_NAME,
+        OBJECT_PATH,
+        PLAYER_IFACE,
+    )
+    .await
+    .unwrap()
+}
+
 /// 总线上真的能看见这个播放器。
 ///
 /// 前面几条测的都是「我们打算说什么」,这条测「说出去之后对面听到了什么」——
@@ -97,69 +128,60 @@ impl Drop for TempBus {
 #[test]
 fn a_real_bus_sees_the_player() {
     let bus = TempBus::start();
-    let (hooks, _commands) = recording_hooks();
+    let (_mpris, _commands) = bus.publish();
 
-    let mpris = serve(Some(&bus.address), hooks)
-        .expect("接不上临时总线");
-    mpris.publish(&now_playing());
+    async_io::block_on(async {
+        let client = bus.client().await;
 
-    let client =
-        zbus::blocking::connection::Builder::address(
-            bus.address.as_str(),
-        )
-        .unwrap()
-        .build()
-        .unwrap();
-
-    let dbus = zbus::blocking::fdo::DBusProxy::new(&client)
-        .unwrap();
-    assert!(
-        dbus.name_has_owner(BUS_NAME.try_into().unwrap())
+        let dbus = zbus::fdo::DBusProxy::new(&client)
+            .await
+            .unwrap();
+        assert!(
+            dbus.name_has_owner(
+                BUS_NAME.try_into().unwrap()
+            )
+            .await
             .unwrap(),
-        "名字没占上,外壳扫不到"
-    );
+            "名字没占上,外壳扫不到"
+        );
 
-    let xml =
-        zbus::blocking::fdo::IntrospectableProxy::builder(
+        let xml = zbus::fdo::IntrospectableProxy::builder(
             &client,
         )
         .destination(BUS_NAME)
-        .unwrap()
         .path(OBJECT_PATH)
-        .unwrap()
         .build()
+        .await
         .unwrap()
         .introspect()
+        .await
         .unwrap();
-    assert!(xml.contains(PLAYER_IFACE));
-    assert!(xml.contains("\"org.mpris.MediaPlayer2\""));
+        assert!(xml.contains(PLAYER_IFACE));
+        assert!(xml.contains("\"org.mpris.MediaPlayer2\""));
 
-    let player = zbus::blocking::Proxy::new(
-        &client,
-        BUS_NAME,
-        OBJECT_PATH,
-        PLAYER_IFACE,
-    )
-    .unwrap();
+        let player = player_proxy(&client).await;
 
-    let status: String =
-        player.get_property("PlaybackStatus").unwrap();
-    assert_eq!(status, "Playing");
+        let status: String = player
+            .get_property("PlaybackStatus")
+            .await
+            .unwrap();
+        assert_eq!(status, "Playing");
 
-    let meta: HashMap<String, OwnedValue> =
-        player.get_property("Metadata").unwrap();
-    assert_eq!(
-        String::try_from(
-            meta["xesam:title"].try_clone().unwrap()
-        )
-        .unwrap(),
-        "尼古喵喵"
-    );
+        let meta: HashMap<String, OwnedVariant> =
+            player.get_property("Metadata").await.unwrap();
+        assert_eq!(
+            String::try_from(
+                meta["xesam:title"].try_clone().unwrap()
+            )
+            .unwrap(),
+            "尼古喵喵"
+        );
 
-    // 位置由 hooks 给,不由这里记 —— 恒 7 秒,换算成微秒。
-    let position: i64 =
-        player.get_property("Position").unwrap();
-    assert_eq!(position, 7_000_000);
+        // 位置由 hooks 给,不由这里记 —— 恒 7 秒,换算成微秒。
+        let position: i64 =
+            player.get_property("Position").await.unwrap();
+        assert_eq!(position, 7_000_000);
+    });
 }
 
 /// bar 上按的键落到命令通道里。
@@ -169,46 +191,36 @@ fn a_real_bus_sees_the_player() {
 #[test]
 fn a_bar_button_reaches_the_command_sink() {
     let bus = TempBus::start();
-    let (hooks, commands) = recording_hooks();
+    let (_mpris, commands) = bus.publish();
 
-    let mpris = serve(Some(&bus.address), hooks)
-        .expect("接不上临时总线");
-    mpris.publish(&now_playing());
+    async_io::block_on(async {
+        let client = bus.client().await;
+        let player = player_proxy(&client).await;
 
-    let client =
-        zbus::blocking::connection::Builder::address(
-            bus.address.as_str(),
-        )
-        .unwrap()
-        .build()
-        .unwrap();
-    let player = zbus::blocking::Proxy::new(
-        &client,
-        BUS_NAME,
-        OBJECT_PATH,
-        PLAYER_IFACE,
-    )
-    .unwrap();
+        player.call::<_, _, ()>("Next", &()).await.unwrap();
+        assert_eq!(
+            commands.recv().unwrap(),
+            ui::MediaCommand::Next
+        );
 
-    player.call::<_, _, ()>("Next", &()).unwrap();
-    assert_eq!(
-        commands.recv().unwrap(),
-        ui::MediaCommand::Next
-    );
+        // 相对跳转的单位换算也要过这条真路径:MPRIS 给微秒,seam 收毫秒。
+        player
+            .call::<_, _, ()>("Seek", &(10_000_000i64,))
+            .await
+            .unwrap();
+        assert_eq!(
+            commands.recv().unwrap(),
+            ui::MediaCommand::SeekBy(10_000)
+        );
 
-    // 相对跳转的单位换算也要过这条真路径:MPRIS 给微秒,seam 收毫秒。
-    player
-        .call::<_, _, ()>("Seek", &(10_000_000i64,))
-        .unwrap();
-    assert_eq!(
-        commands.recv().unwrap(),
-        ui::MediaCommand::SeekBy(10_000)
-    );
-
-    // 循环键写的是 LoopStatus 属性,方言在这一端翻:Playlist = 列表循环。
-    player.set_property("LoopStatus", "Playlist").unwrap();
-    assert_eq!(
-        commands.recv().unwrap(),
-        ui::MediaCommand::SetLoop(ui::LoopMode::All)
-    );
+        // 循环键写的是 LoopStatus 属性,方言在这一端翻:Playlist = 列表循环。
+        player
+            .set_property("LoopStatus", "Playlist")
+            .await
+            .unwrap();
+        assert_eq!(
+            commands.recv().unwrap(),
+            ui::MediaCommand::SetLoop(ui::LoopMode::All)
+        );
+    });
 }

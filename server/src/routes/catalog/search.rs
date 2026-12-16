@@ -26,7 +26,6 @@ use server::store::playlist::TrackRef;
 
 use super::radio::split_heard;
 use crate::routes::library::for_account;
-use crate::routes::play::prefetch;
 use crate::{AppState, conn, fail};
 
 /// 搜索默认返回条数。
@@ -255,7 +254,7 @@ async fn daily_list(
     split_heard(state, account_id, entries).await
 }
 
-/// 今天这批还没取就向平台要,屏蔽的直接丢,其余记进累积的日推并排预取。
+/// 今天这批还没取就向平台要,屏蔽的直接丢,其余记进累积的日推。
 pub(crate) async fn refresh_daily(
     state: &AppState,
     account: &Account,
@@ -311,15 +310,6 @@ pub(crate) async fn refresh_daily(
             .await
             .map_err(|err| error::map_error(&err))?;
     }
-    let fresh = daily_list(state, account.id).await?.tracks;
-    let unheard: Vec<TrackRef> = fresh
-        .iter()
-        .map(|track| TrackRef {
-            platform: track.platform.clone(),
-            track_id: track.id.clone(),
-        })
-        .collect();
-    prefetch::enqueue(state, account.id, &unheard).await;
     Ok(())
 }
 

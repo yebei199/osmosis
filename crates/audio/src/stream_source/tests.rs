@@ -8,7 +8,7 @@ use super::*;
 /// 假装跳了的话进度条会跳走,而声音还在原地 —— 两个说法对不上。
 #[test]
 fn a_channel_without_a_decoder_cannot_be_seeked() {
-    let (_tx, rx) = mpsc::channel::<Sample>();
+    let (_tx, rx) = async_channel::bounded(4);
     let mut source = ChannelSource::new(rx);
 
     let err = source
@@ -53,9 +53,9 @@ fn the_seek_state_reports_while_it_is_fetching() {
 /// 通道里的采样原样播出。
 #[test]
 fn channel_source_yields_what_was_sent() {
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = async_channel::bounded(4);
     for sample in [0.1, -0.2, 0.3] {
-        tx.send(sample).expect("发不进通道");
+        tx.try_send(sample).expect("发不进通道");
     }
     drop(tx);
 
@@ -71,8 +71,8 @@ fn channel_source_yields_what_was_sent() {
 /// 于是一次几十毫秒的网络抖动会让这一首**永久**没声,而连接一切正常。
 #[test]
 fn channel_source_fills_underrun_with_silence() {
-    let (tx, rx) = mpsc::channel();
-    tx.send(0.5).expect("发不进通道");
+    let (tx, rx) = async_channel::bounded(4);
+    tx.try_send(0.5).expect("发不进通道");
     // 发送端还活着,只是暂时没有新数据 —— 正是抖动时的样子。
 
     let mut source = ChannelSource::new(rx);
@@ -86,10 +86,41 @@ fn channel_source_fills_underrun_with_silence() {
     assert_eq!(source.next(), Some(0.0));
 }
 
+#[test]
+fn starvation_refills_without_losing_the_tail() {
+    use crate::sync::{
+        Feed,
+        Pulled::{End, Sample, Starved},
+    };
+
+    let (tx, rx) = async_channel::bounded(3);
+    let mut source = ChannelSource::new(rx);
+    assert_eq!(source.pull(), Starved);
+    tx.try_send(0.1).expect("起播");
+    assert_eq!(source.pull(), Sample(0.1));
+
+    assert_eq!(source.pull(), Starved);
+    for sample in [0.2, 0.3] {
+        tx.try_send(sample).expect("重填");
+        assert_eq!(source.pull(), Starved);
+    }
+    tx.try_send(0.4).expect("装满");
+    for sample in [0.2, 0.3, 0.4] {
+        assert_eq!(source.pull(), Sample(sample));
+    }
+
+    assert_eq!(source.pull(), Starved);
+    tx.try_send(0.5).expect("曲尾");
+    assert_eq!(source.pull(), Starved);
+    drop(tx);
+    assert_eq!(source.pull(), Sample(0.5));
+    assert_eq!(source.pull(), End);
+}
+
 /// 发送端关闭才是真的结束。
 #[test]
 fn channel_source_ends_when_channel_closes() {
-    let (tx, rx) = mpsc::channel::<Sample>();
+    let (tx, rx) = async_channel::bounded(4);
     drop(tx);
 
     let mut source = ChannelSource::new(rx);
@@ -159,7 +190,7 @@ fn seeking_as_a_feed_does_not_wait_for_the_verdict() {
     assert!(source.seek_state().is_seeking());
     assert!(pull_until(&mut source, 3.0).is_some());
 
-    let (_tx, rx) = mpsc::channel::<Sample>();
+    let (_tx, rx) = async_channel::bounded(4);
     let err = Feed::seek(
         &mut ChannelSource::new(rx),
         Duration::from_secs(3),
@@ -172,7 +203,7 @@ fn seeking_as_a_feed_does_not_wait_for_the_verdict() {
 #[test]
 fn the_level_is_reported_only_once_the_buffer_has_filled() {
     use crate::sync::Feed;
-    let (_tx, rx) = mpsc::channel::<Sample>();
+    let (_tx, rx) = async_channel::bounded(4);
     assert_eq!(
         ChannelSource::new(rx).level(),
         None,

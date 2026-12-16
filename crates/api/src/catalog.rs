@@ -87,6 +87,17 @@ pub async fn play_source(
     platform::get_json(play_url(track_id)).await
 }
 
+/// Request a direct platform URL when an archived copy fails to open.
+pub async fn direct_source(
+    track_id: &str,
+) -> Result<PlaySourceDto, ApiError> {
+    platform::get_json(format!(
+        "{}/direct",
+        play_url(track_id)
+    ))
+    .await
+}
+
 /// 本地缓存里的日推,连同它是哪一天的。推荐隔天就是另一批,不认日子的话
 /// 每天第一次进来先摆的都是昨天那份。旧版存的裸列表解不出来,当没有。
 #[derive(serde::Serialize, serde::Deserialize)]

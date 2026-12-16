@@ -10,7 +10,6 @@ use slint::{
     ComponentHandle, LogicalPosition, ModelRc, VecModel,
 };
 use ui::Player;
-use ui::Session;
 use ui::Shell;
 use ui::Viz;
 use ui::{LyricRow, MainWindow};
@@ -19,13 +18,7 @@ use ui::{LyricRow, MainWindow};
 ///
 /// 登录页盖住整个窗口,它的表单控件会吃掉落在下面的指针事件,所以先登录。
 fn play_window() -> MainWindow {
-    testing::init_no_event_loop();
-    let ui = MainWindow::new().expect("建不出主窗口");
-    ui.window()
-        .set_size(slint::LogicalSize::new(400.0, 800.0));
-    ui.global::<Session>().set_logged_in(true);
-    ui.global::<Shell>().set_play_page_open(true);
-    ui.global::<Player>().set_has_track(true);
+    let ui = super::playback_window(400.0, 800.0, true);
     ui.global::<Viz>().set_now_title("歌词测试曲".into());
     ui.global::<Viz>().set_lyric_line("当前这一行".into());
     ui

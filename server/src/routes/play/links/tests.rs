@@ -31,6 +31,7 @@ fn upstream(
 
 fn dto(url: &str) -> PlaySourceDto {
     PlaySourceDto {
+        archived: false,
         url: url.to_owned(),
         format: "mp3".to_owned(),
         bit_rate: 320_000,

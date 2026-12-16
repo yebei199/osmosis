@@ -3,10 +3,12 @@
 //! rodio 是「拉」(声卡回调向源要采样),而取字节可能卡在网络上。中间隔一条通道,
 //! 解码线程什么时候给,回调就什么时候有 —— 两者的落差正是本模块存在的理由。
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::mpsc;
 use std::time::Duration;
 
+use async_channel::{
+    Receiver, Sender, TryRecvError, TrySendError,
+};
 use rodio::source::SeekError;
 use rodio::{ChannelCount, Sample, SampleRate, Source};
 
@@ -30,10 +32,10 @@ const SILENCE_BURST: usize = 64;
 ///
 /// 够盖住常见的网络抖动,而 48 万个 `f32` 不到 2MB —— 比起一首无损几十兆,
 /// 这点内存不值得省。
-pub const BUFFER_SAMPLES: usize = OUTPUT_SAMPLE_RATE
-    as usize
-    * OUTPUT_CHANNELS as usize
-    * 5;
+pub const BUFFER_SAMPLES: usize =
+    SAMPLES_PER_SECOND as usize * 5;
+const SAMPLES_PER_SECOND: u64 =
+    OUTPUT_SAMPLE_RATE as u64 * OUTPUT_CHANNELS as u64;
 
 /// 一次跳转请求:跳到哪、跳完之后往**哪条新通道**送采样、裁决往哪儿回。
 ///
@@ -44,7 +46,7 @@ pub const BUFFER_SAMPLES: usize = OUTPUT_SAMPLE_RATE
 /// 裁决通道见 [`SEEK_VERDICT_WINDOW`]。
 pub(crate) type SeekRequest = (
     Duration,
-    mpsc::SyncSender<Sample>,
+    Sender<Sample>,
     mpsc::Sender<Result<(), SeekError>>,
 );
 
@@ -80,7 +82,7 @@ const SEEK_RETRY_BACKOFF: Duration = Duration::from_secs(1);
 /// 解码器要采样的,而流式解码器读到没下完的位置会阻塞 —— 于是一次网络抖动
 /// 就卡在回调里,设备欠载。中间垫一层线程 + 有界通道之后,抖动落在解码线程
 /// 上(它等就是了),回调那头照常有存货;真等空了拿到的是静音,声音有个缺口
-/// 但节奏没断,数据回来接着放。
+/// 但节奏没断,重新攒满缓冲后接着放。
 ///
 /// **必须在 [`crate::pcm::normalize`] 之后调用**:[`ChannelSource`] 对外
 /// 声称的是 48kHz 立体声,喂进来的采样格式不对,放出来就是变调变速的。
@@ -105,12 +107,10 @@ pub fn buffered_with<S>(
 where
     S: Source + Send + 'static,
 {
-    let (mut tx, rx) = mpsc::sync_channel(capacity);
+    let (mut tx, rx) = async_channel::bounded(capacity);
     let (seek, requests) = mpsc::channel::<SeekRequest>();
     let state = SeekState::default();
     let reported = state.clone();
-    let level = Arc::new(AtomicUsize::new(0));
-    let filled = level.clone();
 
     std::thread::spawn(move || {
         // 这一帧里已经取走了几个采样。跳转要从帧边界上起跳，见 [`apply_seek`]。
@@ -135,7 +135,6 @@ where
                 (phase + 1) % usize::from(OUTPUT_CHANNELS);
             // 缓冲满了就在这儿等 —— 背压落在这条线程上,不落在声卡回调上。
             if push(&tx, sample) {
-                filled.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
 
@@ -155,15 +154,7 @@ where
         }
     });
 
-    ChannelSource {
-        samples: rx,
-        silence: 0,
-        capacity,
-        seek,
-        state,
-        level,
-        primed: std::cell::Cell::new(false),
-    }
+    ChannelSource::from_decoder(rx, seek, state)
 }
 
 /// 缓冲满时解码线程隔多久再试一次。满着的缓冲有 5 秒存货，回调 2ms 只取走一百来帧。
@@ -171,30 +162,34 @@ const FULL_RETRY: Duration = Duration::from_millis(2);
 
 /// 送一个采样进通道，满了就睡一会儿再试。接收端没了(换通道、换歌)返回假。
 ///
-/// 不用阻塞的 `send`:发送端停在通道上时，接收端每取一个采样都要去叫醒它，std 的通道叫醒
-/// 那一步要拿一把互斥锁(`SyncWaker::notify`)。取采样的是实时的送声线程，它不该和解码线程
-/// 抢锁(#192)。缓冲平时就是满的，所以这正是常态。
-fn push(
-    tx: &mpsc::SyncSender<Sample>,
-    mut sample: Sample,
-) -> bool {
+/// 两端都只用非阻塞操作。发送端若在通道上等空位，实时送声线程取样时
+/// 就得负责唤醒它，可能和解码线程抢锁(#192)。
+fn push(tx: &Sender<Sample>, mut sample: Sample) -> bool {
     loop {
         match tx.try_send(sample) {
             Ok(()) => return true,
-            Err(mpsc::TrySendError::Full(back)) => {
+            Err(TrySendError::Full(back)) => {
                 sample = back;
                 std::thread::sleep(FULL_RETRY);
             }
-            Err(mpsc::TrySendError::Disconnected(_)) => {
+            Err(TrySendError::Closed(_)) => {
                 return false;
             }
         }
     }
 }
 
+/// 起播和跳转等首个采样即可。播空后若每来一包就恢复，慢连接会把歌切成
+/// 几百毫秒一段。等解码缓冲重新装满再播，解码结束则直接放完尾巴。
+enum Playback {
+    Starting,
+    Playing,
+    Refilling,
+}
+
 /// 把一条采样通道当作音频源。
 pub struct ChannelSource {
-    samples: mpsc::Receiver<Sample>,
+    samples: Receiver<Sample>,
     /// 还欠多少个静音采样。
     silence: usize,
     /// 换通道时新通道开多大。与原来那条一样,不然跳一次缓冲就缩水一次。
@@ -202,31 +197,75 @@ pub struct ChannelSource {
     /// 把跳转请求送去解码线程。解码线程收工之后这条通道就断了。
     seek: mpsc::Sender<SeekRequest>,
     state: SeekState,
-    /// 通道里此刻有几个采样(解码线程送进一个加一，这头取走一个减一)。观测用(#192):
-    /// 容量 5 秒不等于存着 5 秒。
-    level: Arc<AtomicUsize>,
+    playback: Playback,
+    health: crate::StreamHealth,
+    played_samples: u64,
     /// 这条通道装满过没有。起播预填那一段的存量不算低水位，装满之后才开始报。
     primed: std::cell::Cell<bool>,
 }
 
 impl ChannelSource {
+    fn from_decoder(
+        samples: Receiver<Sample>,
+        seek: mpsc::Sender<SeekRequest>,
+        state: SeekState,
+    ) -> Self {
+        Self {
+            capacity: samples
+                .capacity()
+                .expect("采样通道必须有界"),
+            samples,
+            silence: 0,
+            seek,
+            state,
+            playback: Playback::Starting,
+            health: crate::StreamHealth::default(),
+            played_samples: 0,
+            primed: std::cell::Cell::new(false),
+        }
+    }
+
     /// 直接从一条通道建,背后没有解码线程。测试用它单独验通道这一侧的行为。
     #[cfg(test)]
-    pub(crate) fn new(
-        samples: mpsc::Receiver<Sample>,
-    ) -> Self {
+    pub(crate) fn new(samples: Receiver<Sample>) -> Self {
         // 接收端当场丢掉,于是 `try_seek` 里那次 send 必然失败 ——
         // 「没有可跳的东西」因此是如实报错,不是靠一个额外的标志位记着。
         let (seek, _) = mpsc::channel();
-        Self {
+        Self::from_decoder(
             samples,
-            silence: 0,
-            capacity: 0,
             seek,
-            state: SeekState::default(),
-            level: Arc::default(),
-            primed: std::cell::Cell::new(false),
+            SeekState::default(),
+        )
+    }
+
+    /// Keep playback paused until the remaining download can keep up.
+    pub fn with_download(
+        mut self,
+        health: crate::StreamHealth,
+    ) -> Self {
+        self.health = health;
+        self
+    }
+
+    fn needs_buffer(&self) -> bool {
+        if matches!(self.playback, Playback::Playing)
+            || self.samples.is_closed()
+        {
+            return false;
         }
+        if matches!(self.playback, Playback::Refilling)
+            && !self.samples.is_full()
+        {
+            return true;
+        }
+        let elapsed_ms =
+            self.played_samples.saturating_mul(1000)
+                / SAMPLES_PER_SECOND;
+        self.health.needs_more(
+            self.health
+                .duration_ms()
+                .saturating_sub(elapsed_ms),
+        )
     }
 
     /// 跳转进行到哪一步了。界面每秒问一次,据此显示「缓冲中」与失败原因。
@@ -246,19 +285,14 @@ impl Iterator for ChannelSource {
             return Some(0.0);
         }
 
-        match self.samples.try_recv() {
-            Ok(sample) => {
-                self.taken();
-                Some(sample)
-            }
-            // 暂时没数据:发送端还在,只是网络抖了一下。给静音,**绝不返回 None** ——
-            // 那对 rodio 就是"放完了",它会丢掉这个源,之后再来的包全打水漂。
-            Err(mpsc::TryRecvError::Empty) => {
+        use crate::sync::{Feed, Pulled};
+        match self.pull() {
+            Pulled::Sample(sample) => Some(sample),
+            Pulled::Starved => {
                 self.silence = SILENCE_BURST - 1;
                 Some(0.0)
             }
-            // 发送端没了,这才是真的结束。
-            Err(mpsc::TryRecvError::Disconnected) => None,
+            Pulled::End => None,
         }
     }
 }
@@ -310,16 +344,6 @@ impl Source for ChannelSource {
 }
 
 impl ChannelSource {
-    /// 从通道里取走了一个采样。
-    fn taken(&self) {
-        // 换通道之后旧计数清了零，可能比实际少;别减成溢出
-        let _ = self.level.try_update(
-            Ordering::Relaxed,
-            Ordering::Relaxed,
-            |n| Some(n.saturating_sub(1)),
-        );
-    }
-
     /// 把跳转送去解码线程，换上新通道，交回等裁决的那一头。送不进去就当场报错。
     fn send_seek(
         &mut self,
@@ -328,7 +352,8 @@ impl ChannelSource {
         mpsc::Receiver<Result<(), SeekError>>,
         SeekError,
     > {
-        let (tx, rx) = mpsc::sync_channel(self.capacity);
+        let (tx, rx) =
+            async_channel::bounded(self.capacity);
         let (verdict, answer) = mpsc::channel();
         // 送不进去 = 那一头的解码线程已经收工了(或者从来没有)。
         // 这是唯一如实的答复:假装跳了的话进度条会跳走而声音留在原地。
@@ -339,11 +364,13 @@ impl ChannelSource {
         }
 
         self.state.begin();
+        self.played_samples = (pos.as_secs_f64()
+            * SAMPLES_PER_SECOND as f64)
+            as u64;
         // 旧通道连同里面的存货一起作废，新通道从预填重新算起
-        self.level.store(0, Ordering::Relaxed);
+        self.playback = Playback::Starting;
         self.primed.set(false);
-        // 先换通道再等裁决:解码线程多半正卡在旧通道的 `send` 上,把旧接收端
-        // 丢掉才是叫醒它的那一下,不然这一等必然走到超时。
+        // 先丢掉旧接收端，解码线程才能退出满缓冲重试，处理跳转。
         self.samples = rx;
         // 欠着的静音跟着旧通道一起作废,不然跳完还要先补完它
         self.silence = 0;
@@ -358,15 +385,35 @@ impl ChannelSource {
 impl crate::sync::Feed for ChannelSource {
     fn pull(&mut self) -> crate::sync::Pulled {
         use crate::sync::Pulled;
+        if self.needs_buffer() {
+            self.health.buffering(true);
+            return Pulled::Starved;
+        }
         match self.samples.try_recv() {
             Ok(sample) => {
-                self.taken();
+                if !matches!(
+                    self.playback,
+                    Playback::Playing
+                ) {
+                    self.health.buffering(false);
+                    self.playback = Playback::Playing;
+                }
+                self.played_samples =
+                    self.played_samples.saturating_add(1);
                 Pulled::Sample(sample)
             }
-            Err(mpsc::TryRecvError::Empty) => {
+            Err(TryRecvError::Empty) => {
+                if matches!(
+                    self.playback,
+                    Playback::Playing
+                ) {
+                    self.playback = Playback::Refilling;
+                    self.health.buffering(true);
+                }
                 Pulled::Starved
             }
-            Err(mpsc::TryRecvError::Disconnected) => {
+            Err(TryRecvError::Closed) => {
+                self.health.buffering(false);
                 Pulled::End
             }
         }
@@ -401,11 +448,9 @@ impl crate::sync::Feed for ChannelSource {
 
     /// 缓冲装满过之后才报(九成算满：回调一直在取，正好装满的那一刻不一定碰得上)。
     fn level(&self) -> Option<usize> {
-        let level = self.level.load(Ordering::Relaxed);
+        let level = self.samples.len();
         if !self.primed.get() {
-            if self.capacity == 0
-                || level < self.capacity / 10 * 9
-            {
+            if level < self.capacity * 9 / 10 {
                 return None;
             }
             self.primed.set(true);

@@ -1,5 +1,5 @@
-//! 存进对象存储:存、不重复存、试听不存、给不出无损存最高可得并在有了无损时换掉、`/played` 真的会排进队列;
-//! 再播时从对象存储交付,它出岔子时退回网易云;清理规则见 ADR 0037。
+//! 存进对象存储:存、不重复存、试听不存、给不出无损存最高可得并在有了无损时换掉、`/played` 不触发归档。
+//! 红心优先使用归档，其他歌曲直连网易云;清理规则见 ADR 0037。
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -149,7 +149,7 @@ async fn row(
 
 /// 存进去的是上游的原始字节与格式,键按「曲目/档位.格式」,账目记着字节数。
 #[tokio::test]
-async fn a_played_track_is_stored_as_is() {
+async fn an_archived_track_is_stored_as_is() {
     let f = fixture("ar_store", false).await;
     let id = testing::track_id("ar_store", 1);
 
@@ -210,6 +210,7 @@ async fn a_stored_flac_records_depth_and_rate() {
         (stored.bits_per_sample, stored.sample_rate),
         (Some(24), Some(96_000))
     );
+    like(&f, &id).await;
     let quality = crate::routes::play::play(
         State(f.state.clone()),
         f.account.clone(),
@@ -258,6 +259,7 @@ async fn a_lossy_source_is_stored_as_the_best_available() {
         ("high", key.as_str())
     );
 
+    like(&f, &id).await;
     let mut tx = f.state.pool.begin().await.unwrap();
     super::sweep(&mut tx, f.objects.as_ref())
         .await
@@ -378,9 +380,9 @@ async fn a_trial_clip_is_not_stored() {
     assert_eq!(row(&f.state, &id).await, None);
 }
 
-/// `/played` 照常给行 id,并在后台把没存过的这首排进预取队列(#147)。
+/// 播放上报不触发归档。
 #[tokio::test]
-async fn reporting_a_play_queues_the_track() {
+async fn reporting_a_play_does_not_queue_the_track() {
     let f = fixture("ar_played", false).await;
     let id = testing::track_id("ar_played", 1);
 
@@ -396,28 +398,7 @@ async fn reporting_a_play_queues_the_track() {
     .expect("起播上报应当成功");
     assert!(ack.0.id > 0);
 
-    let deadline = tokio::time::Instant::now()
-        + std::time::Duration::from_secs(5);
-    loop {
-        let owner: Option<i64> = sqlx::query_scalar(
-            "SELECT account_id FROM prefetch_jobs WHERE track_id = $1",
-        )
-        .bind(&id)
-        .fetch_optional(&f.state.pool)
-        .await
-        .expect("查队列失败");
-        if owner == Some(f.account.id) {
-            break;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "五秒内没排进队列"
-        );
-        tokio::time::sleep(
-            std::time::Duration::from_millis(20),
-        )
-        .await;
-    }
+    assert_eq!(job_state(&f, &id).await, None);
 }
 
 /// 上游给不出源:什么都不存,也不 panic —— 用户那边照样在听。
@@ -480,6 +461,12 @@ impl server::objects::Objects for Unreachable {
     }
 }
 
+async fn like(f: &Fixture, id: &str) {
+    let mut conn =
+        f.state.pool.acquire().await.expect("测试连接");
+    retention::liked_by(&mut conn, &f.account, id).await;
+}
+
 /// `/play` 这首时交出的链接。
 async fn play_url(
     state: &AppState,
@@ -497,11 +484,12 @@ async fn play_url(
     .url
 }
 
-/// 存过的歌从对象存储交付,不找上游 —— 上游此刻连不上也照样放得出来。
+/// 上游不可用时从对象存储交付。
 #[tokio::test]
 async fn a_stored_track_plays_from_the_store() {
     let f = fixture("ar_serve", false).await;
     let id = testing::track_id("ar_serve", 1);
+    like(&f, &id).await;
     let _ =
         store_track(&f.state, &f.account, &netease(&id))
             .await;
@@ -522,6 +510,7 @@ async fn a_stored_track_plays_from_the_store() {
     assert_eq!(
         source,
         contract::PlaySourceDto {
+            archived: true,
             url: format!(
                 "memory://tracks/{id}/lossless.flac"
             ),
@@ -539,6 +528,32 @@ async fn a_stored_track_plays_from_the_store() {
     );
 }
 
+#[tokio::test]
+async fn only_the_collector_gets_the_archived_url() {
+    let f = fixture("ar_direct", false).await;
+    let id = testing::track_id("ar_direct", 1);
+    store_track(&f.state, &f.account, &netease(&id))
+        .await
+        .expect("归档成功");
+    like(&f, &id).await;
+    let url = play_url(&f.state, &f.account, &id).await;
+    assert!(url.starts_with("memory://"), "{url}");
+    let direct = crate::routes::play::direct(
+        State(f.state.clone()),
+        f.account.clone(),
+        axum::extract::Path(id.clone()),
+    )
+    .await
+    .expect("红心归档打不开时可以直连")
+    .0;
+    assert!(!direct.archived);
+    let other =
+        testing::fresh_account(&f.state.pool, "ar_other")
+            .await;
+    let url = play_url(&f.state, &other, &id).await;
+    assert!(url.starts_with("http://127.0.0.1:"), "{url}");
+}
+
 /// 没存过的歌照旧拿网易云的直链。
 #[tokio::test]
 async fn an_unstored_track_plays_from_upstream() {
@@ -550,7 +565,7 @@ async fn an_unstored_track_plays_from_upstream() {
     assert!(url.starts_with("http://127.0.0.1:"), "{url}");
 }
 
-/// 账上有、桶里没有:退回网易云,并把那一行删掉,好让下一次 `/played` 重新存。
+/// 账上有、桶里没有:退回网易云,并把那一行删掉,重新排队补存。
 #[tokio::test]
 async fn a_lost_object_falls_back_and_forgets_the_row() {
     let f = fixture("ar_lost", false).await;
@@ -558,11 +573,16 @@ async fn a_lost_object_falls_back_and_forgets_the_row() {
     let _ =
         store_track(&f.state, &f.account, &netease(&id))
             .await;
+    like(&f, &id).await;
     f.objects.lose(&format!("tracks/{id}/lossless.flac"));
 
     let url = play_url(&f.state, &f.account, &id).await;
 
     assert!(url.starts_with("http://127.0.0.1:"), "{url}");
+    assert_eq!(
+        job_state(&f, &id).await.as_deref(),
+        Some("queued")
+    );
     assert_eq!(row(&f.state, &id).await, None);
 }
 
@@ -572,6 +592,7 @@ async fn an_unreachable_store_falls_back_and_keeps_the_row()
 {
     let f = fixture("ar_down", false).await;
     let id = testing::track_id("ar_down", 1);
+    like(&f, &id).await;
     let _ =
         store_track(&f.state, &f.account, &netease(&id))
             .await;
@@ -586,15 +607,35 @@ async fn an_unreachable_store_falls_back_and_keeps_the_row()
     assert!(row(&down, &id).await.is_some());
 }
 
+#[tokio::test]
+async fn unlike_before_download_discards_the_job() {
+    let f = fixture("ar_cancel", false).await;
+    let id = testing::track_id("ar_cancel", 1);
+    let job = queued(&f, &id).await;
+    let mut conn =
+        f.state.pool.acquire().await.expect("测试连接");
+    server::store::liked::set(
+        &mut conn,
+        f.account.id,
+        &netease(&id),
+        false,
+    )
+    .await
+    .expect("取消收藏");
+    drop(conn);
+    crate::routes::play::prefetch::run(&f.state, &job)
+        .await;
+    assert!(f.fake.play_levels().is_empty());
+    assert_eq!(job_state(&f, &id).await, None);
+    assert!(row(&f.state, &id).await.is_none());
+}
+
 /// 排进队列的这首,worker 办一次:存进桶,队列里那一行随之删掉。
 #[tokio::test]
 async fn a_queued_job_is_stored_and_leaves_the_queue() {
     let f = fixture("ar_job", false).await;
     let id = testing::track_id("ar_job", 1);
-    let job = queued(&f, &id).await;
-
-    crate::routes::play::prefetch::run(&f.state, &job)
-        .await;
+    archive_liked(&f, &id).await;
 
     assert!(
         f.objects
@@ -604,6 +645,36 @@ async fn a_queued_job_is_stored_and_leaves_the_queue() {
     assert_eq!(job_state(&f, &id).await, None);
 }
 
+#[tokio::test]
+async fn a_trial_job_records_why_it_could_not_archive() {
+    let f = fixture("ar_job_trial", true).await;
+    let id = testing::track_id("ar_job_trial", 1);
+    archive_liked(&f, &id).await;
+    assert_eq!(
+        job_state(&f, &id).await.as_deref(),
+        Some("no_lossless")
+    );
+    assert!(row(&f.state, &id).await.is_none());
+}
+
+#[tokio::test]
+async fn an_unavailable_platform_keeps_the_job_for_retry() {
+    let f = fixture("ar_job_retry", false).await;
+    let id = testing::track_id("ar_job_retry", 1);
+    let job = queued(&f, &id).await;
+    let offline = testing::with_upstream(
+        &f.state,
+        testing::unreachable_upstream(),
+    );
+    crate::routes::play::prefetch::run(&offline, &job)
+        .await;
+    assert_eq!(
+        job_state(&f, &id).await.as_deref(),
+        Some("queued")
+    );
+    assert!(row(&f.state, &id).await.is_none());
+}
+
 /// 给不出无损的这首:存最高可得的那档,队列里那一行照样删掉(#152)。
 #[tokio::test]
 async fn a_job_without_lossless_stores_the_best_available()
@@ -611,10 +682,7 @@ async fn a_job_without_lossless_stores_the_best_available()
     let f = fixture_with("ar_job_lossy", audio(), lossy())
         .await;
     let id = testing::track_id("ar_job_lossy", 1);
-    let job = queued(&f, &id).await;
-
-    crate::routes::play::prefetch::run(&f.state, &job)
-        .await;
+    archive_liked(&f, &id).await;
 
     assert_eq!(job_state(&f, &id).await, None);
     assert_eq!(
@@ -623,12 +691,19 @@ async fn a_job_without_lossless_stores_the_best_available()
     );
 }
 
+async fn archive_liked(f: &Fixture, id: &str) {
+    let job = queued(f, id).await;
+    crate::routes::play::prefetch::run(&f.state, &job)
+        .await;
+}
+
 /// 把这首以夹具账号排进队列,返回 worker 领到它时拿到的那个任务。
 async fn queued(
     f: &Fixture,
     id: &str,
 ) -> server::store::prefetch::Job {
     let mut conn = f.state.pool.acquire().await.unwrap();
+    retention::liked_by(&mut conn, &f.account, id).await;
     server::store::prefetch::enqueue(
         &mut conn,
         f.account.id,

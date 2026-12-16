@@ -23,7 +23,7 @@ web-time = "1"
 # 二维码的像素在这一层画:服务端只传 url(见 contract::QrLoginDto),
 # 而 slint 的 Image 吃像素缓冲。不开 default-features —— 那会拖进 image 与
 # svg 两套渲染器,这里两样都不用,画方块自己来就够。
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 
 # 原生音频栈。cpal 在 linux 链 alsa、在 android 链 AAudio,wasm 上两者都不存在 ——
 # 无条件依赖会让 app-web 编不过,而那个错误要等下次构建 wasm 才炸出来。
@@ -41,8 +41,7 @@ blake3 = { version = "1", default-features = false, features = ["std"] }
 # 只为「今天是哪天」:当日推荐跨过零点就该重拉。std 给不出本地日期(没有时区),
 # 而 chrono 已经在依赖树里(bevy 拖的),不新增下载与编译负担。
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-# 设置页的日夜开关(用户自己的仓库),像素在 CPU 上画。它依赖 crates.io 的 slint 1.18,
-# 由根 Cargo.toml 的 [patch.crates-io] 统一到同一份 fork —— Cargo.lock 里只有一个 slint。
+# 设置页的日夜开关与主界面使用同一份 Slint。
 unicat-switch-slint = { git = "https://github.com/yebei199/unicat-switch", rev = "3d1a689ddfe4079317eec0875c7c68d2a18218eb" }
 
 # 渲染后端由平台入口 crate(apps/*)追加到 slint 的 feature 上,这里不选。
@@ -59,8 +58,7 @@ similar-asserts.workspace = true
 tempfile.workspace = true
 # 无头跑界面:软件后端 + 模拟时钟,不要窗口也不要显卡。已经在依赖树里
 # (i-slint-backend-selector 拉着它),所以只是显式声明,不新增下载与编译。
-# 必须与 slint 同源同分支,否则两份 i-slint-core 会在运行期打架。
-i-slint-backend-testing = { git = "https://github.com/yebei199/slint", branch = "dev" }
+i-slint-backend-testing = "=1.19.1"
 
 # Linux 控制特征测试给真实播放器喂无限静音源，不新增生产依赖。
 [target.'cfg(target_os = "linux")'.dev-dependencies]

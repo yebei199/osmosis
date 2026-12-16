@@ -1,23 +1,7 @@
-//! 听过的歌存进对象存储(#126)。
-//!
-//! 曲目按**上游原始格式**存进桶(不转码),档位是 [`CACHE_TIER`]。取源与拉流与
-//! `/download` 是同一条路。字节边从上游下、边往桶里传,不整首读进内存:无损单曲
-//! 几十到上百 MB,整首缓冲在 512Mi 的 pod 里撑爆过(#147)。谁该存由预取队列定(#147,见 `prefetch`):红心的、
-//! 电台新歌(#186),以及 `/played` 报上来的还没存过的那首。
-//!
-//! 全程只记日志、不回报:存歌是顺手的事,它失败了用户照样在听。
-//!
-//! 再播时 [`stored_source`] 把桶里那份的签名链接交给 `/play`;对象存储出任何
-//! 岔子都只是退回网易云,不让点歌失败。
-//!
-//! 存最高可得:向音源要无损,给不出就存它给得出的最高那档,账上如实记档位;
-//! 以后给得出无损了,预取再办这首时换成无损、删掉旧的(#152,`docs/adr/0034`)。
-//!
-//! 留多久见 ADR 0037:红心永久,电台与日推里没听的留到听或被 [`POOL_CAP_BYTES`]
-//! 挤出去,其余的听过当天结束就删。[`spawn_sweeper`] 每小时清一轮,连带 #147 之前
-//! 按 320k 存的那批。
-//! 桶有空间上限(默认 [`DEFAULT_CAP_BYTES`]),超过时按「我的喜欢 → 日推 →
-//! 其他歌单 → 哪都不在」取舍,存不下的记日志,见 [`make_room`]。
+//! 红心歌曲的永久归档。按原格式流式上传，不整首读进内存。
+//! 优先存无损，音源只能给有损时保留最高可得版本，之后只升不降。
+//! 所有账号共享对象。只要还有人收藏，容量不足也不淘汰。
+//! 取消红心后保留到当天结束，清理和容量回收都不改推荐列表。
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -38,15 +22,11 @@ use server::store::archive::{self, StoredTrack};
 use server::store::playlist::TrackRef;
 use server::store::prefetch as queue;
 
-use crate::routes::play::{download, prefetch};
+use crate::routes::play::download;
 use crate::{AppState, conn};
 
 #[cfg(test)]
 mod tests;
-
-/// 未听池的上限,用户定的 20 GB。超出的按存入先后删音频,歌名留在歌单里,
-/// 听到时再取。红心不算在内。
-pub(crate) const POOL_CAP_BYTES: i64 = 20_000_000_000;
 
 /// 多久清一轮。按小时清,听过的歌才能在当天结束后不久就删掉。
 const SWEEP_EVERY: Duration = Duration::from_secs(3600);
@@ -54,7 +34,7 @@ const SWEEP_EVERY: Duration = Duration::from_secs(3600);
 /// 目前唯一的平台。别的平台的曲目不存 —— 取源只认网易云。
 pub(crate) const NETEASE: &str = "netease";
 
-/// 桶的空间上限的默认值:85 GB(十进制)。RustFS 的数据卷是 98 GB,留十几 GB 余量。
+/// 桶的空间上限的默认值:85 GB(十进制)。
 pub(crate) const DEFAULT_CAP_BYTES: i64 = 85_000_000_000;
 
 /// 对象存储,连同它的空间上限。同时存几首、多快去问音源,由预取队列的 worker 管
@@ -62,7 +42,7 @@ pub(crate) const DEFAULT_CAP_BYTES: i64 = 85_000_000_000;
 #[derive(Clone)]
 pub(crate) struct Archive {
     objects: Arc<dyn Objects>,
-    /// 桶里最多放多少字节(#147)。超过时按名次取舍,见 [`make_room`]。
+    /// 桶里最多放多少字节(#147)。超过时只回收非红心,见 [`make_room`]。
     cap_bytes: i64,
 }
 
@@ -96,63 +76,11 @@ pub(crate) enum Stored {
     Already,
     /// 音源只给试听片段,不存。给得出整首的,不论什么档位都存(#152)。
     NoLossless,
-    /// 放进去会超出空间上限,排在它后面的又腾不出地方,不存。
+    /// 放进去会超出空间上限,没有足够的非红心归档可以回收,不存。
     OverCap,
 }
 
-/// `/played` 之后调用:后台去办,立刻返回。没配对象存储就什么都不做。
-pub(crate) fn spawn_keep(
-    state: &AppState,
-    account: Account,
-    track: TrackRef,
-) {
-    if state.archive.is_none() {
-        return;
-    }
-    let state = state.clone();
-    tokio::spawn(async move {
-        keep(&state, &account, &track).await;
-    });
-}
-
-/// 播过一首:存过的把「最后一次播放」拨到现在,没存过的排进预取队列。
-pub(crate) async fn keep(
-    state: &AppState,
-    account: &Account,
-    track: &TrackRef,
-) {
-    if state.archive.is_none() || track.platform != NETEASE
-    {
-        return;
-    }
-    let touched = match state.pool.acquire().await {
-        Ok(mut conn) => archive::touch(
-            &mut conn,
-            &track.platform,
-            &track.track_id,
-            &quality(),
-        )
-        .await
-        .map_err(|err| format!("{err:?}")),
-        Err(err) => Err(err.to_string()),
-    };
-    match touched {
-        Ok(true) => {}
-        Ok(false) => {
-            prefetch::enqueue(
-                state,
-                account.id,
-                std::slice::from_ref(track),
-            )
-            .await;
-        }
-        Err(err) => {
-            tracing::warn!(track_id = %track.track_id, %err, "查不了存歌的账")
-        }
-    }
-}
-
-/// 以这个账号的凭据把一首存进桶。预取 worker 调它;没配对象存储是错误。
+/// 归档一首歌，已经有无损时不再请求上游。
 pub(crate) async fn store_track(
     state: &AppState,
     account: &Account,
@@ -325,9 +253,7 @@ async fn read_head(
     Ok(head)
 }
 
-/// 放不放得下这 `size` 字节:放得下直接放;放不下就请名次在它后面的让位
-/// (删对象、删账,在歌单或日推里的记一笔 over_cap),腾不出来就不存。
-///
+/// 空间不够时只回收无人收藏的对象。仍然不足则保留现有红心并报告 over_cap。
 // ponytail: 几个 worker 各自先量后放,同时放的那几首可能一起越过上限,
 // 最多越过 worker 数 × 一首的大小(百来 MB);要严丝合缝就把量与放包进一把 advisory lock。
 async fn make_space(
@@ -348,14 +274,7 @@ async fn make_space(
         return Ok(true);
     }
 
-    let rank = archive::rank(
-        &mut conn,
-        &track.platform,
-        &track.track_id,
-    )
-    .await
-    .map_err(|err| format!("{err:?}"))?;
-    let behind = archive::yielding_to(&mut conn, rank)
+    let behind = archive::unliked(&mut conn)
         .await
         .map_err(|err| format!("{err:?}"))?;
     let sizes: Vec<i64> =
@@ -365,7 +284,6 @@ async fn make_space(
     else {
         tracing::warn!(
             track_id = %track.track_id,
-            rank,
             used,
             size,
             cap = archive.cap_bytes,
@@ -379,20 +297,11 @@ async fn make_space(
         archive::forget(&mut conn, victim)
             .await
             .map_err(|err| format!("{err:?}"))?;
-        queue::mark_evicted(
-            &mut conn,
-            &TrackRef {
-                platform: victim.platform.clone(),
-                track_id: victim.track_id.clone(),
-            },
-        )
-        .await
-        .map_err(|err| format!("{err:?}"))?;
         tracing::warn!(
             track_id = %victim.track_id,
             bytes = victim.bytes,
             for_track = %track.track_id,
-            "超出空间上限,让位给排在前面的"
+            "超出空间上限，回收无人收藏的归档"
         );
     }
     Ok(true)
@@ -419,11 +328,11 @@ pub(crate) fn make_room(
     None
 }
 
-/// 这首存过、对象也还在,就交出桶里那份的签名链接;否则 `None`,调用方去找网易云。
+/// 这首存过、对象也还在,就交出桶里那份的签名链接;否则 `None`。
 ///
 /// 每次都先问一句对象在不在(集群内一个 HEAD,毫秒级):账上有、桶里没有时
 /// 交出去的链接必然 404,那就是一首点了没声的歌。账上有、桶里没有的那一行
-/// 当场删掉,下一次 `/played` 会把它重新排进队列。
+/// 当场删掉，由这次红心播放请求补排归档。
 pub(crate) async fn stored_source(
     state: &AppState,
     track_id: &str,
@@ -453,6 +362,7 @@ pub(crate) async fn stored_source(
         Ok(true) => {
             tracing::info!(track_id, "从对象存储交付");
             Some(PlaySourceDto {
+                archived: true,
                 url: archive
                     .objects
                     .presign_get(&stored.object_key),
@@ -552,43 +462,10 @@ pub(crate) async fn sweep(
         .map_err(|err| format!("{err:?}"))?;
         removed += 1;
     }
-    removed +=
-        trim_pool(conn, objects, POOL_CAP_BYTES).await?;
     let (kept, _) = archive::count(conn)
         .await
         .map_err(|err| format!("{err:?}"))?;
     Ok((removed, kept))
-}
-
-/// 未听池超过 `cap` 就从最早存的删起,返回删了几首。只删音频,歌单里的行不动。
-pub(crate) async fn trim_pool(
-    conn: &mut PgConnection,
-    objects: &dyn Objects,
-    cap: i64,
-) -> Result<usize, String> {
-    let pool = archive::pool(conn)
-        .await
-        .map_err(|err| format!("{err:?}"))?;
-    let sizes: Vec<i64> =
-        pool.iter().map(|track| track.bytes).collect();
-    let used = sizes.iter().sum();
-    let count =
-        make_room(used, 0, cap, &sizes).unwrap_or(0);
-
-    let mut removed = 0;
-    for track in &pool[..count] {
-        if let Err(err) =
-            objects.delete(&track.object_key).await
-        {
-            tracing::warn!(key = %track.object_key, %err, "删不掉未听池的对象,下一轮再来");
-            continue;
-        }
-        archive::forget(conn, track)
-            .await
-            .map_err(|err| format!("{err:?}"))?;
-        removed += 1;
-    }
-    Ok(removed)
 }
 
 /// `account_id` 屏蔽了这首:桶里那份删掉。还有别人红心它就留着,红心是永久保存;

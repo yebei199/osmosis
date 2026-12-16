@@ -87,6 +87,35 @@ fn keep_alive_server(
     (format!("http://{addr}/song.wav"), accepted)
 }
 
+/// 下载和开流是两个任务。小文件可能在解码器建好前就下完，此时也要发布缓存。
+#[test]
+fn a_completed_download_reopens_without_http() {
+    let dir = tempfile::tempdir().expect("临时缓存目录");
+    let entry = CacheEntry::new(dir.path(), &[7; 32]);
+    let (url, _) = keep_alive_server(wav(100_000));
+    let (first, _) = runtime()
+        .block_on(load_track(
+            &url,
+            Some(entry.clone()),
+            StreamHealth::default(),
+        ))
+        .expect("第一次开流");
+    let deadline =
+        std::time::Instant::now() + Duration::from_secs(2);
+    let cached = loop {
+        if let Some(hit) = runtime().block_on(entry.open())
+        {
+            break hit;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "下载完成后应当命中缓存"
+        );
+        std::thread::yield_now();
+    };
+    assert_eq!(cached.count(), first.count());
+}
+
 /// 开一次、把整首取完(下载任务读到流尾，连接才回到池里),交回计时。
 fn open_and_drain(url: &str) -> Laps {
     let (decoder, _health, laps) = runtime()

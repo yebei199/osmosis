@@ -35,6 +35,13 @@ static CLIENT: LazyLock<reqwest::Client> =
     LazyLock::new(|| {
         reqwest::Client::builder()
             .no_proxy()
+            // 下载任务的失联计时从收到响应头后才开始，建连和等响应头也要有上限。
+            .connect_timeout(
+                std::time::Duration::from_secs(5),
+            )
+            .read_timeout(std::time::Duration::from_secs(
+                10,
+            ))
             // 开流的分段计时(见 crate::open_timing):量 DNS 与建连
             .dns_resolver(std::sync::Arc::new(
                 crate::open_timing::TimedResolver,

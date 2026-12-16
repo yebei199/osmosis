@@ -7,30 +7,12 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use super::playback_window as play_window;
 use i_slint_backend_testing as testing;
 use slint::ComponentHandle;
 use ui::MainWindow;
-use ui::Player;
-use ui::Session;
 use ui::Shell;
 use ui::Viz;
-
-/// 播放页展开的窗口。登录页盖住整个窗口、会吃掉指针,所以先登录。
-fn play_window(
-    width: f32,
-    height: f32,
-    compact: bool,
-) -> MainWindow {
-    testing::init_no_event_loop();
-    let ui = MainWindow::new().expect("建不出主窗口");
-    ui.window()
-        .set_size(slint::LogicalSize::new(width, height));
-    ui.global::<Session>().set_logged_in(true);
-    ui.global::<Shell>().set_compact(compact);
-    ui.global::<Shell>().set_play_page_open(true);
-    ui.global::<Player>().set_has_track(true);
-    ui
-}
 
 fn element(
     ui: &MainWindow,
@@ -115,10 +97,14 @@ fn the_entry_hides_while_lyrics_are_open() {
 /// 不再把整张图挪出窗外。
 #[test]
 fn the_scene_image_covers_the_whole_window() {
+    let ui = play_window(1280.0, 800.0, false);
     for (width, height, compact) in
         [(1280.0, 800.0, false), (400.0, 800.0, true)]
     {
-        let ui = play_window(width, height, compact);
+        ui.window().set_size(slint::LogicalSize::new(
+            width, height,
+        ));
+        ui.global::<Shell>().set_compact(compact);
         ui.global::<Viz>().set_viz_scene(slint::Image::from_rgba8(
             slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(
                 64, 64,

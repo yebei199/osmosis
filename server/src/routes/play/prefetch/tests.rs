@@ -147,9 +147,9 @@ async fn a_track_stored_below_lossless_is_enqueued_again() {
     assert_eq!(queued, 1);
 }
 
-/// 没听的电台歌先领,按歌单次序;听过的不再插队,和别的一样按入队次序。
+/// 同时入队按曲目 id 排序，不受电台和听过状态影响。
 #[tokio::test]
-async fn unheard_radio_tracks_are_claimed_first() {
+async fn radio_membership_does_not_reorder_jobs() {
     let pool = testing::pool().await;
     let owner =
         testing::fresh_account(&pool, "pf_radio_first")
@@ -190,7 +190,7 @@ async fn unheard_radio_tracks_are_claimed_first() {
         claimed.push(job.track_id);
     }
 
-    assert_eq!(claimed, vec!["z", "y", "a", "b"]);
+    assert_eq!(claimed, vec!["a", "b", "y", "z"]);
 }
 
 /// 命中屏蔽规则的任务不下载,行直接删掉。
@@ -207,6 +207,11 @@ async fn a_blocked_job_is_dropped_without_storing() {
     let id = testing::track_id(case, 1);
     let song = track("netease", &id);
     let mut conn = pool.acquire().await.unwrap();
+    server::store::liked::set(
+        &mut conn, owner.id, &song, true,
+    )
+    .await
+    .expect("收藏屏蔽测试曲目");
     server::store::cache::put_details(
         &mut conn,
         &[server::bangdream::track_to_dto(
@@ -424,6 +429,15 @@ async fn only_liked_tracks_are_enqueued_at_startup() {
     .await
     .unwrap();
 
+    // 模拟升级前已经在队列里的普通歌曲。
+    prefetch::enqueue(
+        &mut tx,
+        account.id,
+        std::slice::from_ref(&listed),
+        "lossless",
+    )
+    .await
+    .expect("写入旧任务");
     prefetch::enqueue_all_liked(&mut tx, "lossless")
         .await
         .expect("排红心应当成功");
@@ -448,19 +462,10 @@ async fn adding_to_a_playlist_queues_nothing() {
     let pool = testing::pool().await;
     let account =
         testing::fresh_account(&pool, "pf_add").await;
-    let state = crate::AppState {
-        archive: Some(
-            crate::routes::play::archive::Archive::new(
-                std::sync::Arc::new(
-                    testing::MemoryObjects::default(),
-                ),
-            ),
-        ),
-        ..testing::state(
-            pool.clone(),
-            testing::unreachable_upstream(),
-        )
-    };
+    let state = testing::state_with_archive(
+        pool.clone(),
+        testing::unreachable_upstream(),
+    );
     let list = {
         let mut conn = pool.acquire().await.unwrap();
         server::store::playlist::create(

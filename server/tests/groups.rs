@@ -1858,7 +1858,7 @@ async fn steer(
     .expect("组该在")
 }
 
-/// 「上一首」回到开头是同一首的新一段:补记落在结束的那一段自己那一行,不落在刚为
+/// 队首且不循环时，「上一首」从头重播。补记落在结束的那一段自己那一行,不落在刚为
 /// 新一段记的那一行。
 #[tokio::test]
 async fn restarting_a_track_settles_the_play_that_ended() {
@@ -1866,8 +1866,8 @@ async fn restarting_a_track_settles_the_play_that_ended() {
     let account = account(&pool, "restart").await;
     let (roster, _inboxes) =
         online(account, &["phone", "pc"]);
-    let played = solo_play(&pool, account, "b").await;
-    seed_from_pc(&pool, &roster, account, 1, Some(played))
+    let played = solo_play(&pool, account, "a").await;
+    seed_from_pc(&pool, &roster, account, 0, Some(played))
         .await;
     steer(
         &pool,
@@ -1882,7 +1882,7 @@ async fn restarting_a_track_settles_the_play_that_ended() {
     steer(&pool, &roster, account, TransportOpDto::Prev)
         .await;
 
-    let plays = plays_of(&pool, account, "b").await;
+    let plays = plays_of(&pool, account, "a").await;
     assert_eq!(plays.len(), 2, "回到开头另记一次起播");
     assert_eq!(plays[0], (played, Some(150_000)));
     assert_eq!(plays[1].1, None, "新的一段还没结束");

@@ -28,3 +28,21 @@ mod theme;
 mod thumbnail;
 mod viz_effect;
 mod wall_view;
+
+/// Build a signed-in player window so pointer events reach the playback page.
+fn playback_window(
+    width: f32,
+    height: f32,
+    compact: bool,
+) -> ui::MainWindow {
+    use slint::ComponentHandle;
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = ui::MainWindow::new().expect("建不出主窗口");
+    ui.window()
+        .set_size(slint::LogicalSize::new(width, height));
+    ui.global::<ui::Session>().set_logged_in(true);
+    ui.global::<ui::Shell>().set_compact(compact);
+    ui.global::<ui::Shell>().set_play_page_open(true);
+    ui.global::<ui::Player>().set_has_track(true);
+    ui
+}

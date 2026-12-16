@@ -10,6 +10,8 @@
 //! 否则拒绝。这个限是实时线程一口气能占多久 CPU,超了内核发信号杀进程 —— 送声回调每块都会
 //! 睡下去等声卡，远用不到它。
 
+use async_io::block_on;
+
 /// 想要的实时优先级。rtkit 默认上限 20,PipeWire 自己的数据线程用的就是 20;
 /// 我们比它低一截，免得和服务端抢。
 const WANTED_PRIORITY: u32 = 10;
@@ -69,21 +71,21 @@ pub(super) fn promote(
 
 /// 系统总线上真的 rtkit。
 pub(super) struct SystemRtkit {
-    proxy: zbus::blocking::Proxy<'static>,
+    proxy: zbus::Proxy<'static>,
 }
 
 impl SystemRtkit {
     pub(super) fn connect() -> Result<Self, String> {
-        let conn = zbus::blocking::Connection::system()
+        let conn = block_on(zbus::Connection::system())
             .map_err(|e| {
                 format!("连不上 D-Bus 系统总线: {e}")
             })?;
-        let proxy = zbus::blocking::Proxy::new(
+        let proxy = block_on(zbus::Proxy::new(
             &conn,
             "org.freedesktop.RealtimeKit1",
             "/org/freedesktop/RealtimeKit1",
             "org.freedesktop.RealtimeKit1",
-        )
+        ))
         .map_err(|e| format!("找不到 rtkit: {e}"))?;
         Ok(Self { proxy })
     }
@@ -91,17 +93,19 @@ impl SystemRtkit {
 
 impl Rtkit for SystemRtkit {
     fn max_priority(&self) -> Result<i32, String> {
-        self.proxy
-            .get_property("MaxRealtimePriority")
-            .map_err(|e| {
-                format!("问不到 rtkit 的最高优先级: {e}")
-            })
+        block_on(
+            self.proxy.get_property("MaxRealtimePriority"),
+        )
+        .map_err(|e| {
+            format!("问不到 rtkit 的最高优先级: {e}")
+        })
     }
 
     fn rttime_max_us(&self) -> Result<i64, String> {
-        self.proxy.get_property("RTTimeUSecMax").map_err(
-            |e| format!("问不到 rtkit 的 RTTIME 上限: {e}"),
-        )
+        block_on(self.proxy.get_property("RTTimeUSecMax"))
+            .map_err(|e| {
+                format!("问不到 rtkit 的 RTTIME 上限: {e}")
+            })
     }
 
     fn limit_rttime(&self, us: u64) -> Result<(), String> {
@@ -128,12 +132,11 @@ impl Rtkit for SystemRtkit {
         tid: u64,
         priority: u32,
     ) -> Result<(), String> {
-        self.proxy
-            .call::<_, _, ()>(
-                "MakeThreadRealtime",
-                &(tid, priority),
-            )
-            .map_err(|e| format!("rtkit 拒绝升实时: {e}"))
+        block_on(self.proxy.call::<_, _, ()>(
+            "MakeThreadRealtime",
+            &(tid, priority),
+        ))
+        .map_err(|e| format!("rtkit 拒绝升实时: {e}"))
     }
 }
 

@@ -9,7 +9,6 @@ use std::time::Duration;
 use sqlx::PgConnection;
 
 use crate::error::AppError;
-use crate::store::history;
 use crate::store::playlist::TrackRef;
 
 /// 一个被领走的任务。
@@ -105,6 +104,15 @@ pub async fn enqueue_all_liked(
     conn: &mut PgConnection,
     quality: &str,
 ) -> Result<u64, AppError> {
+    // 启动时丢弃旧版为推荐列表、播放记录等留下的任务，包含已失败的条目。
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM prefetch_jobs WHERE NOT {}",
+        crate::store::liked::any_account_sql(
+            "prefetch_jobs"
+        )
+    )))
+    .execute(&mut *conn)
+    .await?;
     Ok(sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO prefetch_jobs (platform, track_id, account_id)
          SELECT DISTINCT ON (t.platform, t.track_id)
@@ -128,38 +136,25 @@ pub async fn enqueue_all_liked(
 /// 按音源领:每个音源有自己的 worker 与限速。`SKIP LOCKED`:几个 worker 同时
 /// 来领,各拿各的,不排队等同一行。
 ///
-/// 还没听的日推先领,再是没听的电台歌(按歌单次序):它们马上要放,而限速下红心
-/// 要排好几个小时。
+/// 只按入队顺序领取，推荐列表不参与归档。
 pub async fn claim(
     conn: &mut PgConnection,
     platform: &str,
     lease: Duration,
 ) -> Result<Option<Job>, AppError> {
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+    Ok(sqlx::query_as(
         "UPDATE prefetch_jobs
          SET run_after = now() + $1::bigint * interval '1 second',
              attempts = attempts + 1
          WHERE (platform, track_id) = (
              SELECT platform, track_id FROM prefetch_jobs
              WHERE platform = $2 AND state = 'queued' AND run_after <= now()
-             ORDER BY NOT EXISTS (
-                 SELECT 1 FROM daily_picks AS d
-                 WHERE d.platform = prefetch_jobs.platform
-                   AND d.track_id = prefetch_jobs.track_id
-                   AND NOT {heard_daily}
-             ), (
-                 SELECT min(r.id) FROM radio_tracks AS r
-                 WHERE r.platform = prefetch_jobs.platform
-                   AND r.track_id = prefetch_jobs.track_id
-                   AND NOT {heard_radio}
-             ) NULLS LAST, enqueued_at, track_id
+             ORDER BY enqueued_at, track_id
              LIMIT 1
              FOR UPDATE SKIP LOCKED
          )
          RETURNING platform, track_id, account_id, attempts",
-        heard_daily = history::heard_sql("d"),
-        heard_radio = history::heard_sql("r"),
-    )))
+    )
     .bind(seconds(lease))
     .bind(platform)
     .fetch_optional(conn)
@@ -237,34 +232,6 @@ pub async fn retry_later(
     .bind(&job.track_id)
     .bind(max_attempts)
     .bind(seconds(backoff))
-    .execute(conn)
-    .await?;
-
-    Ok(())
-}
-
-/// 一首存歌为排在前面的让了位:它若在谁的歌单或日推里,记一笔 over_cap,
-/// 统计数得到它,下一次入队再试。哪都不在的不记 —— 本来就没人要留它。
-pub async fn mark_evicted(
-    conn: &mut PgConnection,
-    track: &TrackRef,
-) -> Result<(), AppError> {
-    sqlx::query(
-        "INSERT INTO prefetch_jobs (platform, track_id, account_id, state)
-         SELECT $1, $2, owner, 'over_cap' FROM (
-             SELECT lp.account_id AS owner
-             FROM local_playlist_tracks lt
-             JOIN local_playlists lp ON lp.id = lt.playlist_id
-             WHERE lt.platform = $1 AND lt.track_id = $2
-             UNION ALL
-             SELECT account_id FROM daily_picks
-             WHERE platform = $1 AND track_id = $2
-             ORDER BY 1 LIMIT 1
-         ) AS owners
-         ON CONFLICT (platform, track_id) DO UPDATE SET state = 'over_cap'",
-    )
-    .bind(&track.platform)
-    .bind(&track.track_id)
     .execute(conn)
     .await?;
 

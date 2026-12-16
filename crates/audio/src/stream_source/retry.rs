@@ -1,6 +1,5 @@
 //! 跳转的执行与重试:上游拒绝或卡住时,退一秒再试一次,再不行就认输。
 
-use std::sync::mpsc;
 use std::time::Duration;
 
 use rodio::source::SeekError;
@@ -24,7 +23,7 @@ pub(super) fn apply_seek<S: Source>(
     (to, fresh, verdict): SeekRequest,
     state: &SeekState,
     phase: usize,
-) -> mpsc::SyncSender<Sample> {
+) -> async_channel::Sender<Sample> {
     // rodio 的源跳转时保留声道相位(停在右声道就接着吐右声道),而新通道的下游按「第一个
     // 采样是左声道」拼帧。先把这一帧取完，跳完才从左声道开头(#137 ⑤:否则左右对调到换歌)。
     let channels = usize::from(OUTPUT_CHANNELS);

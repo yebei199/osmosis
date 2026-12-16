@@ -52,9 +52,8 @@ Cargo workspace,依赖方向严格单向(`cargo xtask boundaries` 检查,ADR 000
   `-Zthreads` 都依赖它。x86_64 链接器由全局 `clang-mold` 提供,不要在仓库里覆盖。cargo 中间产物在全局 `build.build-dir`(`~/.cargo/config.toml`,仓库外)。
 - **重构建命令不能前台跑**:`.claude/hooks/no-foreground-builds.sh` 会拒绝前台的 nix-shell、
   交叉编译和 `just ci*/shot/android-*`。
-- **`[patch.crates-io]` 只写远程 git 地址**(slint fork 的 `dev` 分支)。本机 `path =` 本地照样
-  通过,CI 和 docker 拉不到。fork 补丁清单以 `Cargo.toml` 里那段注释为准,同步见
-  [`docs/note/fork-sync.md`](docs/note/fork-sync.md)。
+- **`[patch.crates-io]` 只写远程 git 地址**。本机 `path =` 在 CI 和 Docker 里不可用。
+  Slint 已用 crates.io 正式版，历史补丁见 [fork-sync.md](docs/note/fork-sync.md)。
 - **后端地址烘在编译期**(`crates/api` 的 `option_env!("OSMOSIS_API_BASE")`)。debug 配方清掉它,
   连本机 `127.0.0.1:3000`(`just server-dev` + `just bang-dream`);release 配方烘 justfile 的
   `api_base`(生产)。两者不能一样。没烘地址的构建把登录态存在 `osmosis-dev/`,装机版在 `osmosis/`。

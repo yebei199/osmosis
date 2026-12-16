@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use zbus::zvariant::{ObjectPath, OwnedValue, Value};
+use zbus::{ObjectPath, OwnedVariant, Variant};
 
 mod map;
 mod root_iface;
@@ -80,7 +80,7 @@ impl Shared {
 
 /// 已经接上总线的 MPRIS。`conn` 必须活着 —— 丢了它名字就还回去了。
 pub(super) struct Mpris {
-    conn: zbus::blocking::Connection,
+    conn: zbus::Connection,
     shared: Arc<Shared>,
 }
 
@@ -95,29 +95,32 @@ impl ui::MediaControls for Mpris {
 
         // 属性变更要自己吆喝一声,否则对面只有在下次主动来问时才知道 ——
         // 而 bar 上的卡片画完就不再问了,于是永远停在第一首歌。
-        let mut changed: HashMap<&str, Value<'_>> =
+        let mut changed: HashMap<&str, Variant<'_>> =
             HashMap::new();
         changed.insert(
             "PlaybackStatus",
-            Value::from(status_name(now.status)),
+            Variant::from(status_name(now.status)),
         );
         changed.insert(
             "Metadata",
-            Value::from(metadata_of(now)),
+            Variant::from(metadata_of(now)),
         );
-        changed.insert("Shuffle", Value::from(now.shuffle));
+        changed
+            .insert("Shuffle", Variant::from(now.shuffle));
         changed.insert(
             "LoopStatus",
-            Value::from(loop_status_name(now.loop_mode)),
+            Variant::from(loop_status_name(now.loop_mode)),
         );
 
-        if let Err(err) = self.conn.emit_signal(
-            None::<()>,
-            OBJECT_PATH,
-            PROPERTIES_IFACE,
-            "PropertiesChanged",
-            &(PLAYER_IFACE, changed, &[] as &[&str]),
-        ) {
+        if let Err(err) =
+            async_io::block_on(self.conn.emit_signal(
+                None::<()>,
+                OBJECT_PATH,
+                PROPERTIES_IFACE,
+                "PropertiesChanged",
+                &(PLAYER_IFACE, changed, &[] as &[&str]),
+            ))
+        {
             log::debug!("MPRIS 属性变更发不出去: {err}");
         }
     }
@@ -138,22 +141,20 @@ pub(super) fn serve(
 
     let builder = match address {
         Some(address) => {
-            zbus::blocking::connection::Builder::address(
-                address,
-            )?
+            zbus::connection::Builder::address(address)
         }
-        None => {
-            zbus::blocking::connection::Builder::session()?
-        }
+        None => zbus::connection::Builder::session(),
     };
 
     // 两个接口挂同一条路径,规范如此。`name` 放在最后:名字要不到时
     // 连接就不该建起来。
-    let conn = builder
-        .serve_at(OBJECT_PATH, Root)?
-        .serve_at(OBJECT_PATH, Player(shared.clone()))?
-        .name(BUS_NAME)?
-        .build()?;
+    let conn = async_io::block_on(
+        builder
+            .serve_at(OBJECT_PATH, Root)
+            .serve_at(OBJECT_PATH, Player(shared.clone()))
+            .name(BUS_NAME)
+            .build(),
+    )?;
 
     Ok(Mpris { conn, shared })
 }
@@ -216,7 +217,7 @@ impl Player {
     }
 
     #[zbus(property)]
-    fn metadata(&self) -> HashMap<String, OwnedValue> {
+    fn metadata(&self) -> HashMap<String, OwnedVariant> {
         metadata_of(&self.0.now())
     }
 

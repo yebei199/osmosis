@@ -1,4 +1,10 @@
 {
+  "fork:yebei199/slint←slint-ui/slint": {
+    "version": "v1.19.1",
+    "verdict": "upgrade",
+    "reason": "切到官方 Slint 1.19.1，滚轮补丁已上游化，窗口活动接口未使用",
+    "date": "2026-12-16"
+  },
   "rust:argon2": {
     "version": "0.6.0",
     "verdict": "upgrade",
@@ -11,11 +17,47 @@
     "reason": "要等 slint fork 跟上 bevy 0.20 的 wgpu 版本,共享 device 必须同版本",
     "date": "2026-11-13"
   },
+  "rust:blake3": {
+    "version": "1.8.9",
+    "verdict": "upgrade",
+    "reason": "v0.3.6 按用户决定升级",
+    "date": "2026-12-16"
+  },
+  "rust:bytes": {
+    "version": "1.12.2",
+    "verdict": "upgrade",
+    "reason": "v0.3.6 按用户决定升级",
+    "date": "2026-12-16"
+  },
+  "rust:chrono": {
+    "version": "0.4.46",
+    "verdict": "upgrade",
+    "reason": "v0.3.6 按用户决定升级",
+    "date": "2026-12-16"
+  },
   "rust:cpal": {
     "version": "0.18.2",
     "verdict": "upgrade",
     "reason": "音频栈单独做一笔,要真机听",
     "date": "2026-11-13"
+  },
+  "rust:env_logger": {
+    "version": "0.11.13",
+    "verdict": "upgrade",
+    "reason": "v0.3.6 按用户决定升级",
+    "date": "2026-12-16"
+  },
+  "rust:getrandom": {
+    "version": "0.4.4",
+    "verdict": "upgrade",
+    "reason": "v0.3.6 按用户决定升级",
+    "date": "2026-12-16"
+  },
+  "rust:jni": {
+    "version": "0.22.5",
+    "verdict": "upgrade",
+    "reason": "v0.3.6 按用户决定升级",
+    "date": "2026-12-16"
   },
   "rust:libc": {
     "version": "0.2.191",
@@ -35,6 +77,12 @@
     "reason": "兼容升级;tokio 顺带修 unsound 公告",
     "date": "2026-11-13"
   },
+  "rust:qrcode": {
+    "version": "0.15.0",
+    "verdict": "upgrade",
+    "reason": "v0.3.6 按用户决定升级",
+    "date": "2026-12-16"
+  },
   "rust:reqwest": {
     "version": "0.13.5",
     "verdict": "decline",
@@ -48,46 +96,52 @@
     "date": "2026-11-13"
   },
   "rust:rusqlite": {
-    "version": "0.42.0",
-    "verdict": "decline",
-    "reason": "sqlx 锁 libsqlite3-sys <0.38,同锁文件 links 冲突;先停 0.39,sqlx 放宽后再升(漏洞登记在 .cargo/audit.toml)",
-    "date": "2026-11-13"
+    "version": "0.44.0",
+    "verdict": "upgrade",
+    "reason": "从 0.39 升至 0.43，SQLx 0.9.1 的 libsqlite3-sys <0.41 阻止 0.44，待上游放宽后继续",
+    "date": "2026-12-16"
   },
   "rust:rusty-s3": {
-    "version": "0.11.0",
+    "version": "0.12.0",
     "verdict": "upgrade",
-    "reason": "改动小",
-    "date": "2026-11-13"
+    "reason": "v0.3.6 按用户决定升级",
+    "date": "2026-12-16"
+  },
+  "rust:serde": {
+    "version": "1.0.230",
+    "verdict": "upgrade",
+    "reason": "v0.3.6 按用户决定升级",
+    "date": "2026-12-16"
   },
   "rust:serde_json": {
-    "version": "1.0.154",
+    "version": "1.0.157",
     "verdict": "upgrade",
-    "reason": "兼容升级;tokio 顺带修 unsound 公告",
-    "date": "2026-11-13"
+    "reason": "v0.3.6 按用户决定升级",
+    "date": "2026-12-16"
   },
   "rust:sha2": {
-    "version": "0.11.1",
+    "version": "0.11.3",
     "verdict": "upgrade",
-    "reason": "RustCrypto 新一代,改动小",
-    "date": "2026-11-13"
+    "reason": "v0.3.6 按用户决定升级",
+    "date": "2026-12-16"
   },
   "rust:sqlx": {
-    "version": "0.9.0",
+    "version": "0.9.1",
     "verdict": "upgrade",
-    "reason": "跟上主线,服务端查询单独做一笔",
-    "date": "2026-11-13"
+    "reason": "v0.3.6 按用户决定升级",
+    "date": "2026-12-16"
   },
   "rust:stream-download": {
-    "version": "0.24.5",
+    "version": "0.25.2",
     "verdict": "upgrade",
-    "reason": "兼容升级;tokio 顺带修 unsound 公告",
-    "date": "2026-11-13"
+    "reason": "v0.3.6 按用户决定升级",
+    "date": "2026-12-16"
   },
   "rust:tokio": {
-    "version": "1.54.1",
+    "version": "1.54.2",
     "verdict": "upgrade",
-    "reason": "兼容升级;tokio 顺带修 unsound 公告",
-    "date": "2026-11-13"
+    "reason": "v0.3.6 按用户决定升级",
+    "date": "2026-12-16"
   },
   "rust:tokio-tungstenite": {
     "version": "0.30.0",
@@ -102,28 +156,40 @@
     "date": "2026-11-13"
   },
   "rust:tonic": {
-    "version": "0.14.9",
+    "version": "0.14.11",
     "verdict": "upgrade",
-    "reason": "兼容升级;tokio 顺带修 unsound 公告",
-    "date": "2026-11-13"
+    "reason": "v0.3.6 按用户决定升级",
+    "date": "2026-12-16"
   },
   "rust:tonic-prost": {
-    "version": "0.14.9",
+    "version": "0.14.11",
     "verdict": "upgrade",
-    "reason": "兼容升级;tokio 顺带修 unsound 公告",
-    "date": "2026-11-13"
+    "reason": "v0.3.6 按用户决定升级",
+    "date": "2026-12-16"
   },
   "rust:tonic-prost-build": {
-    "version": "0.14.9",
+    "version": "0.14.11",
     "verdict": "upgrade",
-    "reason": "兼容升级;tokio 顺带修 unsound 公告",
-    "date": "2026-11-13"
+    "reason": "v0.3.6 按用户决定升级",
+    "date": "2026-12-16"
   },
   "rust:tower-http": {
     "version": "0.7.1",
     "verdict": "decline",
     "reason": "reqwest 0.12 带 tower-http 0.6,升了 server 编两份;随 reqwest 一起升",
     "date": "2026-11-13"
+  },
+  "rust:tracing": {
+    "version": "0.1.45",
+    "verdict": "upgrade",
+    "reason": "v0.3.6 按用户决定升级",
+    "date": "2026-12-16"
+  },
+  "rust:tracing-subscriber": {
+    "version": "0.3.24",
+    "verdict": "upgrade",
+    "reason": "v0.3.6 按用户决定升级",
+    "date": "2026-12-16"
   },
   "rust:unicode-normalization": {
     "version": "0.1.26",
@@ -132,9 +198,29 @@
     "date": "2026-11-13"
   },
   "rust:zbus": {
-    "version": "6.2.1",
-    "verdict": "decline",
-    "reason": "i-slint-backend-winit 拉 zbus 5,升 6 会编两份;等 slint 换 6 再跟",
-    "date": "2026-11-13"
+    "version": "6.6.0",
+    "verdict": "upgrade",
+    "reason": "v0.3.6 按用户决定升级",
+    "date": "2026-12-16"
+  },
+  "vuln:RUSTSEC-2026-0592": {
+    "verdict": "fix",
+    "reason": "用户决定随 v0.3.6 升级有修复的依赖",
+    "date": "2026-12-16"
+  },
+  "vuln:RUSTSEC-2026-0649": {
+    "verdict": "fix",
+    "reason": "用户决定随 v0.3.6 升级有修复的依赖",
+    "date": "2026-12-16"
+  },
+  "vuln:RUSTSEC-2026-0650": {
+    "verdict": "fix",
+    "reason": "用户决定随 v0.3.6 升级有修复的依赖",
+    "date": "2026-12-16"
+  },
+  "vuln:RUSTSEC-2026-0659": {
+    "verdict": "fix",
+    "reason": "用户决定随 v0.3.6 升级有修复的依赖",
+    "date": "2026-12-16"
   }
 }

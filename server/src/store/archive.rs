@@ -1,6 +1,6 @@
 //! 存进对象存储的曲目:桶里有什么、什么时候该删(#126)。
 //!
-//! 与 [`cache`](super::cache) 同属缓存:整张删掉只是下一次重新找网易云要。
+//! 红心归档在平台授权变化后可能无法重新获取，清理必须检查所有账号。
 //! 字节在桶里,这里只记账 —— 对象的增删由 `routes::play::archive` 编排,
 //! 这一层不认识 S3。
 
@@ -126,78 +126,20 @@ pub async fn forget(
     Ok(())
 }
 
-/// 一首曲目在空间上限取舍里的名次,越小越先留(#147):「我的喜欢」0、未听池 1、
-/// 其他歌单 2、哪都不在 [`UNKEPT`]。任何一个账号的都算。
-///
-/// `platform`、`track_id` 是 SQL 表达式(列名或参数),不是值。
-fn rank_sql(platform: &str, track_id: &str) -> String {
-    format!(
-        "CASE
-         WHEN {liked} THEN 0
-         WHEN {pool} THEN 1
-         WHEN EXISTS (
-             SELECT 1 FROM local_playlist_tracks lt
-             WHERE lt.platform = {platform} AND lt.track_id = {track_id}
-         ) THEN 2
-         ELSE {UNKEPT} END",
-        liked = liked_sql(platform, track_id),
-        pool = pool_sql(platform, track_id),
-    )
-}
-
-/// 哪个歌单、哪份日推里都不在的名次。
-pub const UNKEPT: i32 = 3;
-
 /// 「过期」的判定,[`expired`] 与 [`forget_if_expired`] 共用同一句 ——
 /// 两处各写一遍的话,挑出来的与真删的迟早是两拨。
 ///
 /// 规则见 ADR 0037。不是按 `$1` 那一档要来的(#147 之前的 320k)一律过期。其余的:
-/// 红心永久留着,未听池留到听或被挤出去,其他的最后一次播放早于北京时间今天零点就过期。
+/// 红心永久留着，其他的最后一次播放早于北京时间今天零点就过期。
 fn expired_sql() -> String {
     format!(
         "(quality <> $1 OR (
-             NOT {liked} AND NOT {pool}
+             NOT {liked}
              AND last_played_at < date_trunc(
                  'day', now() AT TIME ZONE 'Asia/Shanghai'
              ) AT TIME ZONE 'Asia/Shanghai'
          ))",
-        liked = liked_sql(
-            "stored_tracks.platform",
-            "stored_tracks.track_id"
-        ),
-        pool = pool_sql(
-            "stored_tracks.platform",
-            "stored_tracks.track_id"
-        ),
-    )
-}
-
-/// 这首在未听池里:在谁的电台或日推里,而那个人还没听过。参数同 [`rank_sql`]。
-fn pool_sql(platform: &str, track_id: &str) -> String {
-    format!(
-        "EXISTS (
-             SELECT 1 FROM (
-                 SELECT account_id, platform, track_id FROM radio_tracks
-                 UNION ALL
-                 SELECT account_id, platform, track_id FROM daily_picks
-             ) AS m
-             WHERE m.platform = {platform} AND m.track_id = {track_id}
-               AND NOT {heard}
-         )",
-        heard = crate::store::history::heard_sql("m"),
-    )
-}
-
-/// 任何一个账号红心过这首。参数同 [`rank_sql`]。
-fn liked_sql(platform: &str, track_id: &str) -> String {
-    format!(
-        "EXISTS (
-             SELECT 1 FROM local_playlist_tracks lt
-             JOIN local_playlists lp ON lp.id = lt.playlist_id
-             WHERE lp.system = '{liked}'
-               AND lt.platform = {platform} AND lt.track_id = {track_id}
-         )",
-        liked = liked::SYSTEM,
+        liked = liked::any_account_sql("stored_tracks"),
     )
 }
 
@@ -243,31 +185,9 @@ pub async fn copy_unliked_by_others(
     .await?)
 }
 
-/// 存在桶里的未听池,先存的在前:超出上限时从头挤掉。红心的不算。
-pub async fn pool(
-    conn: &mut PgConnection,
-) -> Result<Vec<StoredTrack>, AppError> {
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLUMNS} FROM stored_tracks
-         WHERE NOT {liked} AND {pool}
-         ORDER BY stored_at, track_id",
-        liked = liked_sql(
-            "stored_tracks.platform",
-            "stored_tracks.track_id"
-        ),
-        pool = pool_sql(
-            "stored_tracks.platform",
-            "stored_tracks.track_id"
-        ),
-    )))
-    .fetch_all(conn)
-    .await?)
-}
-
 /// 对象删掉之后删那一行 —— **再判一次**过期。
 ///
-/// 挑出来到删之间这首可能刚被播过:那时行留着,下一次 `/play` 发现对象不在,
-/// 自己把行删掉并退回网易云,之后的 `/played` 会重新排它。
+/// 再次收藏的曲目不能按旧状态删账。
 pub async fn forget_if_expired(
     conn: &mut PgConnection,
     track: &StoredTrack,
@@ -288,39 +208,15 @@ pub async fn forget_if_expired(
     Ok(())
 }
 
-/// 这首的名次(见 [`rank_sql`])。
-pub async fn rank(
+/// 空间不足时只淘汰无人收藏的归档，最久未播的先让位。
+pub async fn unliked(
     conn: &mut PgConnection,
-    platform: &str,
-    track_id: &str,
-) -> Result<i32, AppError> {
-    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT {}",
-        rank_sql("$1", "$2")
-    )))
-    .bind(platform)
-    .bind(track_id)
-    .fetch_one(conn)
-    .await?)
-}
-
-/// 名次在 `rank` 之后的存歌,先让位的在前:名次越靠后越先,同名次里最久没播的先。
-pub async fn yielding_to(
-    conn: &mut PgConnection,
-    rank: i32,
 ) -> Result<Vec<StoredTrack>, AppError> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLUMNS} FROM (
-             SELECT *, {rank_of} AS rank FROM stored_tracks
-         ) AS ranked
-         WHERE rank > $1
-         ORDER BY rank DESC, last_played_at",
-        rank_of = rank_sql(
-            "stored_tracks.platform",
-            "stored_tracks.track_id"
-        ),
+        "SELECT {COLUMNS} FROM stored_tracks WHERE NOT {}
+         ORDER BY last_played_at, track_id",
+        liked::any_account_sql("stored_tracks")
     )))
-    .bind(rank)
     .fetch_all(conn)
     .await?)
 }

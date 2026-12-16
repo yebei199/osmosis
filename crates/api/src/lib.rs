@@ -63,9 +63,10 @@ pub use artwork::{
 pub use auth::{login, logout, register};
 
 pub use catalog::{
-    RadioMode, artist_tracks, daily, health, liked, lyric,
-    play_source, radio, radio_list, radio_more,
-    search_artists, search_playlists, search_tracks,
+    RadioMode, artist_tracks, daily, direct_source, health,
+    liked, lyric, play_source, radio, radio_list,
+    radio_more, search_artists, search_playlists,
+    search_tracks,
 };
 
 // wasm 这一期不做:浏览器里"落到本机"是另一套东西(File System Access
@@ -148,9 +149,9 @@ pub use playlists::{
 // 它见到的形状都从取数的那一层拿(与 app-core 再导出播放类型同理)。
 
 pub use contract::{
-    NeteaseStatusDto, QrEventDto, QrLoginDto, StatsDto,
-    TRIAL_ONLY, TopArtistDto, TrackSortDto,
-    download_file_name,
+    NeteaseStatusDto, PlaySourceDto, QrEventDto,
+    QrLoginDto, StatsDto, TRIAL_ONLY, TopArtistDto,
+    TrackSortDto, download_file_name,
 };
 
 // 队列那一组同理:ui 要发的请求体、要读的响应体,以及两侧共用的那两个上限,

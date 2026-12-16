@@ -54,7 +54,6 @@ use super::lyric_probe;
 use super::search::{refresh_daily, remember_details};
 use crate::routes::library::for_account;
 use crate::routes::library::likes::netease_liked_id;
-use crate::routes::play::prefetch;
 use crate::{AppState, conn, fail};
 
 /// 一次请求最多问平台几回。
@@ -77,7 +76,7 @@ pub(crate) const ENOUGH: usize = 3;
 pub(crate) const REFILL: usize = 20;
 
 /// 电台与日推合起来未听的少于这么多首,服务端自己补一批。用户定的 500。
-/// 预取三分钟存一首,新歌要排在够远的后面,放到它时才已经存好。
+/// 只补推荐列表，不下载音频。
 pub(crate) const TOP_UP_BELOW: usize = 500;
 
 /// 后台多久看一眼存量:补电台,取当天日推。
@@ -256,7 +255,7 @@ pub(crate) async fn list(
 /// `POST /radio/more` —— 补一批新歌进共享歌单,交回追加之后的整份(来源见 [`refill`])。
 /// 再带 `?filter=<JSON>` 就只加过得了筛选的(电台区选着 chip 续歌,#166)。
 ///
-/// 加进来的立刻排进预取(存进 RustFS),并告诉账号下每台在线设备去重取。
+/// 追加后告诉账号下每台在线设备去重取。
 /// 一首都没加上就不广播:歌单没变。
 pub(crate) async fn more(
     State(state): State<AppState>,
@@ -354,7 +353,7 @@ async fn top_up(
     Ok(())
 }
 
-/// 补一批进共享歌单,排进预取,通知各台,交回追加之后的整份。
+/// 补一批进共享歌单,通知各台,交回追加之后的整份。
 async fn load_more(
     state: &AppState,
     account: &Account,
@@ -380,7 +379,6 @@ async fn load_more(
             .map_err(|err| error::map_error(&err))?
     };
     tracing::info!(added, "电台歌单追加了新歌");
-    prefetch::enqueue(state, account.id, &refs).await;
     tell_radio_changed(state, account.id);
     shared_list(state, account.id).await
 }

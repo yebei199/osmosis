@@ -3,15 +3,19 @@
 use std::io::{Read, Seek};
 use std::sync::Arc;
 
-use stream_download::storage::temp::TempStorageProvider;
+use stream_download::source::SourceStream;
 use stream_download::{Settings, StreamDownload};
 
 use crate::runtime::runtime;
 use crate::{AudioError, range_stream};
 
+mod cache;
+mod progress;
 mod tuning;
 
-pub use tuning::{PREFETCH_BYTES, StreamHealth, Tuning};
+pub use cache::CacheEntry;
+pub use progress::StreamHealth;
+pub use tuning::{PREFETCH_BYTES, Tuning};
 
 /// 音频源:一个能读、能跳的字节流。
 ///
@@ -25,8 +29,7 @@ pub trait Source:
 impl<T: Read + Seek + Send + Sync + 'static> Source for T {}
 
 /// 一条已经可以直接送进 [`Player`] 的流式音频。
-pub type Loaded =
-    rodio::Decoder<StreamDownload<TempStorageProvider>>;
+pub type Loaded = rodio::Decoder<Box<dyn Source>>;
 
 /// 把一条直链变成可播放的流式音频:开流 + 解码,全在后台 runtime 上完成。
 ///
@@ -63,6 +66,37 @@ pub async fn load_timed(
     (Loaded, StreamHealth, crate::open_timing::Laps),
     AudioError,
 > {
+    open_stream(url, tuning, None, StreamHealth::default())
+        .await
+}
+
+/// Open a track, retaining the completed download when a cache entry is supplied.
+pub async fn load_track(
+    url: &str,
+    entry: Option<CacheEntry>,
+    health: StreamHealth,
+) -> Result<(Loaded, StreamHealth), AudioError> {
+    health.buffering(true);
+    let result = open_stream(
+        url,
+        Tuning::PRODUCTION,
+        entry,
+        health.clone(),
+    )
+    .await;
+    health.buffering(false);
+    result.map(|(loaded, status, _)| (loaded, status))
+}
+
+async fn open_stream(
+    url: &str,
+    tuning: Tuning,
+    entry: Option<CacheEntry>,
+    health: StreamHealth,
+) -> Result<
+    (Loaded, StreamHealth, crate::open_timing::Laps),
+    AudioError,
+> {
     use std::sync::OnceLock;
     use std::sync::atomic::{
         AtomicU64, AtomicUsize, Ordering,
@@ -82,8 +116,10 @@ pub async fn load_timed(
             let prefetched = Arc::new(OnceLock::<Instant>::new());
             let prefetch_mark = prefetched.clone();
 
-            let health = StreamHealth::default();
-            let flag = health.0.clone();
+            let recording = cache::Recording::new(entry);
+            let flag = health.clone();
+            let progress = health.clone();
+            let mut throughput = progress::Throughput::default();
             // 连续失联的次数。**来了数据就清零** —— 不清的话,一首歌里两次相隔
             // 几分钟、各自都缓过来了的短抖动会被算成一次断流,把歌掐掉。
             let misses = Arc::new(AtomicUsize::new(0));
@@ -96,7 +132,8 @@ pub async fn load_timed(
             let settings = Settings::default()
                 .prefetch_bytes(tuning.prefetch_bytes)
                 .retry_timeout(tuning.retry_timeout)
-                .on_progress(move |_, state, _| {
+                .on_progress(move |stream: &range_stream::RangeStream, state, _| {
+                    throughput.observe(&progress, &state, stream.content_length().final_value());
                     let target = match state.phase {
                         stream_download::StreamPhase::Prefetching {
                             target,
@@ -128,7 +165,7 @@ pub async fn load_timed(
                         stream.header("Accept-Ranges"),
                     );
                     if missed >= give_up_after {
-                        flag.store(true, Ordering::Relaxed);
+                        flag.fail();
                         // 取消让下载任务收尾并置为失败,此后所有 read 立刻报错 ——
                         // 不取消的话它会永远重连下去,读的那一头永远挂着。
                         token.cancel();
@@ -141,7 +178,7 @@ pub async fn load_timed(
                     range_stream::RangeStream,
                 >(
                     parsed,
-                    TempStorageProvider::default(),
+                    recording.storage(),
                     settings,
                 ))
                 .await;
@@ -153,14 +190,25 @@ pub async fn load_timed(
             // 长度得在流被搬进解码任务之前问 —— 之后它就归解码器了。
             // 拿不到(上游没给 Content-Length)时这一首只能往前跳,见 [`decode`]。
             let byte_len = stream.content_length();
+            let handle = stream.handle();
 
             // 解码要阻塞读若干秒(等够探测格式的字节),不能占着 async 线程。
             let decoder = tokio::task::spawn_blocking(
-                move || decode(stream, byte_len),
+                move || decode(Box::new(stream) as Box<dyn Source>, byte_len),
             )
             .await
             .map_err(|e| AudioError::Stream(e.to_string()))??;
             let decoded_at = Instant::now();
+            let completed = health.clone();
+            tokio::spawn(async move {
+                handle.wait_for_completion().await;
+                completed.finished();
+                if let Some(len) = byte_len
+                    && completed.complete() && !completed.gave_up()
+                {
+                    tokio::task::spawn_blocking(move || recording.finish(len));
+                }
+            });
 
             let laps = laps(
                 host,

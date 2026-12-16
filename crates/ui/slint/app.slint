@@ -149,10 +149,13 @@ export component MainWindow inherits Window {
     property <length> nav-gap: 2px;
     property <length> nav-group-gap: 20px;
     // 单个导航项高。窗口矮到排不下十行时一起收(最小高 520),而不是让沉底组压上去。
-    // 180px 是行之外的全部:内边距、品牌、十行的间距、两处分组间隔。
-    out property <length> nav-slot-h: max(32px, min(40px, (root.height
-        - root.safe-area-insets.top - root.safe-area-insets.bottom - 180px)
-        / (Destinations.listen.length + Destinations.library.length + Destinations.account.length)));
+    property <length> capsule-size: 44px;
+    property <int> nav-count: root.nav-top-count + Destinations.account.length;
+    // 胶囊上下各留一格，账户组沉底。按侧栏实际可用高度折算行高。
+    property <length> nav-fixed-h: root.nav-pad-top + root.nav-brand-h + root.nav-pad-bottom
+        + (root.nav-count - 1) * root.nav-gap + root.nav-group-gap
+        + root.capsule-size + 2 * Space.md;
+    out property <length> nav-slot-h: clamp((root.nav-h - root.nav-fixed-h) / root.nav-count, 32px, 40px);
     // 侧栏宽(Layout.nav-w)。out:Rust 读它定纹理尺寸。
     out property <length> nav-w: Layout.nav-w;
     // 侧栏纹理跟随状态条下方的页面高度,底部安全区仍由主行消化。
@@ -347,7 +350,7 @@ export component MainWindow inherits Window {
                                 Rectangle {
                                     width: 32px;
                                     height: 32px;
-                                    border-radius: 16px;
+                                    border-radius: Radius.pill;
                                     background: Theme.danger-wash;
                                     Icon {
                                         size: 18px;
@@ -546,7 +549,7 @@ export component MainWindow inherits Window {
                                             y: 4px;
                                             width: 16px;
                                             height: 16px;
-                                            border-radius: 8px;
+                                            border-radius: Radius.pill;
                                             background: Theme.accent;
                                         }
                                         Rectangle {
@@ -554,7 +557,7 @@ export component MainWindow inherits Window {
                                             y: 4px;
                                             width: 16px;
                                             height: 16px;
-                                            border-radius: 8px;
+                                            border-radius: Radius.pill;
                                             border-width: 2px;
                                             border-color: Theme.text;
                                         }
@@ -813,10 +816,10 @@ export component MainWindow inherits Window {
         if Shell.group-banner != "" && !root.group-expanded: group-capsule := Rectangle {
             // 宽版式落在侧栏两组之下、沉底那组之上的空当里,水平居中。
             x: Shell.compact ? root.width - root.safe-area-insets.right - 60px
-                : root.safe-area-insets.left + (root.nav-w - 44px) / 2;
+                : root.safe-area-insets.left + (root.nav-w - root.capsule-size) / 2;
             y: page-stack.y + (Shell.compact ? 16px : root.nav-capsule-y);
-            width: 44px;
-            height: 44px;
+            width: root.capsule-size;
+            height: root.capsule-size;
             border-radius: Radius.pill;
             background: Theme.surface;
             border-color: Theme.accent;

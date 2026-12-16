@@ -305,6 +305,9 @@ pub struct TracksDto {
     Debug, Clone, PartialEq, Eq, Serialize, Deserialize,
 )]
 pub struct PlaySourceDto {
+    /// True for an archived copy. Older servers omit this field.
+    #[serde(default)]
+    pub archived: bool,
     /// 平台签发的临时直链。带签名、会过期,**不要缓存**。
     pub url: String,
     /// 音频容器格式,如 `"mp3"`、`"flac"`。

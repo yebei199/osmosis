@@ -118,6 +118,7 @@ pub(super) async fn prepare(
     player: Arc<Result<audio::Player, audio::AudioError>>,
     notice: Option<slint::Weak<MainWindow>>,
     track: TrackDto,
+    health: audio::StreamHealth,
 ) -> Result<(audio::Loaded, audio::StreamHealth), String> {
     // 没声卡就在这里认输,别等下载完才发现放不了。
     if let Err(error) = player.as_ref() {
@@ -140,34 +141,89 @@ pub(super) async fn prepare(
             .await
             .map_err(|error| error.to_string());
     }
-    let source = match api::play_source(&track.id).await {
-        Ok(source) => source,
-        Err(error) => {
-            // 点播失败一律弹通知:状态行只在设备组面板里,平时看不见,
-            // 只靠它的话界面看起来就是卡住了(取地址被网易风控时正是这样)。
-            // 网易云没绑的那一种由 `report_failure` 换成带去处的通知。
-            if let Some(ui) =
-                notice.and_then(|weak| weak.upgrade())
-            {
-                crate::pages::account::report_failure(
-                    &ui,
-                    "点播失败",
-                    &error,
-                );
-            }
+    let entry = cache_entry(&track);
+    if let Some(entry) = &entry
+        && let Some(decoded) = entry.open().await
+    {
+        return Ok((decoded, health));
+    }
+    let source = api::play_source(&track.id)
+        .await
+        .map_err(|error| source_failure(notice, &error))?;
+    open_source(&track, source, entry, health).await
+}
 
-            return Err(
-                crate::pages::account::request_failure_text(
-                    &error,
+#[cfg(not(target_arch = "wasm32"))]
+fn source_failure(
+    notice: Option<slint::Weak<MainWindow>>,
+    error: &api::ApiError,
+) -> String {
+    if let Some(ui) = notice.and_then(|weak| weak.upgrade())
+    {
+        crate::pages::account::report_failure(
+            &ui,
+            "点播失败",
+            error,
+        );
+    }
+    crate::pages::account::request_failure_text(error)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn open_source(
+    track: &TrackDto,
+    source: api::PlaySourceDto,
+    entry: Option<audio::CacheEntry>,
+    health: audio::StreamHealth,
+) -> Result<(audio::Loaded, audio::StreamHealth), String> {
+    let archived = source.archived;
+    let primary =
+        open_audio(source, entry.clone(), health).await;
+    match primary {
+        Err(error) if archived => {
+            log::warn!("归档开流失败，尝试网易云直链");
+            let direct = api::direct_source(&track.id).await
+                .map_err(|fallback| format!("{error}，取直链也失败了: {fallback}"))?;
+            open_audio(
+                direct,
+                entry,
+                audio::StreamHealth::for_track(
+                    track.duration_ms,
                 ),
-            );
+            )
+            .await
         }
-    };
-    // 开流与解码都在 `audio` 自己的后台 runtime 上跑 —— 这里是 Slint 的 UI 线程,
-    // 没有 tokio 反应堆,也不能被阻塞读占住。
-    audio::load(&source.url)
+        result => result,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn open_audio(
+    source: api::PlaySourceDto,
+    entry: Option<audio::CacheEntry>,
+    health: audio::StreamHealth,
+) -> Result<(audio::Loaded, audio::StreamHealth), String> {
+    let cache = entry.filter(|_| !source.trial);
+    audio::load_track(&source.url, cache, health)
         .await
         .map_err(|error| error.to_string())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn cache_entry(
+    track: &TrackDto,
+) -> Option<audio::CacheEntry> {
+    let dir = api::state_file("track-cache")?;
+    let token = api::session::token()?;
+    let mut key = blake3::Hasher::new();
+    for part in [&token, &track.platform, &track.id] {
+        key.update(&(part.len() as u64).to_le_bytes());
+        key.update(part.as_bytes());
+    }
+    Some(audio::CacheEntry::new(
+        &dir,
+        key.finalize().as_bytes(),
+    ))
 }
 
 /// 把备好的源交给播放器。**不可撤销**的那一半,同步、立刻生效。
@@ -187,11 +243,12 @@ pub(super) fn emit(
 
     let Ok(player) = player.as_ref() else { return };
     // 换歌即换证据。上一首的死亡证明留着的话,新歌一放空就会被误报成断流。
-    stream.borrow_mut().replace(health);
+    stream.borrow_mut().replace(health.clone());
     // 先归一再缓冲,顺序是硬的:`buffered` 交出的源对外声称 48kHz 立体声,
     // 格式得先对上;缓冲把解码挪到自己的线程,声卡回调从此不碰网络(见
     // `audio::buffered`)。少了这一层,网络抖一下就是设备欠载。
-    let source = buffered(normalize(decoded));
+    let source =
+        buffered(normalize(decoded)).with_download(health);
     // 跳转状态得在源被交出去之前取走:此后它归 rodio,外面再也够不着。
     seeking.borrow_mut().replace(source.seek_state());
     match start {

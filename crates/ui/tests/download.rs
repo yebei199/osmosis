@@ -23,10 +23,16 @@ fn menu(ui: &MainWindow) -> Option<testing::ElementHandle> {
 fn download_button(
     ui: &MainWindow,
 ) -> Option<testing::ElementHandle> {
-    testing::ElementHandle::find_by_accessible_label(
-        ui, "下载",
-    )
-    .next()
+    // 播放抽屉也有同名按钮，只操作此次打开的曲目菜单。
+    menu(ui)?
+        .query_descendants()
+        .match_predicate(|item| {
+            item.accessible_role()
+                == Some(testing::AccessibleRole::Button)
+                && item.accessible_label().as_deref()
+                    == Some("下载")
+        })
+        .find_first()
 }
 
 /// 菜单**按住了才出现,收了就消失**。

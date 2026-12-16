@@ -3,7 +3,9 @@
 use axum::extract::{Query, State};
 use similar_asserts::assert_eq;
 
+use crate::AppState;
 use server::bangdream::proto::Album;
+use server::store::account::Account;
 use server::store::cache;
 
 use crate::routes::testing::{
@@ -48,20 +50,29 @@ async fn stored(
     .expect("读详情")
 }
 
-#[tokio::test]
-async fn search_writes_its_tracks_into_the_cache() {
-    let case = "search_details";
+async fn catalog_fixture(
+    case: &str,
+) -> (AppState, Account) {
     let pool = testing::pool().await;
     let account = testing::fresh_account(&pool, case).await;
     let fake = FakeUpstream {
         listed: listed(case),
         ..FakeUpstream::default()
     };
-    let state = testing::state(
-        pool.clone(),
-        testing::serve(fake).await,
-    );
+    (
+        testing::state_with_archive(
+            pool,
+            testing::serve(fake).await,
+        ),
+        account,
+    )
+}
 
+#[tokio::test]
+async fn search_writes_its_tracks_into_the_cache() {
+    let case = "search_details";
+    let (state, account) = catalog_fixture(case).await;
+    let pool = state.pool.clone();
     let response = search_tracks(
         State(state),
         account,
@@ -90,22 +101,23 @@ async fn search_writes_its_tracks_into_the_cache() {
 #[tokio::test]
 async fn daily_writes_its_tracks_into_the_cache() {
     let case = "daily_details";
-    let pool = testing::pool().await;
-    let account = testing::fresh_account(&pool, case).await;
-    let fake = FakeUpstream {
-        listed: listed(case),
-        ..FakeUpstream::default()
-    };
-    let state = testing::state(
-        pool.clone(),
-        testing::serve(fake).await,
-    );
-
+    let (state, account) = catalog_fixture(case).await;
+    let pool = state.pool.clone();
     let mut response = daily(State(state), account)
         .await
         .expect("日推应该成功")
         .0;
 
+    let ids: Vec<_> = response
+        .tracks
+        .iter()
+        .map(|track| track.id.clone())
+        .collect();
+    assert!(!ids.is_empty());
+    let queued: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM prefetch_jobs WHERE track_id = ANY($1))"
+    ).bind(ids).fetch_one(&pool).await.expect("查日推是否触发归档");
+    assert!(!queued);
     // 推荐日是日推出口挂上的,不在缓存的详情里
     for track in &mut response.tracks {
         assert!(track.facets.picked_on.is_some());

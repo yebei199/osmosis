@@ -22,7 +22,9 @@ use futures_util::Stream;
 use stream_download::http::HttpStream;
 
 use crate::stream_client::StreamClient;
-use stream_download::source::SourceStream;
+use stream_download::source::{
+    ContentLength, SourceStream,
+};
 
 /// 包一层 [`HttpStream`],只改重连那一步。
 pub struct RangeStream(HttpStream<StreamClient>);
@@ -56,7 +58,7 @@ impl SourceStream for RangeStream {
         HttpStream::create(params).await.map(Self)
     }
 
-    fn content_length(&self) -> Option<u64> {
+    fn content_length(&self) -> ContentLength {
         self.0.content_length()
     }
 

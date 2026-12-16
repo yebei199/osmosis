@@ -216,10 +216,11 @@ export component PlayerBar inherits Rectangle {
                         overflow: elide;
                     }
                     // 缓冲时这一格是唯一说明「还在动」的东西,提亮。
-                    if root.show-time: clock := Text {
+                    if root.show-time || Player.download-percent >= 0: clock := Text {
                         horizontal-stretch: 0;
-                        text: Player.buffering ? "缓冲中…" : Player.progress-text;
-                        color: Player.buffering ? Theme.accent-ink
+                        text: Player.download-percent >= 0 ? "已缓冲 " + Player.download-percent + "%"
+                            : Player.buffering ? "缓冲中…" : Player.progress-text;
+                        color: Player.buffering || Player.download-percent >= 0 ? Theme.accent-ink
                             : root.immersive ? Theme.immersive-faint : Theme.text-faint;
                         font-size: TextSize.small;
                     }

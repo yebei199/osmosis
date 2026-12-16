@@ -69,7 +69,7 @@ export component ProgressBar inherits Rectangle {
                 height: 9px;
                 x: parent.width * clamp(root.shown, 0.0, 1.0) - self.width / 2;
                 y: (parent.height - self.height) / 2;
-                border-radius: 4.5px;
+                border-radius: Radius.pill;
                 background: Theme.text;
                 drop-shadow-offset-y: 1px;
                 drop-shadow-blur: 3px;
@@ -191,7 +191,7 @@ export component VolumeControl inherits HorizontalLayout {
                 height: 16px;
                 x: parent.width * clamp(root.volume, 0.0, 1.0) - self.width / 2;
                 y: (parent.height - self.height) / 2;
-                border-radius: 8px;
+                border-radius: Radius.pill;
                 background: #ffffff;
                 drop-shadow-offset-y: 2px;
                 drop-shadow-blur: 6px;

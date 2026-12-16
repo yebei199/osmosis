@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use zbus::zvariant::{ObjectPath, OwnedValue, Value};
+use zbus::{ObjectPath, OwnedVariant, Variant};
 
 use super::{MICROS_PER_MILLI, NO_TRACK, TRACK_PREFIX};
 
@@ -66,7 +66,7 @@ pub(super) fn track_path(id: &str) -> String {
 /// 一首歌的 Metadata。
 pub(super) fn metadata_of(
     now: &ui::NowPlaying,
-) -> HashMap<String, OwnedValue> {
+) -> HashMap<String, OwnedVariant> {
     let mut map = HashMap::new();
 
     // 路径转不出来就整条不发:一条非法 object path 会让对面丢掉整个 Metadata,
@@ -107,14 +107,14 @@ pub(super) fn metadata_of(
     map
 }
 
-/// 往 Metadata 里放一个键。转不成 `OwnedValue` 的就不放:宁可少一个键,
+/// 往 Metadata 里放一个键。转不成 `OwnedVariant` 的就不放:宁可少一个键,
 /// 也不要让整条 Metadata 发不出去。
 pub(super) fn put(
-    map: &mut HashMap<String, OwnedValue>,
+    map: &mut HashMap<String, OwnedVariant>,
     key: &str,
-    value: Value<'_>,
+    value: Variant<'_>,
 ) {
-    match OwnedValue::try_from(value) {
+    match OwnedVariant::try_from(value) {
         Ok(value) => {
             map.insert(key.to_owned(), value);
         }

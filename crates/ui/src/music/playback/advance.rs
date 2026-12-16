@@ -53,6 +53,9 @@ pub(in crate::music) fn start_prefetch(
             // 预取失败不声张:它只是提速,没成就照常走原路
             None,
             track.clone(),
+            audio::StreamHealth::for_track(
+                track.duration_ms,
+            ),
         )
         .await;
         deck.prefetching.set(false);

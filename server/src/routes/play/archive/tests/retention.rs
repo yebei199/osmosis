@@ -65,7 +65,7 @@ async fn stored_at(
 }
 
 /// 把一首放进某个账号的「我的喜欢」(#146 起红心归自家库)。
-async fn liked_by(
+pub(super) async fn liked_by(
     tx: &mut sqlx::PgConnection,
     account: &Account,
     id: &str,
@@ -106,8 +106,7 @@ async fn in_playlist(
     .expect("加歌失败");
 }
 
-/// 清理(ADR 0037):红心的留着,今天播过的留着,日推里没听的留着;其余的删,
-/// 普通歌单里的和听过的日推也删。
+/// 红心和当天的归档保留，未听的日推不享有额外保留期。
 #[tokio::test]
 async fn the_sweep_keeps_only_liked_and_recent_tracks() {
     let f = fixture("ar_sweep", false).await;
@@ -166,18 +165,21 @@ async fn the_sweep_keeps_only_liked_and_recent_tracks() {
             .await
             .expect("清理应当成功");
 
-    assert!(
-        removed >= 3,
-        "至少删掉旧的、歌单里的、听过的日推"
-    );
+    assert!(removed >= 4, "普通歌单和日推都不保留音频");
     assert_eq!(f.objects.get(&old_key), None);
     assert!(f.objects.get(&liked_key).is_some());
     assert!(f.objects.get(&recent_key).is_some());
     assert_eq!(f.objects.get(&listed_key), None);
     assert_eq!(f.objects.get(&heard_key), None);
+    assert_eq!(f.objects.get(&picked_key), None);
+    let titles =
+        server::store::daily::list(&mut tx, f.account.id)
+            .await
+            .expect("读取日推");
     assert!(
-        f.objects.get(&picked_key).is_some(),
-        "没听的日推等人来听"
+        titles
+            .iter()
+            .any(|track| track.track.track_id == picked)
     );
     let left = |id: &str| {
         sqlx::query_scalar::<_, i64>(
@@ -374,97 +376,9 @@ fn make_room_takes_as_few_as_it_needs() {
     assert_eq!(make_room(90, 40, 100, &[]), None);
 }
 
-/// 名次:「我的喜欢」0、当天日推 1、其他歌单 2、哪都不在 3;换了日推,旧的那批掉到 3。
+/// 回收旧归档只看红心，非红心按最后播放时间排序。
 #[tokio::test]
-async fn ranks_follow_liked_then_daily_then_playlists() {
-    let f = fixture("ar_rank", false).await;
-    let mut tx = f.state.pool.begin().await.unwrap();
-    let id = |n| testing::track_id("ar_rank", n);
-    liked_by(&mut tx, &f.account, &id(1)).await;
-    in_playlist(&mut tx, &f.account, &id(3)).await;
-    server::store::daily::add(
-        &mut tx,
-        f.account.id,
-        &[netease(&id(1)), netease(&id(2))],
-    )
-    .await
-    .unwrap();
-
-    let mut ranks = Vec::new();
-    for n in 1..=4 {
-        ranks.push(
-            ledger::rank(&mut tx, "netease", &id(n))
-                .await
-                .unwrap(),
-        );
-    }
-    assert_eq!(ranks, vec![0, 1, 2, ledger::UNKEPT]);
-
-    crate::routes::testing::hear(
-        &mut tx,
-        f.account.id,
-        &netease(&id(2)),
-    )
-    .await;
-    assert_eq!(
-        ledger::rank(&mut tx, "netease", &id(2))
-            .await
-            .unwrap(),
-        ledger::UNKEPT
-    );
-}
-
-/// 未听池超了上限:从最早存的删音频,日推里的行留着,听到时再取。红心的不算在内。
-#[tokio::test]
-async fn the_pool_loses_its_oldest_audio_but_keeps_the_title()
- {
-    let f = fixture("ar_pool", false).await;
-    let mut tx = f.state.pool.begin().await.unwrap();
-    let id = |n| testing::track_id("ar_pool", n);
-    let first =
-        stored_days_ago(&mut tx, &f.objects, &id(1), 0)
-            .await;
-    let second =
-        stored_days_ago(&mut tx, &f.objects, &id(2), 0)
-            .await;
-    let liked =
-        stored_days_ago(&mut tx, &f.objects, &id(3), 0)
-            .await;
-    liked_by(&mut tx, &f.account, &id(3)).await;
-    server::store::daily::add(
-        &mut tx,
-        f.account.id,
-        &[
-            netease(&id(1)),
-            netease(&id(2)),
-            netease(&id(3)),
-        ],
-    )
-    .await
-    .unwrap();
-
-    let removed = super::super::trim_pool(
-        &mut tx,
-        f.objects.as_ref(),
-        4096,
-    )
-    .await
-    .expect("挤未听池应当成功");
-
-    assert_eq!(removed, 1);
-    assert_eq!(f.objects.get(&first), None);
-    assert!(f.objects.get(&second).is_some());
-    assert!(f.objects.get(&liked).is_some());
-    let kept =
-        server::store::daily::list(&mut tx, f.account.id)
-            .await
-            .unwrap();
-    assert_eq!(kept.len(), 2, "歌名留着,红心的不摆");
-}
-
-/// 为名次靠前的让位时,只请名次在它之后的;越靠后越先,同名次里最久没播的先。
-#[tokio::test]
-async fn the_ones_behind_yield_last_played_first() {
+async fn unliked_tracks_yield_last_played_first() {
     let f = fixture("ar_yield", false).await;
     let mut tx = f.state.pool.begin().await.unwrap();
     let id = |n| testing::track_id("ar_yield", n);
@@ -475,25 +389,17 @@ async fn the_ones_behind_yield_last_played_first() {
     stored_days_ago(&mut tx, &f.objects, &id(3), 1).await;
     stored_days_ago(&mut tx, &f.objects, &id(4), 2).await;
 
-    let ours = async |tx: &mut sqlx::PgConnection, rank| {
-        ledger::yielding_to(tx, rank)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|track| track.track_id)
-            .filter(|track_id| {
-                track_id.starts_with(&testing::scoped(
-                    "ar_yield",
-                ))
-            })
-            .collect::<Vec<_>>()
-    };
-
-    assert_eq!(
-        ours(&mut tx, 0).await,
-        vec![id(4), id(3), id(2)]
-    );
-    assert_eq!(ours(&mut tx, 2).await, vec![id(4), id(3)]);
+    let ours: Vec<_> = ledger::unliked(&mut tx)
+        .await
+        .expect("可回收归档")
+        .into_iter()
+        .map(|track| track.track_id)
+        .filter(|track_id| {
+            track_id
+                .starts_with(&testing::scoped("ar_yield"))
+        })
+        .collect();
+    assert_eq!(ours, vec![id(4), id(2), id(3)]);
 }
 
 /// 统计入口带着配置的空间上限。

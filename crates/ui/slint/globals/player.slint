@@ -70,6 +70,8 @@ export global Player {
     // 拖两分钟就是好几秒 —— 那期间进度条不动、声音不出,不说一句的话
     // 看起来就是卡死了(见 ui/src/music.rs 的 bind-seek)。
     in property <bool> buffering: false;
+    // 下载不足时显示已到达的文件比例，-1 表示不在等下载。
+    in property <int> download-percent: -1;
     // 当前音量,0..=1。开局由本地设置恢复(见 api::settings)。
     in property <float> volume: 1.0;
     callback volume-changed(float);

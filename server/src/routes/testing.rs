@@ -718,6 +718,23 @@ pub(crate) fn state(
     }
 }
 
+/// Enable a private in-memory archive for route tests.
+pub(crate) fn state_with_archive(
+    pool: PgPool,
+    upstream: Upstream,
+) -> AppState {
+    AppState {
+        archive: Some(
+            crate::routes::play::archive::Archive::new(
+                std::sync::Arc::new(
+                    MemoryObjects::default(),
+                ),
+            ),
+        ),
+        ..state(pool, upstream)
+    }
+}
+
 /// 内存里的对象存储,替掉 S3 —— 路由测试不必起 RustFS。
 ///
 /// 签出来的「链接」是 `memory://键`:客户端不会真去取它,测试只看交出的是不是它。

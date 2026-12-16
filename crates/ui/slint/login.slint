@@ -9,7 +9,7 @@
 
 import { Button, ButtonKind, Sheet, TextField } from "widgets.slint";
 import { Icon, Icons } from "icons.slint";
-import { Theme, Space, TextSize, Weight, Tracking } from "theme.slint";
+import { Theme, Radius, Space, TextSize, Weight, Tracking } from "theme.slint";
 
 export component LoginPage inherits Rectangle {
     // 正在等服务端答复。按钮据此变灰,免得连点发出两次注册。
@@ -56,7 +56,7 @@ export component LoginPage inherits Rectangle {
                         y: 4px;
                         width: 16px;
                         height: 16px;
-                        border-radius: 8px;
+                        border-radius: Radius.pill;
                         background: Theme.accent;
                     }
                     Rectangle {
@@ -64,7 +64,7 @@ export component LoginPage inherits Rectangle {
                         y: 4px;
                         width: 16px;
                         height: 16px;
-                        border-radius: 8px;
+                        border-radius: Radius.pill;
                         border-width: 2px;
                         border-color: Theme.text;
                     }

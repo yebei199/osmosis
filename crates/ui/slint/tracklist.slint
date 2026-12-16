@@ -249,7 +249,7 @@ export component TrackList inherits ListView {
                                 Rectangle {
                                     width: 3px;
                                     height: Player.is-playing ? bar : 3px;
-                                    border-radius: 1.5px;
+                                    border-radius: Radius.pill;
                                     background: Theme.accent;
                                 }
                             }
@@ -261,6 +261,7 @@ export component TrackList inherits ListView {
             // 歌名在上、歌手在下。宽版式右边多一列专辑(比例 1.5 : 1)。
             title-cell := VerticalLayout {
                 horizontal-stretch: 3;
+                min-width: 0px;
                 preferred-width: 0px;
                 alignment: center;
                 spacing: 2px;
@@ -283,6 +284,7 @@ export component TrackList inherits ListView {
             }
             if Shell.wide: album-cell := Text {
                 horizontal-stretch: 2;
+                min-width: 0px;
                 preferred-width: 0px;
                 text: row.album;
                 color: Theme.text-dim;

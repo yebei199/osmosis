@@ -48,6 +48,12 @@ pub(in crate::music) fn play_current(
     }
     ui.global::<Player>().set_is_playing(false);
     ui.global::<Player>().set_now_loading(!instant);
+    let health =
+        audio::StreamHealth::for_track(track.duration_ms);
+    deck.stream.replace(Some(health.clone()));
+    deck.seeking.take();
+    ui.global::<Player>().set_buffering(false);
+    ui.global::<Player>().set_download_percent(-1);
 
     // spawn_local 的 future 要到下一轮事件循环才跑,而 Loading 要立刻显示。
     //
@@ -181,6 +187,7 @@ pub(in crate::music) fn play_current(
                             player,
                             Some(noticing),
                             track,
+                            health,
                         )
                         .await
                     }
@@ -301,6 +308,7 @@ fn push_stopped(ui: &MainWindow, deck: &Deck) {
     ui.global::<Player>().set_is_playing(false);
     ui.global::<Player>().set_now_loading(false);
     ui.global::<Player>().set_buffering(false);
+    ui.global::<Player>().set_download_percent(-1);
     ui.global::<Viz>().set_now_title(
         track
             .map_or("", |track| track.title.as_str())
@@ -391,6 +399,15 @@ pub(in crate::music) fn start_auto_advance(
             // 多数时候根本没在看那一页。
             crate::music::queuepage::refresh(&ui, &deck);
             push_seek_state(&ui, &deck);
+            let percent = deck.stream.borrow().as_ref()
+                .and_then(audio::StreamHealth::buffering_percent);
+            ui.global::<Player>().set_download_percent(
+                if matches!(state, PlaybackState::Playing(_) | PlaybackState::Loading(_)) {
+                    percent.map_or(-1, |value| value as i32)
+                } else {
+                    -1
+                }
+            );
             // 媒体控件搭同一趟车。它自己去重,平帧推出去的是零个字节。
             push_media(&ui, &deck);
 

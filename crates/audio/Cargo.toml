@@ -7,7 +7,10 @@ description = "音频播放能力层:把一条直链变成声音,并吸收各端
 
 [dependencies]
 rodio.workspace = true
+# 采样通道要能在不取走采样的情况下判断是否装满、是否已经关闭。
+async-channel = "2"
 stream-download.workspace = true
+tempfile.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
 rustfft = "6"
 # 只用来记流的失联与重连。各平台入口已各自装好 logger。
@@ -34,9 +37,10 @@ cpal = "0.18"
 libc = "0.2"
 
 # 桌面把送声线程升实时要请 rtkit(见 src/output/rtkit.rs,#192)。纯 Rust 的 D-Bus,不要 libdbus;
-# 版本跟着 Cargo.lock 里已有的那份走(i-slint-backend-winit 与 apps/desktop 的 MPRIS 都用它)。
+# 与 apps/desktop 的 MPRIS 共用同一版本。
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = "5"
+zbus.workspace = true
+async-io.workspace = true
 
 # 安卓直接用 NDK 的 AAudio:cpal 的 AAudio 后端给的两个时刻不是同一个钟(#137 ⑤ 调查)。
 # 与 cpal 依赖的是同一个 ndk 0.9。minSdk 是 29,api-level-28 的接口都在。

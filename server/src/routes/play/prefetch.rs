@@ -1,9 +1,7 @@
 //! 预取:把该存的曲目存进桶(要无损,给不出存最高可得,#152),不等谁去播它(#147)。
 //!
 //! 队列在 Postgres(`server::store::prefetch`),这里是入队的入口与后台 worker。
-//! 只排三类:红心的(点红心、导入,以及进程起来时把「我的喜欢」排一遍)、电台新歌
-//! 和日推里没听的;外加 `/played` 报上一首还没存的。
-//! 普通歌单不排:不是红心的听过当天就清掉,预先存只是白下一遍。
+//! 只有红心入队。点红心、首次导入、启动补存和发现归档缺失时排队。
 //!
 //! 每个音源一组 worker、一个限速器:worker 数管同时下几首(边下边传,每首只占
 //! 路上那几块的内存,但与正在播放的那首抢出口带宽),限速器管多久问一次音源。
@@ -82,7 +80,7 @@ fn env_number(name: &str) -> Option<NonZeroU32> {
 
 /// 以这个账号的凭据把这些曲目排进队列。没配对象存储就什么都不做。
 ///
-/// 失败只记日志:入队是顺手的事,不该让加歌、点心、取日推失败。
+/// 归档失败不影响收藏和播放。
 pub(crate) async fn enqueue(
     state: &AppState,
     account_id: i64,
@@ -220,49 +218,50 @@ async fn step(
     }
 }
 
-/// 这首命中了任务所属账号的屏蔽规则。查不了就当没命中,下载不算灾难。
-async fn blocked(state: &AppState, job: &Job) -> bool {
-    let track = job.track();
-    let Ok(mut conn) = state.pool.acquire().await else {
-        return false;
-    };
-    crate::routes::library::blocks::hits(
+/// 旧版任务和等待期间被取消的红心都可能没有收藏者。取源前重新选凭据，
+/// 账号已取消收藏时不能再用它下载别人的歌。
+async fn collector(
+    state: &AppState,
+    job: &Job,
+) -> Result<Option<account::Account>, server::error::AppError>
+{
+    let mut conn = state.pool.acquire().await?;
+    let Some(id) = server::store::liked::collector(
         &mut conn,
         job.account_id,
-        std::slice::from_ref(&track),
+        &job.platform,
+        &job.track_id,
     )
-    .await
-    .is_ok_and(|hits| !hits.is_empty())
+    .await?
+    else {
+        return Ok(None);
+    };
+    if !crate::routes::library::blocks::hits(
+        &mut conn,
+        id,
+        &[job.track()],
+    )
+    .await?
+    .is_empty()
+    {
+        return Ok(None);
+    }
+    account::find(&mut conn, id).await
 }
 
 /// 办一个已经领到的任务:存,再按结果删行、记原因或退避。
 pub(crate) async fn run(state: &AppState, job: &Job) {
-    let track = job.track();
-    if blocked(state, job).await {
-        if let Ok(mut conn) = state.pool.acquire().await
-            && let Err(err) =
-                prefetch::finish(&mut conn, job).await
-        {
-            tracing::warn!(track_id = %job.track_id, ?err, "屏蔽的任务删不掉");
-        }
-        return;
-    }
-    let outcome = match state.pool.acquire().await {
-        Ok(mut conn) => {
-            account::find(&mut conn, job.account_id)
-                .await
-                .map_err(|err| format!("{err:?}"))
-        }
-        Err(err) => Err(err.to_string()),
-    };
-    let outcome = match outcome {
-        // 账号删了,任务本该随它级联删掉;走到这里只是恰好撞上,当办完
+    let outcome = match collector(state, job).await {
         Ok(None) => Ok(Stored::Already),
         Ok(Some(account)) => {
-            archive::store_track(state, &account, &track)
-                .await
+            archive::store_track(
+                state,
+                &account,
+                &job.track(),
+            )
+            .await
         }
-        Err(err) => Err(err),
+        Err(err) => Err(format!("{err:?}")),
     };
 
     let settled = match state.pool.acquire().await {

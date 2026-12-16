@@ -110,6 +110,39 @@ pub async fn count(
     Ok(n.try_into().unwrap_or(i32::MAX))
 }
 
+/// Find a collector for a shared archive, preferring the requesting account.
+pub async fn collector(
+    conn: &mut PgConnection,
+    preferred: i64,
+    platform: &str,
+    track_id: &str,
+) -> Result<Option<i64>, AppError> {
+    Ok(sqlx::query_scalar(
+        "SELECT p.account_id FROM local_playlist_tracks t
+         JOIN local_playlists p ON p.id = t.playlist_id
+         WHERE p.system = $1 AND t.platform = $2 AND t.track_id = $3
+         ORDER BY (p.account_id = $4) DESC, p.account_id LIMIT 1",
+    )
+    .bind(SYSTEM)
+    .bind(platform)
+    .bind(track_id)
+    .bind(preferred)
+    .fetch_optional(conn)
+    .await?)
+}
+
+/// SQL predicate for an object shared by all collectors.
+pub(crate) fn any_account_sql(row: &str) -> String {
+    format!(
+        "EXISTS (
+             SELECT 1 FROM local_playlist_tracks lt
+             JOIN local_playlists lp ON lp.id = lt.playlist_id
+             WHERE lp.system = '{SYSTEM}'
+               AND lt.platform = {row}.platform AND lt.track_id = {row}.track_id
+         )"
+    )
+}
+
 /// 别名 `row` 那一行(带 account_id、platform、track_id)这个账号红心了。
 pub(crate) fn of_account_sql(row: &str) -> String {
     format!(

@@ -22,23 +22,6 @@ impl Tuning {
     };
 }
 
-/// 一条流有没有已经放弃。
-///
-/// 断流与放完了在下游长得一模一样 —— 都是采样不再来、源结束。这个句柄是**唯一**
-/// 能把两者分开的东西:它由放弃那一刻的同一段代码置位,不是事后猜的
-/// (见 `docs/adr/0013`)。
-#[derive(Clone, Debug, Default)]
-pub struct StreamHealth(
-    pub(crate) std::sync::Arc<std::sync::atomic::AtomicBool>,
-);
-
-impl StreamHealth {
-    /// 这条流是不是已经放弃了。源结束时问它:为真是断流,为假是放完了。
-    pub fn gave_up(&self) -> bool {
-        self.0.load(std::sync::atomic::Ordering::Relaxed)
-    }
-}
-
 /// 起播前先攒够多少字节。
 ///
 /// 它保的只有**开头那几秒**:那时 [`buffered`] 的解码缓冲还是空的,来不及垫。

@@ -160,7 +160,7 @@ export component Drawer inherits Rectangle {
     callback volume-changed(float);
     callback set-output(string);
 
-    border-radius: Shell.compact ? 24px : Radius.xl;
+    border-radius: Shell.compact ? Radius.drawer-compact : Radius.xl;
     background: Theme.raised;
     border-width: Theme.dark ? 0px : 1px;
     border-color: Theme.line;

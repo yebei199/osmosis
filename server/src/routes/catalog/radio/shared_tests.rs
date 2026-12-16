@@ -1,5 +1,5 @@
 //! 共享电台歌单(#186):各台读到同一份、加载新歌追加并通知各台、
-//! 听过的挪进「已听过」、新歌立刻排进预取。
+//! 听过的挪进「已听过」、新歌只进列表。
 
 use std::sync::Arc;
 
@@ -382,10 +382,9 @@ async fn playing_something_else_does_not_notify() {
     assert!(!told(&mut inbox));
 }
 
-/// AC-3:加进来的新歌立刻排进预取队列(之后由 worker 存进 RustFS,
-/// 那一段见 `routes::play::archive` 的 `a_queued_job_is_stored_and_leaves_the_queue`)。
+/// 电台只补元数据，不排音频下载。
 #[tokio::test]
-async fn new_tracks_are_queued_for_prefetch() {
+async fn new_tracks_are_not_queued_for_prefetch() {
     let case = "radio_shared_prefetch";
     let id = |n| track_id(case, n);
     let (state, account) =
@@ -405,7 +404,7 @@ async fn new_tracks_are_queued_for_prefetch() {
     .fetch_all(&state.pool)
     .await
     .unwrap();
-    assert_eq!(queued, vec![id(1), id(2), id(3)]);
+    assert!(queued.is_empty());
 }
 
 /// 未听的不够:服务端自己补,不等客户端来要。

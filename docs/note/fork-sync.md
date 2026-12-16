@@ -1,8 +1,9 @@
-# 手动同步 fork
+# Slint 的历史补丁
 
-本项目的 slint 走 `yebei199/slint` 的 `dev` 分支,当前基于上游正式 tag v1.18.1,
-保留窗口活动状态与安卓滚轮两条补丁。femtovg 0.27.0 已包含 femtovg#302,
-依赖已改回 crates.io。fork 不自动跟进上游,需要时按本文跑一遍。
+从 Slint 1.19.1 起直接使用 crates.io 正式版。上游已处理 Android 滚轮事件，项目也没有调用
+fork 添加的 `Window::is_active()`。正常升级无需同步 fork。
+
+以下记录 v1.18.1 时期的维护流程，仅供查阅。
 
 不上定时任务是刻意的:`master` 要保持从上游**纯快进**,而 GitHub 的定时 workflow
 只从默认分支读取,往 master 塞一个上游没有的 workflow 文件就把快进本身破坏了。

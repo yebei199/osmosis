@@ -4,8 +4,7 @@
 //! 各端音频后端的差异(linux 走 alsa、android 走 AAudio、web 将来走 WebAudio)
 //! 到此为止,不向上传播。
 //!
-//! **边下边播,不整曲下载。** [`load`] 给出的流句柄实现 `Read + Seek`,
-//! rodio 读多少就下多少,首播不必等整首下完。
+//! 下载和解码并行。网速不足时先攒够数据再恢复，完整歌曲可留在本地缓存。
 //!
 //! 解码与出声刻意分开:出声需要真实声卡,断言不了;而解码才是真会出故障的地方 ——
 //! 直链过期时上游返回的是一个 HTML 页面,不是音频。
@@ -35,7 +34,8 @@ mod runtime;
 
 pub use error::AudioError;
 pub use loader::{
-    Loaded, PREFETCH_BYTES, Source, StreamHealth, Tuning,
-    load, load_timed, load_with,
+    CacheEntry, Loaded, PREFETCH_BYTES, Source,
+    StreamHealth, Tuning, load, load_timed, load_track,
+    load_with,
 };
 pub use player::{Player, clamped_volume};
