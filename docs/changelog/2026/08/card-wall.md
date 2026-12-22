@@ -2,7 +2,7 @@
 
 ## 1. Change Purpose
 
-改版(#56)的压轴件 #66,决策在 [`adr/0025`](../../adr/0025-card-wall-is-the-music-main-view.md):
+改版(#56)的压轴件 #66,决策在 [`adr/0025`](../../../adr/0025-card-wall-is-the-music-main-view.md):
 挑歌环节开进「Slint + Bevy 同一块显存」的架构主线,曲目封面成为 3D 场景里的物体。
 卡墙是每日推荐分区的默认视图;列表是同一批卡塌回 z=0,不是第二个页面。
 

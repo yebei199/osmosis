@@ -2,7 +2,7 @@
 
 ## 1. Change Purpose
 
-第一步(见 `docs/change_log/2026-07-28/play-page-step-1.md`)交付了 warp 视觉与沉浸
+第一步(见 `docs/changelog/2026/07/play-page-step-1.md`)交付了 warp 视觉与沉浸
 覆层,但本项目相对 Mineradio 的结构优势 —— UI 像素与 3D 像素同一合成体系、可互相
 遮挡 —— 还停留在设施层面没有兑现;省电门的「聚焦」条件也因上游 API 缺口用可见近似
 顶着。本次把两件事都落地:封面卡成为第一张深度卡片,粒子从它前后掠过;slint fork

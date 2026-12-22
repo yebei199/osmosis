@@ -10,7 +10,7 @@ feature 面已经超出能验证的范围:桌面、android、web 三端各声明
 剩下的不是「同样的应用少个 3D 页」,而是缺三处视觉的半成品。而 3D 演示页本身,是最后
 一个「只为展示 3D 而存在」的界面,它展示的那套机制现在由播放页真正在用。
 
-决定见 [`docs/adr/0011`](../../adr/0011-bevy-is-a-hard-dependency-not-a-feature.md)。
+决定见 [`docs/adr/0011`](../../../adr/0011-bevy-is-a-hard-dependency-not-a-feature.md)。
 
 ## 2. Change Scope
 
@@ -74,7 +74,7 @@ web 的 bevy **唯一渲染的东西就是 3D 演示页** —— 它走 `run_wit
 ## 5. 留下的东西
 
 液态玻璃后处理的架构没有作废,只是没有消费者了。两条踩出来的结论搬进了
-[`docs/slint/visual-effects-and-shaders.md`](../../slint/visual-effects-and-shaders.md) 第五节:
+[`docs/slint/visual-effects-and-shaders.md`](../../../slint/visual-effects-and-shaders.md) 第五节:
 
 1. 后处理要长进 bevy 的渲染管线,别在旁边自己起一趟提交 —— 改成 `FullscreenMaterial`
    之后链上只剩一张纹理、一个写入方,净删 239 行。

@@ -5,8 +5,9 @@
 Osmosis:一个带 3D 视觉的音乐播放器(搜歌、边下边播、多设备遥控、封面点云与卡墙),
 建在「Slint UI + Bevy 3D + 同一个 wgpu device」上,一份 Rust 代码出 linux 桌面与 android,
 外加一个 axum 后端。用户自己的项目,发行件装在用户自己的桌面、平板和手机上。产品叙述见
-[`README.md`](README.md),术语 [`CONTEXT.md`](CONTEXT.md),架构决策 [`docs/adr/`](docs/adr/),
-UI 硬规则 [`docs/design.md`](docs/design.md),待办 [`docs/TODO.md`](docs/TODO.md)。
+[`README.md`](README.md),术语 [`CONTEXT.md`](CONTEXT.md),UI 硬规则 [`docs/design.md`](docs/design.md)。
+项目记录:待办 [`TODO.md`](TODO.md),现状 [`docs/architecture/`](docs/architecture/README.md),
+决定 [`docs/adr/`](docs/adr/README.md),落实证明 [`docs/changelog/`](docs/changelog/README.md)。
 
 ## 结构
 

@@ -21,12 +21,11 @@ desktop / android。这条更贵的路买到了什么、还能长成什么,见
 | 功能                    | 状态                                               |
 |-------------------------|----------------------------------------------------|
 | 音乐播放                | 能用。搜歌、边下边播、上下首、随机                 |
-| 遥控                    | 能用。一台设备选另一台当输出,那台自己拉流出声       |
-| 多设备同步出声          | 重做中(#137)。旧的 WebRTC 同播已删               |
+| 多设备播放              | 能用。几台设备一起放同一首,组里每台都能控制       |
 | 3D 可视化               | 能用(desktop / android)。播放页的封面点云          |
 | AI 助手                 | 未开工。形态已定:应用内助手,把播放器已有能力当工具调 |
 
-最后一行是路线上的意图,一行代码都还没有;任务总账在 [`docs/TODO.md`](docs/TODO.md)。
+最后一行是路线上的意图,一行代码都还没有;做不做还没定,见 [ADR 0043](docs/adr/0043-what-osmosis-carries-beyond-playback.md)。
 
 界面有两种**版式**,由运行时窗口宽度切换(< 600px 导航在底部,否则在左侧竖栏),桌面上把窗口
 拖窄就能看到移动端的样子,见 [`docs/adr/0007`](docs/adr/0007-layout-mode-by-width-not-by-platform.md)。
@@ -44,59 +43,14 @@ NixOS 侧由 `nixos_config` 的 `fetchurl` 钉住这份产物、解压后消费�
 | 想知道                         | 看                                                       |
 |--------------------------------|----------------------------------------------------------|
 | 术语的含义与边界               | [`CONTEXT.md`](CONTEXT.md)                               |
-| 某个选择为什么是这样           | [`docs/adr/`](docs/adr/)                                 |
+| 各部分怎样协作、代码在哪       | [`docs/architecture/`](docs/architecture/README.md)      |
+| 某个选择为什么是这样           | [`docs/adr/`](docs/adr/README.md)                        |
+| 哪些决定已经落实               | [`docs/changelog/`](docs/changelog/README.md)            |
 | 这套选型的能力上限             | [`docs/note/vision.md`](docs/note/vision.md)             |
 | UI 的设计原则与硬规则          | [`docs/design.md`](docs/design.md)                       |
-| 接下来要做什么                 | [`docs/TODO.md`](docs/TODO.md)                           |
+| 正在做什么、接下来做什么       | [`TODO.md`](TODO.md)                                     |
 | 怎么装机、调试、看界面、打 APK | [`docs/note/dev-workflow.md`](docs/note/dev-workflow.md) |
 | AI 助手要先知道的结构与事实    | [`AGENTS.md`](AGENTS.md)                                 |
-
-## 目录结构
-
-Cargo workspace。依赖方向严格单向,反向永久禁止:
-
-```
-apps/*        ─→  ui  ─┬─→  app-core  ─┐
-                       ├─→  api  ──────┼─→  contract
-                       └─→  syncplay  ─┘
-                                └─→  audio  ←─  ui
-
-apps/desktop  ─→  render3d                     不经过 ui
-apps/android  ─┘
-```
-
-```
-crates/contract/   线上格式(响应体、协议版本号)。依赖只允许 serde
-crates/app-core/   客户端领域:状态与改变状态的规则。不依赖 slint,不做 IO
-crates/api/        HTTP 客户端。native/wasm 的差异在此吸收,不向上传播
-crates/audio/      把一条直链变成声音,并吸收各端音频后端的差异
-crates/syncplay/   设备之间的信令客户端:在线名册与遥控(crate 名是已删的同播留下的)
-crates/render3d/   bevy 在共享 wgpu device 上离屏渲染,产出 slint::Image
-crates/ui/         Slint 界面声明 + 组装点:把 api 注入 app-core
-apps/desktop/      桌面平台入口(linux / windows / macOS)
-apps/android/      Android 平台入口(cdylib)+ gradle/ 打包工程
-apps/ios/          iOS 平台入口(staticlib)。冻结中(#105),打包需 macOS
-apps/web/          Web 平台入口(cdylib + wasm-bindgen)。冻结中(#105)
-server/            axum 后端:共享 contract,并把 bang-dream 的 gRPC 翻成 HTTP/JSON
-server/proto/      那份 gRPC 契约的副本。上游在 bang-dream,它是独立仓库
-assets/            图标源(一份 svg,三端都从它派生)与桌面的 .desktop
-docker/            Docker 构建工作流(给没有 nix 的机器);见 docker/README.md
-Android.nix        NixOS 本机原生工具链(nix-shell)
-xtask/             构建逻辑(`cargo xtask android`),容器/本机通用
-release/           把已发布的 release 推到各设备与 nixos_config(`just rollout`)
-```
-
-`app-core` 不知道 `api` 的存在:网络由 `ui` 注入。这既让领域逻辑能脱离网络单测,
-也让 `Send` 约束被关在 `api` 内部,`app-core` 因此能原样编到 wasm。见
-[`docs/adr/0002`](docs/adr/0002-send-boundary-lives-inside-api-crate.md)。
-
-`audio` 与 `syncplay` 只在非 wasm 下挂进 `ui`:cpal 在 wasm 上不存在,无条件依赖会让
-web 端编不过。`render3d` 则绕过 `ui` 直接挂在平台入口上 —— 它是 desktop 与 android
-各自把 bevy 装进自己渲染循环的事,ui 只收一张 `slint::Image`。
-
-裸 `cargo build` 只构建桌面链路(workspace 的 `default-members`)。
-android / web / ios / server 一律靠 `-p` 显式构建 —— 因为 `android_main` 在宿主机
-target 上根本编不过。
 
 ## 跑起来
 
@@ -143,11 +97,8 @@ RustFS 归档播放。归档缺失或打不开时再取网易云直链。服务�
 歌曲缓存按登录会话隔离，共用 256 MiB、最多 256 首的预算，超限先淘汰最久未用的歌曲。
 播放和预取期间的临时文件另计。试听片段、未完成的文件和单首超过预算的歌曲不保留。
 
-遥控走同账号的信令连接(`/signal`):选另一台设备当输出,本机不出声,那台自己拿直链
-自己放(见 [`docs/adr/0030`](docs/adr/0030-remote-control-is-a-second-session-shape.md))。
-axum 只转控制消息,不碰音频。原先的 WebRTC 同播已删(#137,
-[`docs/adr/0008`](docs/adr/0008-syncplay-is-webrtc-media-p2p.md) 废止),多台设备同步出声
-在 #137 里重做。
+同账号的几台设备可以组成一组一起放,组里每台都能控制,也可以只当遥控器不出声。状态由服务端持有,
+经信令连接(`/signal`)广播,音频由各台自己取(见 [`docs/adr/0032`](docs/adr/0032-group-playback-is-one-server-held-state.md))。
 
 装机、调试、打 APK、让 AI 助手看见运行中的界面,都在
 [`docs/note/dev-workflow.md`](docs/note/dev-workflow.md)。
