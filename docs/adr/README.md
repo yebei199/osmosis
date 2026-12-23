@@ -41,6 +41,7 @@
 - [0038 播放键是封面透镜](0038-the-play-key-is-a-cover-lens-not-a-shader.md)
 - [0039 强调色上的文字随明暗取对比](0039-accent-text-follows-the-accents-lightness.md)
 - [0040 日夜开关是 unicat-switch](0040-the-day-night-switch-is-unicat-switch.md)
+- 提案,待用户定:[0044 封面的颜色归内容,绿归操作](0044-cover-colours-content-green-marks-actions.md)
 - 已被 0036 取代:[0024 Home 是启动器](0024-home-is-the-shell-launcher.md)
 - 三面轮换已被 0029 取代:[0028 播放条收成一个组件](0028-player-bar-is-one-component-with-three-faces.md)
 
