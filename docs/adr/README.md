@@ -28,20 +28,22 @@
 
 - [0010 装饰入 3D,功能留 2D](0010-play-page-decoration-in-3d-function-in-2d.md)(最底层由 0038 修订)
 - [0012 封面点云是一个 mesh](0012-cover-point-cloud-is-one-mesh-in-the-bevy-scene.md)(已降为可选效果,见 0041)
-- [0041 封面实物是默认效果](0041-the-cover-as-an-object-is-the-default-effect.md)
+- [0041 封面实物是默认效果](0041-the-cover-as-an-object-is-the-default-effect.md)(背景与版式由 0046 修订)
+- 未实现:[0046 封面与歌词同在一页,各占一块](0046-cover-and-lyrics-share-the-play-page.md)
+- 实施中:[0045 中文歌词与中文译文不显示](0045-chinese-lyrics-are-not-shown.md)
 - 已被 0041 取代:[0014 视觉预设只留一档](0014-one-visual-preset-with-the-seam-left-in-place.md)
 
 ## 界面
 
 - [0007 版式由窗口宽度决定](0007-layout-mode-by-width-not-by-platform.md)
-- [0023 绿是唯一的强调色](0023-green-is-the-only-accent.md)(取值由 0039 修订)
-- [0025 卡墙是主视图](0025-card-wall-is-the-music-main-view.md)
-- [0029 播放条是主条加抽屉](0029-player-bar-is-main-bar-plus-drawer.md)(由 0036、0038 修订)
+- [0029 播放条是主条加抽屉](0029-player-bar-is-main-bar-plus-drawer.md)(由 0036、0044 修订)
 - [0036 九个一级目的地,一层导航](0036-one-level-of-music-destinations.md)
-- [0038 播放键是封面透镜](0038-the-play-key-is-a-cover-lens-not-a-shader.md)
-- [0039 强调色上的文字随明暗取对比](0039-accent-text-follows-the-accents-lightness.md)
 - [0040 日夜开关是 unicat-switch](0040-the-day-night-switch-is-unicat-switch.md)
-- 提案,待用户定:[0044 封面的颜色归内容,绿归操作](0044-cover-colours-content-green-marks-actions.md)
+- 实施中:[0044 每一页是一张海报,颜色来自它的封面](0044-each-page-is-a-poster-coloured-by-its-cover.md)
+- 已被 0044 取代:[0023 绿是唯一的强调色](0023-green-is-the-only-accent.md)、
+  [0025 卡墙是主视图](0025-card-wall-is-the-music-main-view.md)、
+  [0038 播放键是封面透镜](0038-the-play-key-is-a-cover-lens-not-a-shader.md)、
+  [0039 强调色上的文字随明暗取对比](0039-accent-text-follows-the-accents-lightness.md)
 - 已被 0036 取代:[0024 Home 是启动器](0024-home-is-the-shell-launcher.md)
 - 三面轮换已被 0029 取代:[0028 播放条收成一个组件](0028-player-bar-is-one-component-with-three-faces.md)
 

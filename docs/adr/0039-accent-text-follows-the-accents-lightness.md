@@ -1,6 +1,6 @@
 # 强调色换值,accent-text 随明暗各取对比,红心并入绿
 
-日期:2026-11-11。状态:已采纳。修订 [`0023`](0023-green-is-the-only-accent.md) 的取值与
+日期:2026-11-11。状态:2026-12-26 由 [`0044`](0044-each-page-is-a-poster-coloured-by-its-cover.md) 取代(字与底的对比度要求并入它的规则 3)。原先修订 [`0023`](0023-green-is-the-only-accent.md) 的取值与
 `accent-text` 一条;「绿是唯一的强调色」不变,并且收得更紧。
 
 ## 背景
