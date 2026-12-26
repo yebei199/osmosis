@@ -1,6 +1,8 @@
 # 封面与歌词同在一页,各占一块
 
 日期:2026-12-26。状态:已采纳,已实现,手机上的帧率与发热还没量。用户定 3D 保留、版式由维护者定。
+2026-12-27 由 [`0047`](0047-lyrics-are-made-of-the-cover.md) 修订:化字下平时只看一句,由封面的粒子拼成,展开整栏才照本篇的分法;
+关于点云的几条随点云删除失效。
 
 修订 [`0041`](0041-the-cover-as-an-object-is-the-default-effect.md) 的背景与版式、
 [`0010`](0010-play-page-decoration-in-3d-function-in-2d.md) 的歌词页。

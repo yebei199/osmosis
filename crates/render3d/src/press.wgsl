@@ -31,10 +31,7 @@ struct Press {
 }
 
 @group(0) @binding(0) var<uniform> press: Press;
-// 封面各处该印多浓:正在用的,与重印之前的。
-@group(0) @binding(1) var ink_now: texture_2d<f32>;
-@group(0) @binding(2) var ink_was: texture_2d<f32>;
-@group(0) @binding(3) var ink_sampler: sampler;
+// first 是封面各处该印多浓,second 是重印之前的那份。
 
 // 一格多大。行按六角错开,行距是它的 √3/2。
 const CELL: f32 = 10.0;
@@ -47,11 +44,6 @@ const SCATTER: f32 = 0.62;
 // 取封面中间偏上的一条:人脸多在那里,而纸是横的。
 const BAND_TOP: f32 = 0.16;
 const BAND_TALL: f32 = 0.5;
-
-@vertex
-fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
-    return vec4<f32>(corner(i) * 2.0 - 1.0, 0.0, 1.0);
-}
 
 fn hash(p: vec2<f32>) -> f32 {
     var q = fract(p * vec2<f32>(0.1031, 0.1030));
@@ -134,8 +126,8 @@ fn spot_at(q: vec2<f32>) -> Spot {
     let t = clamp((along + 0.32 * loud) / SCATTER, 0.0, 1.0);
     let density = t * t * (3.0 - 2.0 * t);
     let uv = vec2<f32>(clamp(along, 0.0, 1.0), BAND_TOP + BAND_TALL * down);
-    let now = textureSampleLevel(ink_now, ink_sampler, uv, 0.0).r;
-    let was = textureSampleLevel(ink_was, ink_sampler, uv, 0.0).r;
+    let now = textureSampleLevel(first, smooth_sampler, uv, 0.0).r;
+    let was = textureSampleLevel(second, smooth_sampler, uv, 0.0).r;
 
     // 重印:从右往左,每颗点先收成零再按新封面长出来。
     let turn = clamp(press.pointer.w * 1.7 - (1.0 - along) * 0.5 - seed * 0.2, 0.0, 1.0);

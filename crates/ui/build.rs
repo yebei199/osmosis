@@ -30,6 +30,11 @@ fn main() {
     .join("fonts")
     .join(side);
     println!("cargo:rerun-if-changed={}", fonts.display());
+    // 播放页的字由粒子拼(src/viz.rs 的 LYRIC_FONTS),用的是同一份字体文件。
+    println!(
+        "cargo:rustc-env=OSMOSIS_FONT_DIR={}",
+        fonts.display()
+    );
 
     let config = slint_build::CompilerConfiguration::new()
         .with_library_paths(

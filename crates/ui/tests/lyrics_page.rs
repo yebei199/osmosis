@@ -1,4 +1,4 @@
-//! 播放页怎么分地方,与歌词栏怎么动(docs/adr/0046)。无头跑。
+//! 封面实物下播放页怎么分地方,与歌词栏怎么动(docs/adr/0046)。无头跑。化字的在 `words_page.rs`。
 //!
 //! 「现在唱到第几行」归 `app_core::current_line`,推送的去重归 `runtime::lyric_push`,各有自己的
 //! 单测。这里钉的是界面这一半:封面与字谁也不盖谁,当前句停在那条线上,换句是滚过去的,
@@ -18,13 +18,16 @@ use ui::{LyricRow, MainWindow, Player, Shell, Viz};
 
 use crate::{element, playback_window, present};
 
-const WIDE: [(f32, f32); 3] =
+pub(crate) const WIDE: [(f32, f32); 3] =
     [(1280.0, 800.0), (1000.0, 700.0), (640.0, 540.0)];
-const NARROW: [(f32, f32); 3] =
+pub(crate) const NARROW: [(f32, f32); 3] =
     [(420.0, 900.0), (393.0, 852.0), (360.0, 640.0)];
 
 /// 每一行的样子各不相同:短的、会折行的、带译文的,行高因此都不一样。
-fn sheet(count: usize, translated: bool) -> Vec<LyricRow> {
+pub(crate) fn sheet(
+    count: usize,
+    translated: bool,
+) -> Vec<LyricRow> {
     (0..count)
         .map(|index| LyricRow {
             text: match index % 3 {
@@ -45,7 +48,11 @@ fn sheet(count: usize, translated: bool) -> Vec<LyricRow> {
         .collect()
 }
 
-fn put(ui: &MainWindow, rows: Vec<LyricRow>, current: i32) {
+pub(crate) fn put(
+    ui: &MainWindow,
+    rows: Vec<LyricRow>,
+    current: i32,
+) {
     let viz = ui.global::<Viz>();
     viz.set_lyric_has_translation(
         rows.iter().any(|row| !row.translation.is_empty()),
@@ -64,7 +71,9 @@ fn handles(
 /// 露在栏里的行:行号与原文那一块。
 ///
 /// 元素树只交得出看得见的行,第几个因此不等于第几行,行号从字里认(见 [`sheet`])。
-fn words(ui: &MainWindow) -> Vec<(usize, ElementHandle)> {
+pub(crate) fn words(
+    ui: &MainWindow,
+) -> Vec<(usize, ElementHandle)> {
     handles(ui, "LyricsColumn::words")
         .into_iter()
         .map(|line| (number(&line), line))
@@ -94,16 +103,18 @@ fn line(ui: &MainWindow, index: usize) -> ElementHandle {
 }
 
 /// 走 `ms` 毫秒。动画从第一次被读到那一刻起算,所以走之前先读一遍。
-fn elapse(ui: &MainWindow, ms: u64) {
+pub(crate) fn elapse(ui: &MainWindow, ms: u64) {
     testing::mock_elapsed_time(Duration::ZERO);
     for (_, line) in words(ui) {
         line.absolute_position();
         line.computed_opacity();
     }
-    // 两份歌名同一时刻只露一份,看这首有没有歌词。
-    for id in
-        ["PlayPage::play-title", "PlayPage::solo-title"]
-    {
+    // 几份歌名同一时刻只露一份,看是哪种分法。
+    for id in [
+        "PlayPage::play-title",
+        "PlayPage::solo-title",
+        "PlayPage::single-title",
+    ] {
         for title in handles(ui, id) {
             title.absolute_position();
         }
@@ -112,19 +123,29 @@ fn elapse(ui: &MainWindow, ms: u64) {
 }
 
 /// 等所有过渡走完。
-fn settle(ui: &MainWindow) {
+pub(crate) fn settle(ui: &MainWindow) {
     for _ in 0..3 {
         elapse(ui, 700);
     }
 }
 
+/// 选了封面实物的播放页。
+fn sleeve_window(
+    (width, height): (f32, f32),
+    compact: bool,
+) -> MainWindow {
+    let ui = playback_window(width, height, compact);
+    ui.global::<Viz>().set_viz_effect(1);
+    ui
+}
+
 /// 播放页展开、摆着一首唱到第 `current` 行的歌。
 fn singing(
-    (width, height): (f32, f32),
+    size: (f32, f32),
     compact: bool,
     current: i32,
 ) -> MainWindow {
-    let ui = playback_window(width, height, compact);
+    let ui = sleeve_window(size, compact);
     ui.global::<Viz>().set_now_title("歌词测试曲".into());
     ui.global::<Viz>().set_now_artists("某人".into());
     put(&ui, sheet(40, false), current);
@@ -133,7 +154,7 @@ fn singing(
 }
 
 /// 换窗口大小与版式。一个进程只能开一次测试平台,要试几种大小就在同一扇窗上换。
-fn resize(
+pub(crate) fn resize(
     ui: &MainWindow,
     (width, height): (f32, f32),
     compact: bool,
@@ -162,14 +183,14 @@ fn resting_at(ui: &MainWindow, index: usize) -> f32 {
 
 /// 一块矩形:左、上、右、下。
 #[derive(Clone, Copy, Debug)]
-struct Area {
-    left: f32,
-    top: f32,
-    right: f32,
-    bottom: f32,
+pub(crate) struct Area {
+    pub(crate) left: f32,
+    pub(crate) top: f32,
+    pub(crate) right: f32,
+    pub(crate) bottom: f32,
 }
 
-fn area(of: &ElementHandle) -> Area {
+pub(crate) fn area(of: &ElementHandle) -> Area {
     let at = of.absolute_position();
     let size = of.size();
     Area {
@@ -180,12 +201,15 @@ fn area(of: &ElementHandle) -> Area {
     }
 }
 
-fn area_of(ui: &MainWindow, id: &str) -> Area {
+pub(crate) fn area_of(ui: &MainWindow, id: &str) -> Area {
     area(&element(ui, id))
 }
 
 /// 封面此刻占着窗口的哪一块。边长以窗口高为单位。
-fn cover(ui: &MainWindow, (w, h): (f32, f32)) -> Area {
+pub(crate) fn cover(
+    ui: &MainWindow,
+    (w, h): (f32, f32),
+) -> Area {
     let at = ui.global::<Viz>().get_placement();
     let half = at.side * h / 2.0;
     Area {
@@ -202,9 +226,16 @@ fn middle(line: &ElementHandle) -> f32 {
     (at.top + at.bottom) / 2.0
 }
 
-fn click(ui: &MainWindow, id: &str) {
+pub(crate) fn click(ui: &MainWindow, id: &str) {
     element(ui, id)
         .mock_single_click(PointerEventButton::Left);
+}
+
+/// 按一下返回(桌面的 Esc)。
+pub(crate) fn press_back(ui: &MainWindow) {
+    ui.window().dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Escape.into(),
+    });
 }
 
 // ── 分地方 ────────────────────────────────────────────────────────
@@ -226,6 +257,33 @@ fn text_above_the_bar(
         "{size:?}:歌词只剩 {lyrics:?}"
     );
     (title, lyrics)
+}
+
+/// 封面实物摆在哪、多大,一个数一个数钉住:别的效果换版式不许带着它动。
+#[test]
+fn the_sleeve_keeps_its_places() {
+    let ui = singing(WIDE[0], false, 5);
+    let check = |size: (f32, f32),
+                 compact,
+                 at: [f32; 3]| {
+        resize(&ui, size, compact);
+        let placed = ui.global::<Viz>().get_placement();
+        for (got, want) in
+            [placed.x, placed.y, placed.side].iter().zip(at)
+        {
+            assert!(
+                (got - want).abs() < 1e-3,
+                "{size:?}:{placed:?} 不是 {at:?}"
+            );
+        }
+    };
+    check((1280.0, 800.0), false, [0.27, 0.44, 0.5]);
+    check((640.0, 540.0), false, [0.27, 0.44, 0.403]);
+    // 封面上沿在 62px,边长是窗宽的 0.74。
+    check((420.0, 900.0), true, [0.5, 0.2416, 0.3453]);
+    ui.global::<Viz>().set_lyrics_expanded(true);
+    // 72px 的一张,左上角在 (20, 62)。
+    check((420.0, 900.0), true, [0.1333, 0.1089, 0.08]);
 }
 
 /// 宽版式:封面在左,歌名与歌词在右,一直到播放条上沿。
@@ -278,7 +336,7 @@ fn a_song_without_lyrics_centres_the_cover() {
         .map(|size| (size, false))
         .into_iter()
         .chain(NARROW.map(|size| (size, true)));
-    let ui = playback_window(WIDE[0].0, WIDE[0].1, false);
+    let ui = sleeve_window(WIDE[0], false);
     ui.global::<Viz>()
         .set_now_title("一首没有词的曲子".into());
     for (size, compact) in sizes {
@@ -377,19 +435,12 @@ fn back_collapses_the_lyrics_before_closing_the_page() {
     let ui = singing(NARROW[0], true, 5);
     ui.global::<Viz>().set_lyrics_expanded(true);
     settle(&ui);
-    let back = || {
-        ui.window().dispatch_event(
-            WindowEvent::KeyPressed {
-                text: Key::Escape.into(),
-            },
-        );
-    };
 
-    back();
+    press_back(&ui);
     assert!(!ui.global::<Viz>().get_lyrics_expanded());
     assert!(ui.global::<Shell>().get_play_page_open());
 
-    back();
+    press_back(&ui);
     assert!(!ui.global::<Shell>().get_play_page_open());
 }
 
@@ -500,7 +551,7 @@ fn the_next_line_scrolls_into_place() {
 /// 半路展开播放页:一打开就停在当前句,不从第一句滚过来。
 #[test]
 fn opening_mid_song_does_not_scroll_from_the_top() {
-    let ui = playback_window(1280.0, 800.0, false);
+    let ui = sleeve_window(WIDE[0], false);
     put(&ui, sheet(40, false), 30);
     elapse(&ui, 1);
     let at = resting_at(&ui, 30);

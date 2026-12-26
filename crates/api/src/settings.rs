@@ -56,12 +56,12 @@ pub enum ThemeMode {
     Deserialize,
 )]
 #[serde(rename_all = "snake_case")]
-pub enum VizEffect {
-    /// 封面实物:一块印着封面的薄封套。默认。
+pub enum PlayEffect {
+    /// 化字:封面由粒子铺成,唱到一句就拼成那一句。默认。
     #[default]
+    Words,
+    /// 封面实物:一块印着封面的薄封套。
     Object,
-    /// 封面点云。
-    Cloud,
 }
 
 /// 动效停止时间的默认值,单位分钟(用户 2026-12-26 定)。
@@ -139,7 +139,8 @@ pub struct Settings {
     /// 随机播放开不开。拨一次记一次,没拨过是 [`contract::SHUFFLE_BY_DEFAULT`]。
     pub shuffle: bool,
     /// 播放页的效果。跟着设备走:手机上可能想要轻一点的那个,桌面上未必。
-    pub viz_effect: VizEffect,
+    // 换过键名,理由同 `ambient_stop_minutes`:旧键 `viz_effect` 里多半存着旧默认值。
+    pub play_effect: PlayEffect,
     /// 环境动效多久不碰就停。跟着设备走:手机上省电,桌面上可以一直动。
     // 换过键名:旧键 `ambient_idle` 里多半存着旧默认值,沿用会让新默认不生效。
     #[serde(rename = "ambient_stop_minutes")]
@@ -153,7 +154,7 @@ impl Default for Settings {
             theme: ThemeMode::Dark,
             motion: true,
             shuffle: contract::SHUFFLE_BY_DEFAULT,
-            viz_effect: VizEffect::Object,
+            play_effect: PlayEffect::Words,
             ambient_stop: AmbientStop::default(),
         }
     }
@@ -173,10 +174,9 @@ struct RawSettings {
     motion: Option<bool>,
     aurora_buttons: Option<bool>,
     shuffle: Option<bool>,
-    /// 按字符串收,不直接收枚举:哪天删掉一个效果,老文件里那个名字不该让整份
-    /// 设置解析失败、把音量一起冲回默认。认不得的名字落默认效果。
-    viz_effect: Option<String>,
-    /// 收任意 JSON 值:认不得的只让这一项落默认,不连带冲掉别的设置。
+    /// 这两项收任意 JSON 值,不直接收目标类型:认不得的(删掉的效果、手改坏的数)
+    /// 只让那一项落默认,不让整份设置解析失败、把音量一起冲掉。
+    play_effect: Option<serde_json::Value>,
     ambient_stop_minutes: Option<serde_json::Value>,
 }
 
@@ -206,13 +206,10 @@ pub fn parse(raw: &str) -> Settings {
         shuffle: raw
             .shuffle
             .unwrap_or(contract::SHUFFLE_BY_DEFAULT),
-        viz_effect: raw
-            .viz_effect
+        play_effect: raw
+            .play_effect
             .and_then(|name| {
-                serde_json::from_value(
-                    serde_json::Value::String(name),
-                )
-                .ok()
+                serde_json::from_value(name).ok()
             })
             .unwrap_or_default(),
         ambient_stop: raw
@@ -370,19 +367,37 @@ mod tests {
         );
     }
 
-    /// 播放页效果的选择存得住;老文件没有这个字段时是默认的封面实物。
+    /// 播放页效果的选择存得住,落盘的是名字;老文件没有这个字段时是默认的化字。
     #[test]
-    fn the_viz_effect_survives_and_defaults_to_the_object()
-    {
-        let settings = Settings {
-            viz_effect: VizEffect::Cloud,
-            ..Settings::default()
-        };
-        assert_eq!(parse(&render(&settings)), settings);
+    fn the_play_effect_survives_and_defaults_to_words() {
+        for (effect, name) in [
+            (PlayEffect::Words, "words"),
+            (PlayEffect::Object, "object"),
+        ] {
+            let settings = Settings {
+                play_effect: effect,
+                ..Settings::default()
+            };
+            let raw = render(&settings);
+            assert!(raw.contains(&format!(
+                r#""play_effect":"{name}""#
+            )));
+            assert_eq!(parse(&raw), settings);
+        }
         assert_eq!(
-            parse(r#"{"volume":0.3}"#).viz_effect,
-            VizEffect::Object
+            parse(r#"{"volume":0.3}"#).play_effect,
+            PlayEffect::Words
         );
+    }
+
+    /// 旧键里存着的旧默认值不算数:升级上来的人也看得到新默认。
+    #[test]
+    fn the_old_viz_effect_key_is_ignored() {
+        let parsed = parse(
+            r#"{"volume":0.3,"viz_effect":"object"}"#,
+        );
+        assert_eq!(parsed.play_effect, PlayEffect::Words);
+        assert!((parsed.volume - 0.3).abs() < f32::EPSILON);
     }
 
     /// 默认一小时。
@@ -467,12 +482,20 @@ mod tests {
     /// **边界:认不得的效果名。** 只落回默认效果,别的设置原样保住 ——
     /// 删掉一个效果不该把用户调好的音量一起冲掉。
     #[test]
-    fn an_unknown_viz_effect_falls_back_alone() {
-        let parsed = parse(
-            r#"{"volume":0.3,"viz_effect":"hologram"}"#,
-        );
-        assert_eq!(parsed.viz_effect, VizEffect::Object);
-        assert!((parsed.volume - 0.3).abs() < f32::EPSILON);
+    fn an_unknown_play_effect_falls_back_alone() {
+        for value in ["\"hologram\"", "7", "null"] {
+            let parsed = parse(&format!(
+                r#"{{"volume":0.3,"play_effect":{value}}}"#
+            ));
+            assert_eq!(
+                parsed.play_effect,
+                PlayEffect::Words,
+                "{value}"
+            );
+            assert!(
+                (parsed.volume - 0.3).abs() < f32::EPSILON
+            );
+        }
     }
 
     /// 没有设置文件时给默认值,不是错误 —— 第一次启动走的就是这条路。

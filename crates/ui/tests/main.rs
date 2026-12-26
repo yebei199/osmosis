@@ -27,6 +27,7 @@ mod status_strips;
 mod theme;
 mod thumbnail;
 mod viz_effect;
+mod words_page;
 
 /// 按 id 找元素,没有就当场失败。
 fn element(

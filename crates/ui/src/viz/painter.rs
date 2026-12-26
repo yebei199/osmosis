@@ -8,7 +8,7 @@ use super::{CoverUpdate, VIZ_AUDIO_BYTES, VizControls};
 pub struct Painted {
     /// 空图(width == 0)= 还画不出来,循环会接着要帧。
     pub image: slint::Image,
-    /// 没在放歌也还要接着画:减速、重印、渐变还没走完。必须有尽头。
+    /// 停着也还要接着画:减速、重印、渐变、回弹还没走完。必须有尽头。
     pub settling: bool,
 }
 
@@ -23,7 +23,7 @@ pub trait Painter {
         controls: &VizControls,
         width: u32,
         height: u32,
-    ) -> Option<slint::Image>;
+    ) -> Option<Painted>;
 
     /// 海报的底:流动的底色与跟着音乐动的网点(docs/adr/0044)。
     fn press(

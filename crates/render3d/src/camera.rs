@@ -1,8 +1,10 @@
 //! 相机:播放页那一台的落位,以及把主轴对到窗口某一点上的「移轴镜头」。
 
-use bevy::prelude::*;
-// BSN(next-gen 场景系统,bevy_scene feature)的 bsn! 宏、Scene/SceneList、
-// World::spawn_scene 都已在 bevy::prelude 里,无需额外 use。见 rebuild_content。
+use bevy::prelude::{
+    App, Camera, Camera3d, Color, Entity, Handle, Image,
+    PerspectiveProjection, Projection, Transform, UVec2,
+    Vec2, Vec3, World, default,
+};
 // 0.19 起相机相关类型拆到 bevy_camera,facade 以 `bevy::camera` 再导出。
 use bevy::camera::{
     ClearColorConfig, RenderTarget, SubCameraView,
@@ -11,13 +13,11 @@ use bevy::core_pipeline::tonemapping::Tonemapping;
 
 /// 相机位置,全程不变。
 ///
-/// **正对**点云平面(y=0):偏一点就把那张平面看成俯视的梯形,封面就歪了。封面实物
-/// 要的那一点俯视不靠挪相机,靠把它自己那座台面往前倾(见 `sleeve::motion::STAGE_PITCH`)——
-/// 两个效果共用这一台相机,谁也不该为对方的取景改它。
+/// **正对**封面(y=0):封面实物要的那一点俯视不靠挪相机,靠把它自己那座台面往前倾
+/// (见 `sleeve::motion::STAGE_PITCH`)。
 ///
-/// 刻意**不**随视口长宽比后撤:点云是铺满视野的环境效果,后撤只会把粒子缩成看不见的
-/// 点(小米13 竖屏 aspect 0.45 会后撤 2.2 倍,真机上实测粒子直接消失)。恒用这个距离,
-/// 让点云自然溢出画面四边;封面实物按界面给的边长定尺寸(`sleeve::motion::stage_scale`)。
+/// 不随视口长宽比后撤:封面实物按界面给的边长定尺寸(`sleeve::motion::stage_scale`),
+/// 不会出画。
 pub(crate) const BASE_CAMERA_POS: Vec3 =
     Vec3::new(0.0, 0.0, 8.0);
 
@@ -27,8 +27,7 @@ pub(crate) const BASE_FOV: f32 =
 
 /// 摆放相机(渲染进离屏目标图);返回相机实体供尺寸变化时改 RenderTarget、主体换地方时改镜头。
 ///
-/// 场景里没有 bevy 的光:点云的颜色直接取自封面纹理,封面实物的那盏主光写死在
-/// 它自己的着色器里(见 `sleeve.wgsl`)。
+/// 场景里没有 bevy 的光:封面实物的那盏主光写死在它自己的着色器里(见 `sleeve.wgsl`)。
 pub(crate) fn spawn_camera(
     app: &mut App,
     target: &Handle<Image>,

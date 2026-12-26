@@ -7,7 +7,7 @@ import { LyricsColumn } from "lyrics.slint";
 import { QueuePage } from "queue.slint";
 import { Player } from "globals/player.slint";
 import { Shell } from "globals/shell.slint";
-import { Viz, CoverPlacement } from "globals/viz.slint";
+import { Viz, CoverPlacement, WordStage } from "globals/viz.slint";
 
 // 歌名与歌手。@children 摆在歌手那一行的右端。
 component Caption inherits VerticalLayout {
@@ -85,13 +85,64 @@ component TranslationToggle inherits Rectangle {
     }
 }
 
+// 顶上那一行右边的药丸:展开歌词、切换效果。画出来的比 44px 的热区矮。
+component EntryPill inherits Rectangle {
+    in property <image> icon;
+    // 空的 = 只有图标。
+    in property <string> text;
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+    width: content.preferred-width + 16px;
+    height: 32px;
+    border-radius: Radius.pill;
+    background: touch.has-hover || root.active
+        ? Theme.immersive-text.with-alpha(0.08) : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    content := HorizontalLayout {
+        x: 8px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                size: 18px;
+                source: root.icon;
+                colorize: Theme.immersive-dim;
+            }
+        }
+        if root.text != "": Text {
+            text: root.text;
+            color: Theme.immersive-dim;
+            font-size: TextSize.caption;
+            font-weight: Weight.semibold;
+            letter-spacing: Tracking.cjk-label;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        // 只有图标的那一颗比 44px 窄,热区往左右也探出去一点。
+        x: -4px;
+        y: -6px;
+        width: parent.width + 8px;
+        height: 44px;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 // 播放页:盖住包括导航在内的整个窗口的全屏沉浸层(CONTEXT.md「播放页」)。
 //
-// 三层合成:流动背景(没有显卡的端是糊封面)→ 3D 场景(封面实物或封面点云,铺满整窗)→ 字与控制簇。
+// 三层合成:流动背景(没有显卡的端是糊封面)→ 3D 场景(化字或封面实物,铺满整窗)→ 字与控制簇。
 // 功能(控制簇)永远在最上层 2D、点得到 —— docs/adr/0010。
 //
-// 封面与歌词各有一块自己的地方,谁也不盖谁(docs/adr/0046)。地方怎么分只看两件事:这首有没有
-// 歌词、窗口有多宽。分法在这里算,封面摆在哪报给 Viz.placement,由 render3d 的镜头移过去。
+// 三种分法,都在这里算。封面摆在哪报给 Viz.placement,由 render3d 的镜头移过去。
+// - 只看一句(化字,docs/adr/0047):封面居中,当前这句由它的粒子拼成,摆在哪报给 Viz.word-stage。
+// - 整栏(封面实物;化字展开之后,docs/adr/0046):封面与歌词各占一块,谁也不盖谁。
+// - 没有歌词:封面居中,歌名在它下面。
 //
 // 安全区由外面传进来:`safe-area-insets` 只有 `Window` 有,组件拿不到。
 // 其余状态一律走 global,不从窗口根转发(见 docs/adr/0027)。
@@ -104,8 +155,8 @@ export component PlayPage inherits FocusScope {
     in property <length> bar-w;
 
     // ── 分地方 ──
-    // 封面是一件实物,界面管得着它多大、摆在哪;点云铺满整窗,只管得着中心。
-    property <bool> solid: Viz.viz-effect == 0;
+    // 化字:歌词由封面的粒子拼成。
+    property <bool> woven: Viz.viz-effect == 0 && Viz.staged;
     // 这首有歌词可看。新歌的歌词还在路上时沿用上一首的分法:不然每换一首,封面都要先挪到中间再挪回来。
     property <bool> worded: true;
     property <bool> has-rows: Viz.lyric-rows.length > 0;
@@ -119,12 +170,23 @@ export component PlayPage inherits FocusScope {
         root.judge-lyrics();
         // 译文开关每首新歌从开着起。
         if (!root.has-rows) {
-            root.translation-on = true;
+            Viz.translation-on = true;
         }
     }
     changed pending => { root.judge-lyrics(); }
+    // 整栏歌词能不能展开、收回。封面实物的宽版式一直是整栏,没有这回事。
+    property <bool> expandable: root.worded && root.has-rows && (root.woven || Shell.compact);
+    property <bool> expanded: root.worded && Viz.lyrics-expanded && (root.woven || Shell.compact);
+    // 只看一句,与它的反面:摆着整栏歌词。
+    property <bool> single: root.woven && root.worded && !root.expanded;
+    property <bool> columned: root.worded && !root.single;
     // 紧凑版式里歌词占满,封面缩到左上角。
-    property <bool> expanded: Shell.compact && root.worded && Viz.lyrics-expanded;
+    property <bool> tucked: Shell.compact && root.expanded;
+    function flip-lyrics() {
+        if (root.expandable) {
+            Viz.lyrics-expanded = !Viz.lyrics-expanded;
+        }
+    }
 
     // 顶上那一行(队列、效果)与控制条之间,是封面和字能用的地方。
     property <length> side-gap: Shell.compact ? 20px : 48px;
@@ -143,17 +205,50 @@ export component PlayPage inherits FocusScope {
     property <length> solo-top: root.head + (root.room - solo-title.height
         - root.solo-side * (1 + root.reflection)) * (Shell.compact ? 0.35 : 0.5);
 
+    // 只看一句:封面占到窗高的三分之二。歌名靠左上,封面旁边摆不下就另占一行,封面从那一行下面排起。
+    property <length> free-side: min(root.height * 0.66, root.width * 0.8, root.room);
+    property <length> beside: (root.width - root.free-side) / 2 - root.side-gap - Space.xl;
+    property <bool> stacked: Shell.compact || root.beside < 180px;
+    // 一行歌名连歌手的高,上下各让 8px。
+    property <length> stack-h: 84px;
+    property <length> single-top: root.head + (root.stacked ? root.stack-h : 0px);
+    property <length> single-side: max(0px, min(root.free-side, root.foot - root.single-top));
+    property <length> single-y: clamp(root.height * 0.45,
+        root.single-top + root.single-side / 2,
+        max(root.single-top + root.single-side / 2, root.foot - root.single-side / 2));
+
+    // 字横在封面靠下处,窄屏压在封面下沿。字号按窗高,窄了按窗宽封顶,一行总排得下七个汉字;
+    // 再给两行原文加两行译文留够高,不压到播放条。
+    property <length> word-y: root.single-y + root.single-side * (Shell.compact ? 0.43 : 0.17);
+    property <length> word-size: max(0px, min(
+        root.height * 0.098, root.width * 0.125, (root.foot - root.word-y) / 3));
+    // 展开时粒子先回封面,歌词栏随后淡入。
+    property <float> word-presence: root.single && !Viz.queue-page-open ? 1 : 0;
+    animate word-presence { duration: Motion.stage; easing: Motion.ease; }
+    property <WordStage> word-stage: {
+        line-y: root.word-y / max(1px, root.height),
+        size: root.word-size / max(1px, root.height),
+        gloss-size: max(root.word-size * 0.32, TextSize.body) / max(1px, root.height),
+        width: 0.88,
+        presence: root.word-presence
+    };
+    function report-words() {
+        Viz.word-stage = root.word-stage;
+        Shell.wake();
+    }
+    changed word-stage => { root.report-words(); }
+
     property <length> cover-side: !root.worded ? root.solo-side
-        : root.expanded ? 72px
+        : root.single ? root.single-side
+        : root.tucked ? 72px
         : Shell.compact ? min(root.height * 0.36, root.width * 0.74)
         : min(root.height * 0.5, root.width * 0.34);
-    // 封面中心。点云那一块封面几乎与窗同高,往边上靠得更开,也不缩到角上。
-    property <length> cover-x: !root.worded ? root.width / 2
-        : root.expanded && root.solid ? root.safe-left + root.side-gap + root.cover-side / 2
+    property <length> cover-x: !root.worded || root.single ? root.width / 2
+        : root.tucked ? root.safe-left + root.side-gap + root.cover-side / 2
         : Shell.compact ? root.width / 2
-        : root.width * (root.solid ? 0.27 : 0.3);
-    property <length> cover-y: !root.solid ? root.height * (Shell.compact ? 0.36 : 0.5)
-        : !root.worded ? root.solo-top + root.cover-side / 2
+        : root.width * 0.27;
+    property <length> cover-y: !root.worded ? root.solo-top + root.cover-side / 2
+        : root.single ? root.single-y
         : Shell.compact ? root.head + Space.lg + root.cover-side / 2
         : root.height * 0.44;
 
@@ -173,39 +268,42 @@ export component PlayPage inherits FocusScope {
     // 队列页盖上来时字让位:它的底是半透明的,两层字会叠在一起。
     property <float> words-shown: Viz.queue-page-open ? 0 : 1;
     animate words-shown { duration: Motion.medium; easing: Motion.ease; }
-    // 换到有歌词的分法时,居中那份歌名先淡出、栏里那份再淡入;反过来也一样。
-    property <float> words-turn: root.worded ? 1 : 0;
-    animate words-turn { duration: Motion.stage; easing: Motion.ease; }
-    property <float> solo-ink: clamp(1 - root.words-turn * 2, 0, 1) * root.words-shown;
-    property <float> column-ink: clamp(root.words-turn * 2 - 1, 0, 1) * root.words-shown;
+    // 换一种分法时,原来那份字先淡出、新的那份再淡入。
+    property <float> solo-turn: root.worded ? 0 : 1;
+    property <float> single-turn: root.single ? 1 : 0;
+    property <float> column-turn: root.columned ? 1 : 0;
+    animate solo-turn, single-turn, column-turn { duration: Motion.stage; easing: Motion.ease; }
+    property <float> solo-ink: clamp(root.solo-turn * 2 - 1, 0, 1) * root.words-shown;
+    property <float> single-ink: clamp(root.single-turn * 2 - 1, 0, 1) * root.words-shown;
+    property <float> column-ink: clamp(root.column-turn * 2 - 1, 0, 1) * root.words-shown;
 
-    // 字那一栏从哪起、多宽。
-    property <length> text-x: !Shell.compact ? root.width * (root.solid ? 0.5 : 0.585)
-        : root.safe-left + root.side-gap
-            + (root.expanded && root.solid ? root.cover-side + Space.lg : 0px);
+    // 字那一栏从哪起、多宽。化字的紧凑版式只有展开之后才有这一栏,收着时就按展开的摆,淡入淡出时不挪。
+    property <bool> text-tucked: Shell.compact && (root.expanded || root.woven);
+    property <length> text-x: !Shell.compact ? root.width * 0.5
+        : root.safe-left + root.side-gap + (root.text-tucked ? 72px + Space.lg : 0px);
     property <length> text-w: min(620px,
         root.width - root.text-x - root.safe-right - (Shell.compact ? root.side-gap : 64px));
     property <length> title-y: !Shell.compact ? root.head + Space.xl
-        : root.expanded ? root.head + Space.lg + 6px
-        : root.solid ? root.cover-y + root.cover-side * (0.5 + root.reflection)
-        : root.height * 0.58;
+        : root.text-tucked ? root.head + Space.lg + 6px
+        : root.cover-y + root.cover-side * (0.5 + root.reflection);
     // 歌名连歌手多高。紧凑版式定死一行:字号在过渡里连着变,跟着量的话歌词栏的落点一直在挪。
     property <length> title-h: Shell.compact ? 76px : play-title.height;
     // 歌词栏不随歌名让开缩小的封面:它在封面下面,从左边距排起。
     property <length> lyrics-x: Shell.compact ? root.safe-left + root.side-gap : root.text-x;
     property <length> lyrics-w: Shell.compact
         ? root.width - root.safe-left - root.safe-right - 2 * root.side-gap : root.text-w;
-    property <length> lyrics-y: root.expanded
+    property <length> lyrics-y: root.text-tucked
         ? root.head + Space.lg + 72px + Space.xxl
         : root.title-y + root.title-h + Space.lg;
-    property <bool> translation-on: true;
 
     // 有流动背景。它自己限过明度,压在字底下的暗层都可以轻一些。
     property <bool> flowing: Viz.flow.width > 0;
 
     init => {
         root.worded = root.pending || root.has-rows;
+        Viz.translation-on = true;
         root.report-placement();
+        root.report-words();
         // 抢焦点是这层能收到按键的前提 —— 焦点留在搜索框上的话,下面那个
         // key-pressed 一次都不会触发。
         self.focus();
@@ -271,9 +369,6 @@ export component PlayPage inherits FocusScope {
         height: 100%;
         image-fit: fill;
         source: Viz.viz-scene;
-        // 点云铺满整窗、让不出地方:歌词占满时把它压成背景光,字才读得动(#73)。
-        opacity: root.expanded && !root.solid ? 0.3 : 1.0;
-        animate opacity { duration: Motion.medium; easing: Motion.ease; }
     }
 
     // vignette:把注意力拢回中心。
@@ -284,7 +379,7 @@ export component PlayPage inherits FocusScope {
     }
 
     // 手机上场景铺满整屏，顶上那行与下面的歌名、歌词直接压在亮的画面上读不动：
-    // 上沿、下半截各压一层暗。宽版式字在右侧暗处，不压。
+    // 上沿、下半截各压一层暗。宽版式字在右侧暗处,不压。化字的字就在场景里,只看一句时下半截不能压。
     if Shell.compact: Rectangle {
         width: 100%;
         height: 100%;
@@ -292,15 +387,21 @@ export component PlayPage inherits FocusScope {
             Theme.immersive.with-alpha(root.flowing ? 0.5 : 0.72) 0%,
             Theme.immersive.with-alpha(0) 14%,
             Theme.immersive.with-alpha(0) 38%,
-            Theme.immersive.with-alpha(root.flowing ? 0.55 : 0.82) 62%,
-            Theme.immersive.with-alpha(root.flowing ? 0.7 : 0.95) 100%);
+            Theme.immersive.with-alpha((root.flowing ? 0.55 : 0.82) * (1 - root.word-presence)) 62%,
+            Theme.immersive.with-alpha((root.flowing ? 0.7 : 0.95) * (1 - root.word-presence)) 100%);
     }
 
-    // 视觉区的指针:位置归一化后交给当前效果(点云跟着转、封面实物偏转回弹,见
-    // crates/render3d),**不**收起播放页 —— 点这里是在拨弄画面,收起走控制簇里的向下三角。
+    // 视觉区的指针:位置归一化后交给当前效果(封面偏转、松手回弹,见 crates/render3d),
+    // **不**收起播放页 —— 点这里是在拨弄画面,收起走控制簇里的向下三角。化字下没拖动的一点
+    // 是展开、收回整栏歌词。
     // 压在视觉之上、内容之下;控制键各有自己的 TouchArea,不会误触到这层。
-    TouchArea {
+    picture := TouchArea {
+        property <bool> dragged: false;
         moved => {
+            // 与歌词栏同一个阈值:手指落下与抬起之间总有一两像素的抖。
+            if (Math.abs(self.mouse-x - self.pressed-x) > 8px || Math.abs(self.mouse-y - self.pressed-y) > 8px) {
+                self.dragged = true;
+            }
             Viz.viz-pointer-x = self.mouse-x / root.width;
             Viz.viz-pointer-y = self.mouse-y / root.height;
             Viz.viz-pointer-down = self.pressed;
@@ -310,13 +411,20 @@ export component PlayPage inherits FocusScope {
             Viz.viz-pointer-y = self.mouse-y / root.height;
             Viz.viz-pointer-down = self.pressed;
             Viz.viz-pointer-active = event.kind != PointerEventKind.up;
+            if (event.kind == PointerEventKind.down) {
+                self.dragged = false;
+            }
+            if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left
+                && !self.dragged && root.woven) {
+                root.flip-lyrics();
+            }
             // 按住不动后松手没有指针挪动,不报的话暂停时回弹不出帧。
             Shell.user-input();
         }
     }
 
     // ── 没有歌词:歌名居中排在封面下面 ──
-    // 封面的倒影、点云的方块都可能伸到这里,字底下垫一层往下加深的暗。
+    // 封面的倒影会伸到这里,字底下垫一层往下加深的暗。
     if root.solo-ink > 0: Rectangle {
         y: solo-title.y - 72px;
         width: 100%;
@@ -330,9 +438,7 @@ export component PlayPage inherits FocusScope {
     solo-title := Caption {
         width: min(760px, root.width - root.safe-left - root.safe-right - 2 * root.side-gap);
         x: (root.width - self.width) / 2;
-        y: root.solid
-            ? root.solo-top + root.solo-side * (1 + root.reflection)
-            : root.foot - self.height;
+        y: root.solo-top + root.solo-side * (1 + root.reflection);
         size: Shell.compact ? TextSize.hero-compact : TextSize.hero;
         lines: 2;
         align: center;
@@ -340,12 +446,37 @@ export component PlayPage inherits FocusScope {
         visible: root.solo-ink > 0;
     }
 
-    // ── 有歌词:歌名在栏顶,下面全是歌词 ──
+    // ── 只看一句:字由粒子拼在场景里,歌名靠左上,不占封面下面 ──
+    single-title := Caption {
+        x: root.safe-left + root.side-gap;
+        y: root.head + Space.sm;
+        width: root.stacked ? root.width - root.safe-left - root.safe-right - 2 * root.side-gap : root.beside;
+        size: TextSize.headline;
+        lines: root.stacked ? 1 : 2;
+        opacity: root.single-ink;
+        visible: root.single-ink > 0;
+
+        if Viz.lyric-has-translation: single-translation := TranslationToggle {
+            on <=> Viz.translation-on;
+        }
+    }
+    // 粒子拼的字读屏读不到,这里念给它听。
+    if root.single && Viz.lyric-current >= 0 && !Viz.queue-page-open: sung-line := Rectangle {
+        x: root.width * 0.06;
+        y: root.word-y - self.height / 2;
+        width: root.width * 0.88;
+        height: root.word-size * 1.3;
+        accessible-role: text;
+        accessible-label: Viz.lyric-rows[Viz.lyric-current].text;
+        accessible-description: Viz.translation-on ? Viz.lyric-rows[Viz.lyric-current].translation : "";
+    }
+
+    // ── 整栏:歌名在栏顶,下面全是歌词 ──
     play-title := Caption {
         x: root.text-x;
         y: root.title-y;
         width: root.text-w;
-        size: root.expanded ? TextSize.headline
+        size: root.text-tucked ? TextSize.headline
             : Shell.compact ? TextSize.hero-compact : TextSize.hero;
         lines: Shell.compact ? 1 : 2;
         opacity: root.column-ink;
@@ -355,12 +486,12 @@ export component PlayPage inherits FocusScope {
 
         // 只在真有译文时出现 —— 一个永远切不出东西的开关比没有更糟。
         if Viz.lyric-has-translation: translation-toggle := TranslationToggle {
-            on <=> root.translation-on;
+            on <=> Viz.translation-on;
         }
     }
 
-    // 紧凑版式里点歌词展开、再点收回;拖动与滚轮是翻看,两种版式都有。
-    if root.worded && root.has-rows: lyrics := LyricsColumn {
+    // 点歌词展开、再点收回(封面实物只在紧凑版式);拖动与滚轮是翻看,两种版式都有。
+    if root.has-rows && (root.columned || root.column-ink > 0): lyrics := LyricsColumn {
         x: root.lyrics-x;
         y: root.lyrics-y;
         width: root.lyrics-w;
@@ -369,25 +500,20 @@ export component PlayPage inherits FocusScope {
         visible: root.words-shown > 0;
         rows: Viz.lyric-rows;
         current: Viz.lyric-current;
-        translation-on: root.translation-on;
+        translation-on: Viz.translation-on;
         size: Shell.compact ? TextSize.lyric-compact : TextSize.lyric;
-        plain-behind: root.solid || Viz.viz-scene.width == 0;
-        presence: root.words-shown;
-        tapped => {
-            if (Shell.compact) {
-                Viz.lyrics-expanded = !Viz.lyrics-expanded;
-            }
-        }
+        presence: root.woven ? root.column-ink : root.words-shown;
+        tapped => { root.flip-lyrics(); }
     }
-    // 上面那一下点按的无障碍入口,读屏与脚本按标签找它。
-    if Shell.compact && root.worded && root.has-rows && !Viz.queue-page-open: lyrics-switch := Rectangle {
+    // 上面那一下点按的无障碍入口,读屏与脚本按标签找它。化字的入口是顶上那颗「歌词」。
+    if !root.woven && root.expandable && !Viz.queue-page-open: lyrics-switch := Rectangle {
         x: root.lyrics-x;
         y: root.lyrics-y;
         width: root.lyrics-w;
         height: max(0px, root.foot - self.y);
         accessible-role: button;
         accessible-label: root.expanded ? "收起歌词" : "展开歌词";
-        accessible-action-default => { Viz.lyrics-expanded = !Viz.lyrics-expanded; }
+        accessible-action-default => { root.flip-lyrics(); }
     }
 
     // 左上角那一句「正在播放 · 3 / 30」,同时是队列页的入口(#109 AC-15)。
@@ -432,43 +558,26 @@ export component PlayPage inherits FocusScope {
 
     // 效果切换(docs/adr/0041):右上角一枚药丸写着当前效果的名字,点开是一列带字的行。
     // 与左上角的队列入口对称、同高同底。队列页打开时让位 —— 画在同一片区域。
-    if !Viz.queue-page-open: effect-entry := Rectangle {
-        x: root.width - root.safe-right - root.side-gap - self.width;
+    // 化字时它左边多一颗「歌词」:与点一下画面是同一件事,读屏与键盘也够得着。
+    if !Viz.queue-page-open: top-right := HorizontalLayout {
+        x: root.width - root.safe-right - root.side-gap - self.preferred-width;
         y: root.entry-y;
-        width: effect-row.preferred-width + 16px;
+        width: self.preferred-width;
         height: 32px;
-        border-radius: Radius.pill;
-        background: effect-entry-touch.has-hover || Viz.effect-menu-open
-            ? Theme.immersive-text.with-alpha(0.08) : transparent;
-        accessible-role: button;
-        accessible-label: "视觉效果:" + Viz.viz-effect-names[Viz.viz-effect];
-        accessible-action-default => { Viz.effect-menu-open = !Viz.effect-menu-open; }
-
-        effect-row := HorizontalLayout {
-            x: 8px;
-            spacing: 10px;
-            VerticalLayout {
-                alignment: center;
-                Icon {
-                    size: 18px;
-                    source: Icons.sliders-horizontal;
-                    colorize: Theme.immersive-dim;
-                }
-            }
-            Text {
-                text: Viz.viz-effect-names[Viz.viz-effect];
-                color: Theme.immersive-dim;
-                font-size: TextSize.caption;
-                font-weight: Weight.semibold;
-                letter-spacing: Tracking.cjk-label;
-                vertical-alignment: center;
-            }
+        spacing: Space.sm;
+        if root.woven && root.expandable: lyrics-entry := EntryPill {
+            icon: Icons.text-align-left;
+            // 窄屏上左边还有队列入口,摆不下字。
+            text: Shell.compact ? "" : "歌词";
+            active: root.expanded;
+            label: root.expanded ? "收起歌词" : "展开歌词";
+            clicked => { root.flip-lyrics(); }
         }
-
-        effect-entry-touch := TouchArea {
-            y: -6px;
-            height: 44px;
-            mouse-cursor: pointer;
+        effect-entry := EntryPill {
+            icon: Icons.sliders-horizontal;
+            text: Viz.viz-effect-names[Viz.viz-effect];
+            active: Viz.effect-menu-open;
+            label: "视觉效果:" + Viz.viz-effect-names[Viz.viz-effect];
             clicked => { Viz.effect-menu-open = !Viz.effect-menu-open; }
         }
     }

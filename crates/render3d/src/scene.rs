@@ -2,11 +2,8 @@
 
 use std::sync::Arc;
 
-use bevy::prelude::*;
-// BSN(next-gen 场景系统,bevy_scene feature)的 bsn! 宏、Scene/SceneList、
-// World::spawn_scene 都已在 bevy::prelude 里,无需额外 use。见 rebuild_content。
-// 0.19 起相机相关类型拆到 bevy_camera,facade 以 `bevy::camera` 再导出。
 use bevy::platform::time::Instant;
+use bevy::prelude::*;
 use bevy::render::RenderApp;
 use bevy::render::RenderPlugin;
 use bevy::render::render_resource::{
@@ -23,12 +20,11 @@ use slint::wgpu_29::wgpu;
 
 use crate::camera::{Lens, spawn_camera};
 use crate::canvas::Gpu;
-use crate::effect::Effect;
-use crate::{cloud, sleeve};
+use crate::drag::Drag;
+use crate::sleeve;
 
 mod cover;
 mod input;
-mod mips;
 mod target;
 mod viz;
 
@@ -42,41 +38,26 @@ pub(crate) const PERF_WINDOW: u32 = 120;
 
 /// 一个自持的 bevy 离屏渲染场景。
 ///
-/// 持有 bevy `App`、离屏目标图的句柄、两个效果(封面实物、封面点云)各自那一摊,
-/// 以及一次性包装好的 [`slint::Image`]。整个对象只在 Slint 的主线程上被
+/// 持有 bevy `App`、离屏目标图的句柄、封面实物那一摊,以及一次性包装好的
+/// [`slint::Image`]。整个对象只在 Slint 的主线程上被
 /// [`render_viz_frame`](Scene::render_viz_frame) 驱动。
 pub struct Scene {
     app: App,
     gpu: Gpu,
     target: Handle<Image>,
-    /// 点云实体。首帧 despawn 占位实体后重建。
-    root: Entity,
     /// 封面实物那一摊(台面、封套、倒影、地面),见 `sleeve.rs`。
     sleeve: sleeve::Sleeve,
-    /// 当前显示的效果。另一个整摊藏着,一帧不画。
-    effect: Effect,
     /// 相机当前装的镜头,与新算出的不同才写回(见 `camera::lens`)。
     lens: Option<Lens>,
-    /// 点云材质的句柄:每帧改它的 uniform(时间、三段电平),几何一动不动。
-    cloud_material: Option<Handle<cloud::CloudMaterial>>,
-    /// 换歌过渡(颜色渐变 + burst)。按播放页时钟推进。
-    transition: cloud::TrackTransition,
-    /// 拖动带来的点云自转与松手后的惯性。封面实物的拖动在它自己那一摊里(回弹而非滑行)。
-    spin: cloud::Spin,
-    /// 上一帧的指针状态,用来算这一帧拖了多少。
-    last_pointer: Option<(f32, f32)>,
+    /// 播放页上一帧显示的是别的效果。
+    away: bool,
+    /// 那段时间里收到的封面。
+    kept: cover::Kept,
+    drag: Drag,
     /// 上一帧的播放页时钟,用来算过渡要推进多少。门关着时钟不走,过渡跟着定格。
     last_time: Option<f32>,
     /// 渲染到离屏图的相机。尺寸变化时要改它的 RenderTarget 指向新纹理。
     camera: Entity,
-    /// 点云是否已经建好。首帧为假,建一次之后几何只随视口重烘(`cloud_refit`),
-    /// 平常只有 uniform 每帧在换。
-    cloud_built: bool,
-    /// 点云的场铺了多大、视口变了之后什么时候重烘(见 `cloud::Refit`)。
-    cloud_refit: cloud::Refit,
-    /// 上一次看场的墙上时间。重烘的「稳住多久」按墙上时间算,不按播放页时钟 ——
-    /// 后者在门关着时不走,拖完窗口就可能永远等不到。
-    refit_checked: Option<Instant>,
     /// 当前离屏纹理尺寸。UI 传入的面板尺寸与它不同就重建纹理(动态分辨率)。
     size: (u32, u32),
     /// 首帧(或重建后)渲染出纹理才 `Some`。为空时返回空图,UI 的 `viz-scene.width > 0` 守卫据此不显示。
@@ -195,13 +176,8 @@ impl Scene {
             bevy::render::pipelined_rendering::PipelinedRenderingPlugin,
         >();
         app.add_plugins(plugins);
-        // 点云的自定义材质,以及随二进制内嵌的着色器 —— 应用无头运行,
+        // 封面实物的自定义材质,以及随二进制内嵌的着色器 —— 应用无头运行,
         // 没有 `assets/` 目录可以从磁盘加载。
-        bevy::asset::embedded_asset!(app, "cloud.wgsl");
-        app.add_plugins(MaterialPlugin::<
-            cloud::CloudMaterial,
-        >::default());
-        // 封面实物(播放页的默认效果)的材质,同一套内嵌路数。
         bevy::asset::embedded_asset!(app, "sleeve.wgsl");
         app.add_plugins(MaterialPlugin::<
             sleeve::SleeveMaterial,
@@ -209,13 +185,8 @@ impl Scene {
         // 4) 造初始离屏目标图。UI 传来的窗口尺寸会触发按需重建(动态分辨率,见 render_viz_frame)。
         let target = make_target(&mut app, WIDTH, HEIGHT);
 
-        // 5) 摆相机(渲染进离屏目标图),建一个空的占位实体。
-        //    点云首帧由 rebuild_viz_content 建出来。
+        // 5) 摆相机(渲染进离屏目标图)。
         let camera = spawn_camera(&mut app, &target);
-        let root = app
-            .world_mut()
-            .spawn(Transform::default())
-            .id();
         // 6) 封面实物:几百个顶点,建一次不再动。
         let sleeve = sleeve::Sleeve::spawn(&mut app);
         // 手动驱动模式下,首帧前要走完插件的 finish/cleanup(平时由 App::run 的 runner 负责)。
@@ -225,21 +196,13 @@ impl Scene {
             app,
             gpu: Gpu { device, queue },
             target,
-            root,
             sleeve,
-            effect: Effect::default(),
             lens: None,
-            cloud_material: None,
-            transition: cloud::TrackTransition::default(),
-            spin: cloud::Spin::default(),
-            last_pointer: None,
+            away: false,
+            kept: cover::Kept::default(),
+            drag: Drag::default(),
             last_time: None,
             camera,
-            cloud_built: false,
-            cloud_refit: cloud::Refit::new(
-                cloud::Field::default(),
-            ),
-            refit_checked: None,
             size: (WIDTH, HEIGHT),
             image: None,
             image_key: None,

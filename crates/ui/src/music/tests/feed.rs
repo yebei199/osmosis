@@ -30,7 +30,7 @@ fn cover_feed_hands_pixels_over_once_per_track() {
     );
 }
 
-/// 上一张还没被取走就又换歌:取到的是新的那张。点云只显示当前这一首,
+/// 上一张还没被取走就又换歌:取到的是新的那张。场景只显示当前这一首,
 /// 过期的封面排队也没人要 —— 播放页收起时门是关的,没人来取,连着换几首
 /// 就会攒下一串。
 #[test]
@@ -48,9 +48,9 @@ fn cover_feed_replaces_a_pending_cover() {
 /// **换歌当场就要清,不等新封面。**
 ///
 /// 这是那个 bug 的回归测试:取封面要几百毫秒,而且常常根本取不到
-/// (CDN 会过期、有的歌压根没有封面)。只在成功时换图的话,点云会挂着
+/// (CDN 会过期、有的歌压根没有封面)。只在成功时换图的话,场景会挂着
 /// 上一首的封面 —— 少则几百毫秒,多则一直到下次换歌
-/// (见 `CONTEXT.md`「封面点云」)。
+/// (见 `CONTEXT.md`「播放页效果」)。
 #[test]
 fn cover_feed_clears_before_the_new_art_arrives() {
     let ui = cover_window();
@@ -67,7 +67,7 @@ fn cover_feed_clears_before_the_new_art_arrives() {
 }
 
 /// 封面一排上队就叫醒渲染循环(#153):循环可能正定格着,没人叫的话换歌
-/// 之后点云要等到下一次触摸才换图。清空与新图两条路都要叫。
+/// 之后场景要等到下一次触摸才换图。清空与新图两条路都要叫。
 #[test]
 fn a_cover_arrival_wakes_the_render_loop() {
     let ui = cover_window();

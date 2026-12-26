@@ -15,7 +15,7 @@ fn the_chain_has_the_sizes_wgpu_expects() {
         [(512, 512), (500, 333), (1, 1), (7, 1), (1, 9)]
     {
         let (data, levels) =
-            with_mips(w, h, &flat(w, h, [1, 2, 3, 4]));
+            with_mips((w, h), 4, &flat(w, h, [1, 2, 3, 4]));
         let longest = w.max(h);
         assert_eq!(
             levels,
@@ -42,7 +42,7 @@ fn the_chain_has_the_sizes_wgpu_expects() {
 fn level_zero_is_the_original() {
     let rgba: Vec<u8> =
         (0..4 * 4 * 4).map(|i| i as u8).collect();
-    let (data, _) = with_mips(4, 4, &rgba);
+    let (data, _) = with_mips((4, 4), 4, &rgba);
     assert_eq!(&data[..rgba.len()], &rgba[..]);
 }
 
@@ -59,7 +59,7 @@ fn each_level_averages_the_one_above() {
         ]);
     }
     // 4×2:左两列黑、右两列白。
-    let (data, levels) = with_mips(4, 2, &rgba);
+    let (data, levels) = with_mips((4, 2), 4, &rgba);
     assert_eq!(levels, 3);
     let level1 = &data[32..40];
     assert_eq!(
@@ -70,11 +70,21 @@ fn each_level_averages_the_one_above() {
     assert_eq!(level2, &[128u8, 128, 128, 255][..]);
 }
 
+/// 两个通道的图各算各的,不串到隔壁去。
+#[test]
+fn channels_do_not_mix() {
+    let (data, levels) =
+        with_mips((2, 1), 2, &[255, 0, 255, 100]);
+    assert_eq!(levels, 2);
+    assert_eq!(&data[4..], &[255u8, 50][..]);
+}
+
 /// 纯色图的每一级都还是那个颜色:平均不漂、不截断。
 #[test]
 fn a_flat_image_stays_flat_at_every_level() {
     let pixel = [200, 17, 99, 255];
-    let (data, _) = with_mips(37, 21, &flat(37, 21, pixel));
+    let (data, _) =
+        with_mips((37, 21), 4, &flat(37, 21, pixel));
     let (chunks, rest) = data.as_chunks::<4>();
     assert!(rest.is_empty());
     for chunk in chunks {

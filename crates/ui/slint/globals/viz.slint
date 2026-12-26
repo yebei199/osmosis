@@ -4,34 +4,42 @@ import { LyricRow, TrackRow } from "../types.slint";
 //
 // **不含窗口几何派生的那几条**(歌词栏多高、歌名在哪) —— 它们要读 root.height 与
 // safe-area-insets,而 global 拿不到窗口上下文,那批留在 PlayPage(docs/adr/0027)。
-// 例外是 placement:读它的是渲染循环,由 PlayPage 算好报过来。
+// 例外是 placement 与 word-stage:读它们的是渲染循环,由 PlayPage 算好报过来。
 
 // 封面(3D 主体)摆在窗口的哪儿、多大。中心归一到 0..1(左上原点),边长以窗口高为单位。
 export struct CoverPlacement { x: float, y: float, side: float }
+
+// 化字把当前这句摆在哪(docs/adr/0047)。line-y 是第一行的中线,它与两个字号都以窗口高计;
+// width 是字最宽占窗口宽的几成;presence 是字此刻有多显,0 = 粒子全回封面上。
+export struct WordStage { line-y: float, size: float, gloss-size: float, width: float, presence: float }
 
 export global Viz {
     // 播放页的 3D 场景(透明底,铺满整窗),render3d 每帧推送。
     // 无 GPU 的端恒为空图(width == 0),覆层只剩背景,`.slint` 里
     // 零平台判断 —— 这就是「余端 graceful 缺省」的落点。
     in property <image> viz-scene;
+    // 这一端画得出 3D 场景。画不出的端没有粒子可拼字,化字退回整栏歌词。
+    in property <bool> staged: true;
     // 场景底下的流动背景:正在放的封面化成的色块(docs/adr/0046),render3d 推送,明度已经限过。
     // 无 GPU 的端恒为空图,退回 cover-blur。
     in property <image> flow;
 
-    // 播放页的效果:0 封面实物(默认)、1 点云。编号与 render3d 的 `Effect::from_index`、
+    // 播放页的效果:0 化字(默认)、1 封面实物。编号与 apps/viz_seam.rs 的分派、
     // crates/ui/src/viz/effect.rs 的落盘映射手工对齐 —— 三处按下标说话,加档时一起动。
     // 启动时由 Rust 从设置文件恢复;菜单里点一档就直接改它,下一帧生效(docs/adr/0041)。
     in-out property <int> viz-effect: 0;
-    out property <[string]> viz-effect-names: ["封面实物", "点云"];
+    out property <[string]> viz-effect-names: ["化字", "封面实物"];
     // 封面此刻该摆在哪。换版式时它连着变,渲染循环每帧照着移镜头。唯一写者是 playpage.slint。
     in-out property <CoverPlacement> placement: { x: 0.5, y: 0.5, side: 0.4 };
+    // 化字的字摆在哪、多大、显几成。唯一写者同上。
+    in-out property <WordStage> word-stage;
     // 效果菜单开着。Esc / 返回先收它,再收播放页。
     in-out property <bool> effect-menu-open: false;
     // 菜单里选了一档(已经写进 viz-effect)。Rust 侧只管落盘。
     callback viz-effect-chosen(int);
 
     // 视觉区里的指针,位置归一到 0..1(左上原点)。Rust 每帧在 seam 处读它,
-    // 换算成拖动量交给当前效果(点云转、封面实物偏转回弹,见 crates/render3d)。
+    // 换算成拖动量交给当前效果(封面偏转、松手回弹,见 crates/render3d)。
     // `active` 在指针离开时落回假 —— 指针不在了就当松手。
     in-out property <float> viz-pointer-x: 0.5;
     in-out property <float> viz-pointer-y: 0.5;
@@ -51,7 +59,9 @@ export global Viz {
     in property <bool> lyric-has-translation;
     // 这首的歌词还在路上。此时 lyric-rows 是空的,但不等于没有歌词。
     in property <bool> lyric-pending: false;
-    // 紧凑版式里歌词占满、封面缩到左上角。宽版式没有这回事,不看它。
+    // 译文开着。画粒子的那一侧也要看它,所以住在这里;每首新歌由 playpage.slint 拨回开着。
+    in-out property <bool> translation-on: true;
+    // 整栏歌词展开着。封面实物只在紧凑版式里有这回事,化字两种版式都有。
     in-out property <bool> lyrics-expanded: false;
 
     // 队列页(#109 AC-15):摆当前执行副本的那一份队列。

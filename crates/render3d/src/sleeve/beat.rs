@@ -40,6 +40,18 @@ pub(crate) const BASS_ONSET: OnsetTuning = OnsetTuning {
     full_rise: 0.30,
 };
 
+/// 低频起音推一圈波纹(海报、化字)用的门槛,比封面实物([`BASS_ONSET`])灵敏:贝斯一直垫着的
+/// 时候,底鼓只把低频抬高三成,而那边要四成。波纹推错一圈无妨,漏掉一半的鼓就看不出是
+/// 跟着音乐的。
+pub(crate) const RIPPLE_ONSET: OnsetTuning = OnsetTuning {
+    average_secs: 0.4,
+    ratio: 1.15,
+    rise: 0.03,
+    floor: 0.08,
+    refractory: 0.16,
+    full_rise: 0.10,
+};
+
 /// 高频起音:镲片、拍手。高频的电平整体比低频低(均值摊在三百多个 bin 上),
 /// 门槛也低一档;平均跟得更快,镲片的尾巴不会把下一下压住。
 pub(crate) const TREBLE_ONSET: OnsetTuning = OnsetTuning {

@@ -3,7 +3,7 @@
 //! 镜像分离:apps/* 在 seam 处把它平凡拷给 render3d,ui 与 render3d 互不依赖。画哪三块、
 //! 由谁画见 [`painter`],这里是播放页场景那一块的控制量与三块共用的封面、音频。
 //!
-//! 用户选的是哪个效果(封面实物 / 点云)、怎么记住,在 [`effect`] 里。
+//! 用户选的是哪个效果(化字 / 封面实物)、怎么记住,在 [`effect`] 里。
 
 /// 音频载荷字节数:512 频谱 + 512 波形(`audio::spectrum` 的布局,
 /// 与 render3d 的 `AUDIO_BYTES` 手工对齐 —— 三个 crate 互不依赖)。
@@ -13,18 +13,65 @@ pub const VIZ_AUDIO_BYTES: usize = 1024;
 pub struct VizControls {
     /// 播放页时钟,秒。门关着时不走,重开门画面从定格处继续。
     pub time: f32,
+    /// 歌放到第几毫秒。唱到哪一句由它定。
+    pub position_ms: i64,
+    /// 换句直接到位,不飞:动效停着或被关掉,或者暂停时跳转过。
+    pub still: bool,
     /// 频谱行在前、波形行在后,共 [`VIZ_AUDIO_BYTES`] 字节。
     pub audio: [u8; VIZ_AUDIO_BYTES],
     /// 这一帧封面该怎么办。平帧恒为 [`CoverUpdate::Unchanged`] ——
     /// 一张封面是兆级的字节,每帧搬一次纯属白耗。
     pub cover: CoverUpdate,
-    /// 视觉区里的指针,驱动拖动(点云转、封面实物偏转回弹)。
+    /// 视觉区里的指针,驱动拖动(封面偏转、松手回弹)。
     pub pointer: VizPointer,
-    /// 当前效果的编号,见 `.slint` 的 `viz-effect`(0 封面实物、1 点云)。越界由消费方兜底。
+    /// 当前效果的编号,见 `.slint` 的 `viz-effect`(0 化字、1 封面实物)。越界由消费方兜底。
     pub effect: i32,
+    /// 整首歌词,换了一份才给。
+    pub lyrics: VizLyrics,
     /// 主体摆在窗口的哪儿、多大。版式由 `playpage.slint` 算,render3d 只管照做。
     pub placement: VizPlacement,
+    /// 字摆在哪、多大、显几成。同样由 `playpage.slint` 算。
+    pub words: VizWordStage,
 }
+
+/// 一句歌词。时刻是歌曲里的毫秒,照平台给的原样:会乱序、重叠,`end_ms` 不可信。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VizVerse {
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub text: String,
+    /// 译文。没有译文、或者译文开关关着是 `None`。
+    pub gloss: Option<String>,
+}
+
+/// 歌词这一帧的去向。没有歌词 = 空的一份。
+#[derive(Clone, Debug, Default)]
+pub enum VizLyrics {
+    #[default]
+    Unchanged,
+    Show(std::rc::Rc<[VizVerse]>),
+}
+
+/// 字摆在哪。归一到窗口宽高(0..1,左上原点)。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VizWordStage {
+    /// 第一行字的中线,以窗口高计。
+    pub line_y: f32,
+    /// 原文与译文的字号,以窗口高计。
+    pub size: f32,
+    pub gloss_size: f32,
+    /// 字最宽占到窗口宽的几成。
+    pub width: f32,
+    /// 字此刻有多显。展开整栏歌词时收到 0,粒子随之回到封面上。
+    pub presence: f32,
+}
+
+/// 播放页画歌词用的字体:内嵌的 700 那一份,与界面同一个字族。安卓那份只有拉丁,中日韩走系统字体。
+pub static LYRIC_FONTS: &[&[u8]] =
+    &[include_bytes!(concat!(
+        env!("OSMOSIS_FONT_DIR"),
+        "/osmosis-sans-700.ttf"
+    ))];
 
 /// 封面(3D 主体)摆在窗口的哪儿、多大。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -40,8 +87,7 @@ pub struct VizPlacement {
 ///
 /// 三态而不是 `Option`:换歌与拿到新封面**是两件事**,中间隔着几百毫秒的网络。
 /// 两者挤进一个 `Option` 的话,「还没有新的」与「这一首没有」长得一样,
-/// 于是播放页会一直挂着上一首的封面(见 `docs/adr/0013` 之后的那个 bug、
-/// 以及 `CONTEXT.md`「封面点云」)。
+/// 于是播放页会一直挂着上一首的封面。
 #[derive(Clone, Default)]
 pub enum CoverUpdate {
     /// 没有新消息,保持现状。绝大多数帧都是这个。

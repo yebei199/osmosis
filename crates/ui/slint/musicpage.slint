@@ -624,7 +624,7 @@ export component MusicPage inherits VerticalLayout {
                         : Shell.destination == 6 ? "在列表里点红心,歌会收进这里。"
                         : Shell.destination == 3 ? "放过的歌会按时间排在这里。"
                         : Shell.destination == 2 ? "换个关键词,或者搜歌手和歌单。"
-                        : "点云在待机,选一首它就活过来。";
+                        : "选一首,播放页就会动起来。";
                     action: root.daily-page ? "换一批推荐"
                         : root.radio-page ? (Player.radio-heard ? "回到新歌" : "加载新歌")
                         : Shell.destination == 6 || Shell.destination == 3 ? "去每日推荐挑歌"

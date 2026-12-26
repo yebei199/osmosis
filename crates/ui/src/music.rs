@@ -53,7 +53,7 @@ mod playback;
 mod poster;
 
 pub(crate) use feed::{
-    CoverFeed, Feeds, InkFeed, LyricFeed,
+    CoverFeed, Feeds, InkFeed, LyricFeed, VerseEdition,
 };
 pub use rules::{describe_playback, join_artists};
 

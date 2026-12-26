@@ -16,9 +16,10 @@ use bevy::render::render_resource::ShaderType;
 use slint::wgpu_29::wgpu;
 
 use crate::canvas::{
-    Canvas, FORMAT, Gpu, Painted, Program, view_of,
+    Canvas, FORMAT, Gpu, Painted, Pass, Program, Style,
+    view_of,
 };
-use crate::cloud::band_levels;
+use crate::levels::band_levels;
 use crate::seam::CoverUpdate;
 use current::Current;
 use stain::{
@@ -165,10 +166,15 @@ impl Flow {
         let across = blur_uniforms(Vec2::new(step, 0.0));
         let down = blur_uniforms(Vec2::new(0.0, step));
 
+        let sheet = |fragment, format| {
+            program
+                .pipeline(&Style::sheet(fragment, format))
+        };
+
         Self {
-            scene: program.pass("scene", FIELD_FORMAT),
-            blur: program.pass("blur", FIELD_FORMAT),
-            present: program.pass("present", FORMAT),
+            scene: sheet("scene", FIELD_FORMAT),
+            blur: sheet("blur", FIELD_FORMAT),
+            present: sheet("present", FORMAT),
             scene_bind: program
                 .bind(&uniforms, &bare.view, &bare.view),
             across_bind: program.bind(&across, &a, &a),
@@ -296,13 +302,25 @@ impl Flow {
         let mut passes = Vec::with_capacity(4);
         if repaint {
             passes.extend([
-                (&self.scene, &self.scene_bind, &self.a),
-                (&self.blur, &self.across_bind, &self.b),
-                (&self.blur, &self.down_bind, &self.a),
+                Pass::sheet(
+                    &self.scene,
+                    &self.scene_bind,
+                    &self.a,
+                ),
+                Pass::sheet(
+                    &self.blur,
+                    &self.across_bind,
+                    &self.b,
+                ),
+                Pass::sheet(
+                    &self.blur,
+                    &self.down_bind,
+                    &self.a,
+                ),
             ]);
             self.drawn = Some(pose);
         }
-        passes.push((
+        passes.push(Pass::sheet(
             &self.present,
             &self.present_bind,
             &canvas.view,

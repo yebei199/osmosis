@@ -1,4 +1,4 @@
-//! 封面字节 → `slint::Image` 与点云用的裸像素。
+//! 封面字节 → `slint::Image` 与播放页场景用的裸像素。
 //!
 //! 封面 URL 指向音乐平台的 CDN,和播放直链一样会过期 —— 过期后拿到的是
 //! HTML 错误页,不是图。所以这里的失败路径是常态路径:解不出来就返回
@@ -13,13 +13,13 @@ use super::{palette, tone};
 pub use crate::viz::CoverPixels;
 use crate::{MainWindow, Theme, ToneSet, Viz};
 
-/// 点云采样用的封面纹理边长上限,同原版默认档的 512。海报封面也用这一档。
+/// 播放页场景用的封面纹理边长上限。海报封面也用这一档。
 ///
-/// 点云是 96×96,再高的纹理一个格点也采不到;原图动辄上千像素,原样传上去
+/// 化字把封面铺成 320×320 颗粒子,再高的纹理也采不到;原图动辄上千像素,原样传上去
 /// 只是白搬内存。
 pub const COVER_TEXTURE_SIZE: u32 = 512;
 
-/// 点云那张:长边收进 [`COVER_TEXTURE_SIZE`],本来就小的原样留着。
+/// 场景用的那张:长边收进 [`COVER_TEXTURE_SIZE`],本来就小的原样留着。
 fn cover_pixels(
     decoded: &image::DynamicImage,
     full: &image::RgbaImage,
@@ -27,7 +27,7 @@ fn cover_pixels(
     let (w, h) = full.dimensions();
     let long_side = w.max(h);
     let shrunk = if long_side > COVER_TEXTURE_SIZE {
-        // `thumbnail` 是盒式降采样,比 Lanczos 快一个量级。点云一个格点采一大片,
+        // `thumbnail` 是盒式降采样,比 Lanczos 快一个量级,
         // 重采样质量在这里看不出来。
         let scale = f64::from(COVER_TEXTURE_SIZE)
             / f64::from(long_side);
@@ -57,7 +57,7 @@ fn tones_of(pixels: &CoverPixels) -> Option<ToneSet> {
 }
 
 /// 后台解出来的一张封面:原尺寸像素(UI 线程包成 `slint::Image`)、
-/// 播放页背景用的糊图、点云用的缩小像素、取出来的颜色。全都能过线程。
+/// 播放页背景用的糊图、场景用的缩小像素、取出来的颜色。全都能过线程。
 pub struct DecodedCover {
     pub full: SharedPixelBuffer<Rgba8Pixel>,
     pub blurred: SharedPixelBuffer<Rgba8Pixel>,
@@ -65,7 +65,7 @@ pub struct DecodedCover {
     pub tones: Option<ToneSet>,
 }
 
-/// 摆上正在放的那首的封面:图、糊背景、播放色三样一起换,交回点云用的像素。
+/// 摆上正在放的那首的封面:图、糊背景、播放色三样一起换,交回场景用的像素。
 ///
 /// 写这三个属性的只有这里与 [`clear_playing`],独奏与播放组都走它们。
 pub fn show_playing(
@@ -223,7 +223,7 @@ pub async fn decode_off_thread(
     .flatten()
 }
 
-/// 把一段图片字节(jpeg/png)解成原尺寸像素、糊图、点云像素与颜色。字节不是图时
+/// 把一段图片字节(jpeg/png)解成原尺寸像素、糊图、场景用的像素与颜色。字节不是图时
 /// 返回 `None` —— 直链过期的 HTML 页、截断的下载都走这条。不碰 `slint::Image`,
 /// 所以能在后台线程上跑。
 fn decode_detached(bytes: &[u8]) -> Option<DecodedCover> {
@@ -259,7 +259,7 @@ pub type ThumbnailPixels = SharedPixelBuffer<Rgba8Pixel>;
 /// 把封面字节解成一张小图,长边至多 `side`:列表行用 [`THUMBNAIL_SIZE`],
 /// 歌单卡大得多,由那一侧自己定。
 ///
-/// 与 [`decode`] 的差别只在尺寸和不出点云:那一个供播放页那张大图,要原分辨率;
+/// 与 [`decode`] 的差别只在尺寸和不出场景用的像素:那一个供播放页那张大图,要原分辨率;
 /// 这一个一次要出几十上百张,只能出小的。失败路径同样是常态路径 ——
 /// CDN 过期后回的是 HTML 错误页。
 pub fn decode_thumbnail(
@@ -271,7 +271,7 @@ pub fn decode_thumbnail(
 
     let long_side = w.max(h);
     let small = if long_side > side {
-        // 与点云那一路同一个理由用 `thumbnail`:盒式降采样,快一个量级,
+        // 与场景那一路同一个理由用 `thumbnail`:盒式降采样,快一个量级,
         // 而这么小的图上看不出重采样质量的差别。
         let scale = f64::from(side) / f64::from(long_side);
         let target = |length: u32| {
@@ -375,7 +375,7 @@ mod tests {
     }
 
     /// 大封面收进纹理预算:长边压到上限、宽高比保住、像素数与宽高对得上。
-    /// 上千像素的原图原样搬进 GPU 只是白费内存 —— 点云只有 183×183 个采样点。
+    /// 上千像素的原图原样搬进 GPU 只是白费内存。
     #[test]
     fn decode_shrinks_large_covers_to_the_texture_budget() {
         let pixels = decode_detached(&png(1200, 800))

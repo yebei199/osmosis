@@ -38,9 +38,9 @@ fn open_menu(ui: &MainWindow) {
         );
 }
 
-/// 默认是封面实物,菜单收着;入口写着当前效果的名字。
+/// 默认是化字,菜单收着;入口写着当前效果的名字。
 #[test]
-fn the_sleeve_is_the_default_and_the_menu_starts_closed() {
+fn words_are_the_default_and_the_menu_starts_closed() {
     let ui = play_window(400.0, 800.0, true);
     assert_eq!(ui.global::<Viz>().get_viz_effect(), 0);
     assert!(
@@ -50,13 +50,13 @@ fn the_sleeve_is_the_default_and_the_menu_starts_closed() {
     let entry =
         testing::ElementHandle::find_by_accessible_label(
             &ui,
-            "视觉效果:封面实物",
+            "视觉效果:化字",
         )
         .next();
     assert!(entry.is_some(), "入口该报出当前效果的名字");
 }
 
-/// 点入口开菜单,一档一行;点第二行切到点云、收起菜单、通知 Rust 落盘。
+/// 点入口开菜单,一档一行;点第二行切到封面实物、收起菜单、通知 Rust 落盘。
 #[test]
 fn picking_a_row_switches_the_effect_and_closes_the_menu() {
     let ui = play_window(400.0, 800.0, true);
@@ -102,31 +102,6 @@ fn the_entry_stays_put_while_lyrics_are_expanded() {
 
     ui.global::<Viz>().set_queue_page_open(true);
     assert!(entry().is_none());
-}
-
-/// 点云铺满整窗,缩小就得多出几倍的方块:歌词占满时它留在原处,压暗当背景光。
-#[test]
-fn the_cloud_dims_instead_of_shrinking_into_the_corner() {
-    let ui = play_window(400.0, 800.0, true);
-    ui.global::<Viz>().set_viz_scene(picture());
-    ui.global::<Viz>().set_lyric_rows(one_line());
-    ui.global::<Viz>().set_viz_effect(1);
-    settle();
-    let before = ui.global::<Viz>().get_placement();
-    let scene = || {
-        element(&ui, "PlayPage::scene-image")
-            .expect("有场景图时该摆出来")
-            .computed_opacity()
-    };
-    assert_eq!(scene(), 1.0);
-
-    ui.global::<Viz>().set_lyrics_expanded(true);
-    scene();
-    settle();
-
-    let after = ui.global::<Viz>().get_placement();
-    assert_eq!((before.x, before.y), (after.x, after.y));
-    assert!(scene() < 0.5, "压得不够暗:{}", scene());
 }
 
 fn one_line() -> slint::ModelRc<ui::LyricRow> {

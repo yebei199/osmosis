@@ -77,6 +77,12 @@
     "reason": "兼容升级;tokio 顺带修 unsound 公告",
     "date": "2026-11-13"
   },
+  "rust:parley": {
+    "version": "0.14.0",
+    "verdict": "decline",
+    "reason": "跟 slint 走，两边共用一份：slint 1.19.1 用 0.12，主分支已升到 0.14，等它发 1.20 一起升",
+    "date": "2026-12-27"
+  },
   "rust:prost": {
     "version": "0.14.6",
     "verdict": "upgrade",

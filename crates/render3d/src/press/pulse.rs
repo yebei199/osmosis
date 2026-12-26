@@ -1,8 +1,8 @@
 //! 海报跟着时间走的那些状态:播放时钟、频谱、鼓、指针、重印。
 //! 不碰 GPU,时间只由 `delta` 推进。
 
-use crate::cloud::band_levels;
-use crate::sleeve::beat::{Onset, OnsetTuning};
+use crate::levels::band_levels;
+use crate::sleeve::beat::{Onset, RIPPLE_ONSET};
 
 use super::PressColors;
 
@@ -23,17 +23,6 @@ const HOVER_OUT_SECS: f32 = 0.35;
 const PRINT_SECS: f32 = 0.9;
 /// 一圈波纹活多久,秒:再往后淡得看不见了。
 const BEAT_SECS: f32 = 2.5;
-
-/// 海报认鼓比封面实物(`BASS_ONSET`)灵敏:贝斯一直垫着的时候,底鼓只把低频抬高三成,
-/// 而那边要四成。波纹推错一圈无妨,漏掉一半的鼓就看不出是跟着音乐的。
-const KICK: OnsetTuning = OnsetTuning {
-    average_secs: 0.4,
-    ratio: 1.15,
-    rise: 0.03,
-    floor: 0.08,
-    refractory: 0.16,
-    full_rise: 0.10,
-};
 
 const BANDS: usize = 32;
 /// 频谱行的长度;分段覆盖第 1 到第 320 个 bin。
@@ -93,7 +82,7 @@ impl Pulse {
                 print: 1.0,
             },
             edges: band_edges(),
-            onset: Onset::new(KICK),
+            onset: Onset::new(RIPPLE_ONSET),
             slot: 0,
             colors: None,
             mix: 1.0,

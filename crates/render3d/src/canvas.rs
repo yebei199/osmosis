@@ -1,10 +1,14 @@
-//! 不进 bevy 场景的整块画面:在共享的 wgpu device 上用一份片元着色器画满一张纹理,
-//! 交给 Slint 当图用。海报的底([`crate::Press`])与播放页的流动背景([`crate::Flow`])走这条路。
+//! 不进 bevy 场景的画面:在共享的 wgpu device 上用自己的着色器画到一张纹理上,交给 Slint
+//! 当图用。海报的底([`crate::Press`])、播放页的流动背景([`crate::Flow`])与化字
+//! ([`crate::Words`])走这条路。
 
 use bevy::render::render_resource::ShaderType;
 use bevy::render::render_resource::encase::UniformBuffer;
 use bevy::render::render_resource::encase::internal::WriteInto;
 use slint::wgpu_29::wgpu;
+use slint::wgpu_29::wgpu::util::DeviceExt;
+
+use crate::mips::with_mips;
 
 /// Slint 收的格式,与 bevy 离屏目标同一种(见 `scene::make_target`)。
 pub(crate) const FORMAT: wgpu::TextureFormat =
@@ -28,56 +32,89 @@ impl Gpu {
     pub(crate) fn texture(
         &self,
         label: &str,
-        (width, height): (u32, u32),
+        size: (u32, u32),
         format: wgpu::TextureFormat,
         usage: wgpu::TextureUsages,
     ) -> wgpu::Texture {
-        self.device.create_texture(
-            &wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage,
-                view_formats: &[],
-            },
-        )
+        self.device.create_texture(&flat(
+            label, size, format, usage,
+        ))
     }
 
     /// 传一张图上去,交回它的视图。`bytes` 逐行紧排,每像素字节数由格式定。
     pub(crate) fn upload(
         &self,
         label: &str,
-        (width, height): (u32, u32),
+        size: (u32, u32),
         format: wgpu::TextureFormat,
         bytes: &[u8],
     ) -> wgpu::TextureView {
-        let texture = self.texture(
-            label,
-            (width, height),
-            format,
-            wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::COPY_DST,
-        );
+        self.upload_levels(label, size, format, bytes, 1)
+    }
+
+    /// 同 [`Self::upload`],连整条 mip 链。只收每个通道一个字节的格式。
+    pub(crate) fn upload_mipped(
+        &self,
+        label: &str,
+        size: (u32, u32),
+        format: wgpu::TextureFormat,
+        bytes: &[u8],
+    ) -> wgpu::TextureView {
         let pixel =
             format.block_copy_size(None).unwrap_or(4);
-        self.queue.write_texture(
-            texture.as_image_copy(),
-            bytes,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(width * pixel),
-                rows_per_image: None,
+        let (bytes, levels) =
+            with_mips(size, pixel as usize, bytes);
+        self.upload_levels(
+            label, size, format, &bytes, levels,
+        )
+    }
+
+    fn upload_levels(
+        &self,
+        label: &str,
+        size: (u32, u32),
+        format: wgpu::TextureFormat,
+        bytes: &[u8],
+        levels: u32,
+    ) -> wgpu::TextureView {
+        let texture = self.device.create_texture_with_data(
+            &self.queue,
+            &wgpu::TextureDescriptor {
+                mip_level_count: levels,
+                ..flat(
+                    label,
+                    size,
+                    format,
+                    wgpu::TextureUsages::TEXTURE_BINDING,
+                )
             },
-            texture.size(),
+            wgpu::util::TextureDataOrder::default(),
+            bytes,
         );
         view_of(&texture)
+    }
+}
+
+/// 一张不带 mip 的二维纹理。
+fn flat(
+    label: &str,
+    (width, height): (u32, u32),
+    format: wgpu::TextureFormat,
+    usage: wgpu::TextureUsages,
+) -> wgpu::TextureDescriptor<'_> {
+    wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage,
+        view_formats: &[],
     }
 }
 
@@ -133,7 +170,133 @@ impl Canvas {
     }
 }
 
-/// 一份着色器与它那几趟共用的绑定:一块 uniform、两张贴图、一个采样器。
+/// 一条管线怎么画:形状从哪个顶点入口来,哪个片元入口上色。
+pub(crate) struct Style<'a> {
+    pub vertex: &'a str,
+    pub fragment: &'a str,
+    pub format: wgpu::TextureFormat,
+    pub blend: Option<wgpu::BlendState>,
+    pub topology: wgpu::PrimitiveTopology,
+    pub buffers: &'a [wgpu::VertexBufferLayout<'a>],
+    pub depth: Option<wgpu::DepthStencilState>,
+}
+
+impl<'a> Style<'a> {
+    /// 盖满整张画布,不混合。
+    pub(crate) fn sheet(
+        fragment: &'a str,
+        format: wgpu::TextureFormat,
+    ) -> Self {
+        Self {
+            vertex: "vertex",
+            fragment,
+            format,
+            blend: None,
+            topology: Default::default(),
+            buffers: &[],
+            depth: None,
+        }
+    }
+}
+
+/// 画一次:哪条管线、哪份绑定、多少个顶点。
+pub(crate) struct Draw<'a> {
+    pub pipeline: &'a wgpu::RenderPipeline,
+    pub bind: &'a wgpu::BindGroup,
+    pub buffers: &'a [&'a wgpu::Buffer],
+    pub vertices: u32,
+    pub instances: u32,
+}
+
+impl<'a> Draw<'a> {
+    /// 盖满整张画布。
+    pub(crate) fn sheet(
+        pipeline: &'a wgpu::RenderPipeline,
+        bind: &'a wgpu::BindGroup,
+    ) -> Self {
+        Self {
+            pipeline,
+            bind,
+            buffers: &[],
+            vertices: 3,
+            instances: 1,
+        }
+    }
+}
+
+/// 往一张纹理上画的一趟:先清成全透明,再依次画。
+pub(crate) struct Pass<'a> {
+    pub target: &'a wgpu::TextureView,
+    pub depth: Option<&'a wgpu::TextureView>,
+    pub draws: Vec<Draw<'a>>,
+}
+
+impl<'a> Pass<'a> {
+    /// 只画一次、盖满整张画布的一趟。
+    pub(crate) fn sheet(
+        pipeline: &'a wgpu::RenderPipeline,
+        bind: &'a wgpu::BindGroup,
+        target: &'a wgpu::TextureView,
+    ) -> Self {
+        Self {
+            target,
+            depth: None,
+            draws: vec![Draw::sheet(pipeline, bind)],
+        }
+    }
+
+    fn record(&self, encoder: &mut wgpu::CommandEncoder) {
+        let mut pass = encoder.begin_render_pass(
+            &wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(
+                    wgpu::RenderPassColorAttachment {
+                        view: self.target,
+                        resolve_target: None,
+                        depth_slice: None,
+                        // 整张盖满的那几趟清不清一样;清掉省得移动端先读旧内容。
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(
+                                wgpu::Color::TRANSPARENT,
+                            ),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    },
+                )],
+                depth_stencil_attachment: self
+                    .depth
+                    .map(fresh_depth),
+                ..Default::default()
+            },
+        );
+        for draw in &self.draws {
+            pass.set_pipeline(draw.pipeline);
+            pass.set_bind_group(0, draw.bind, &[]);
+            for (slot, buffer) in (0..).zip(draw.buffers) {
+                pass.set_vertex_buffer(
+                    slot,
+                    buffer.slice(..),
+                );
+            }
+            pass.draw(0..draw.vertices, 0..draw.instances);
+        }
+    }
+}
+
+/// 深度只在这一趟里用:从最远处开始,画完就不要了。
+fn fresh_depth(
+    view: &wgpu::TextureView,
+) -> wgpu::RenderPassDepthStencilAttachment<'_> {
+    wgpu::RenderPassDepthStencilAttachment {
+        view,
+        depth_ops: Some(wgpu::Operations {
+            load: wgpu::LoadOp::Clear(1.0),
+            store: wgpu::StoreOp::Discard,
+        }),
+        stencil_ops: None,
+    }
+}
+
+/// 一份着色器与它那几趟共用的绑定:一块 uniform、两张贴图、一个采样器,顶点与片元都读得到。
 pub(crate) struct Program {
     gpu: Gpu,
     module: wgpu::ShaderModule,
@@ -141,9 +304,9 @@ pub(crate) struct Program {
     sampler: wgpu::Sampler,
 }
 
-/// 着色器的全文:共用的颜色函数在前。
+/// 着色器的全文:共用的部分在前。
 pub(crate) fn source_of(body: &str) -> String {
-    format!("{}\n{body}", include_str!("color.wgsl"))
+    format!("{}\n{body}", include_str!("common.wgsl"))
 }
 
 impl Program {
@@ -182,7 +345,7 @@ impl Program {
                 wgpu::BindGroupLayoutEntry {
                     binding,
                     visibility:
-                        wgpu::ShaderStages::FRAGMENT,
+                        wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty,
                     count: None,
                 }
@@ -201,44 +364,52 @@ impl Program {
                 &wgpu::SamplerDescriptor {
                     mag_filter: wgpu::FilterMode::Linear,
                     min_filter: wgpu::FilterMode::Linear,
+                    mipmap_filter:
+                        wgpu::MipmapFilterMode::Linear,
                     ..Default::default()
                 },
             ),
         }
     }
 
-    /// 以 `entry` 为片元入口、画到 `format` 纹理上的一趟。
-    pub(crate) fn pass(
+    pub(crate) fn pipeline(
         &self,
-        entry: &str,
-        format: wgpu::TextureFormat,
+        style: &Style<'_>,
     ) -> wgpu::RenderPipeline {
         let device = &self.gpu.device;
         let layout = device.create_pipeline_layout(
             &wgpu::PipelineLayoutDescriptor {
-                label: Some(entry),
+                label: Some(style.fragment),
                 bind_group_layouts: &[Some(&self.layout)],
                 immediate_size: 0,
             },
         );
         device.create_render_pipeline(
             &wgpu::RenderPipelineDescriptor {
-                label: Some(entry),
+                label: Some(style.fragment),
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {
                     module: &self.module,
-                    entry_point: Some("vertex"),
-                    buffers: &[],
+                    entry_point: Some(style.vertex),
+                    buffers: style.buffers,
                     compilation_options: Default::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &self.module,
-                    entry_point: Some(entry),
-                    targets: &[Some(format.into())],
+                    entry_point: Some(style.fragment),
+                    targets: &[Some(
+                        wgpu::ColorTargetState {
+                            blend: style.blend,
+                            ..style.format.into()
+                        },
+                    )],
                     compilation_options: Default::default(),
                 }),
-                primitive: Default::default(),
-                depth_stencil: None,
+                primitive: wgpu::PrimitiveState {
+                    topology: style.topology,
+                    ..Default::default()
+                },
+                depth_stencil: style.depth.clone(),
                 multisample: Default::default(),
                 multiview_mask: None,
                 cache: None,
@@ -311,41 +482,13 @@ impl Program {
     }
 
     /// 依次画几趟,一次提交。
-    pub(crate) fn run(
-        &self,
-        passes: &[(
-            &wgpu::RenderPipeline,
-            &wgpu::BindGroup,
-            &wgpu::TextureView,
-        )],
-    ) {
+    pub(crate) fn run(&self, passes: &[Pass<'_>]) {
         let mut encoder =
             self.gpu.device.create_command_encoder(
                 &wgpu::CommandEncoderDescriptor::default(),
             );
-        for (pipeline, bind, target) in passes {
-            let mut pass = encoder.begin_render_pass(
-                &wgpu::RenderPassDescriptor {
-                    color_attachments: &[Some(
-                        wgpu::RenderPassColorAttachment {
-                            view: target,
-                            resolve_target: None,
-                            depth_slice: None,
-                            // 每个像素都会盖到,清不清一样;清掉省得移动端先读旧内容。
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(
-                                    wgpu::Color::BLACK,
-                                ),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        },
-                    )],
-                    ..Default::default()
-                },
-            );
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, *bind, &[]);
-            pass.draw(0..3, 0..1);
+        for pass in passes {
+            pass.record(&mut encoder);
         }
         self.gpu.queue.submit([encoder.finish()]);
     }

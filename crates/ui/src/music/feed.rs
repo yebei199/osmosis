@@ -20,16 +20,23 @@ pub(crate) struct LyricSheet {
     pub(crate) pending: bool,
 }
 
+/// 交给化字的是哪一份歌词:行表的代际,与带不带译文。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct VerseEdition {
+    generation: u64,
+    glossed: bool,
+}
+
 /// 正在放的封面的取用口:播放页每帧问它「这一帧封面该怎么办」。
 ///
 /// 播放页有两样要它:3D 场景与流动背景。取的只有渲染循环一处,取出来再分给两边。
 ///
 /// 只在换歌那一帧交出动作,取走即回到"没消息" —— 一张封面是兆级的字节,
-/// 每帧搬一次过 seam 纯属白耗(见 `crates/render3d::cloud`)。
+/// 每帧搬一次过 seam 纯属白耗。
 ///
 /// 三态而不是"有没有新图":换歌与拿到新图之间隔着几百毫秒的网络,而封面
 /// 常常根本拿不到(CDN 会过期)。只有"有没有新图"的话,这两种情况长得一样,
-/// 点云就会一直挂着上一首(见 `crate::viz::CoverUpdate`)。
+/// 场景就会一直挂着上一首(见 `crate::viz::CoverUpdate`)。
 #[derive(Clone, Default)]
 pub(crate) struct CoverFeed {
     pending: Rc<RefCell<crate::viz::CoverUpdate>>,
@@ -49,7 +56,7 @@ impl CoverFeed {
         core::mem::take(&mut *self.pending.borrow_mut())
     }
 
-    /// 换歌了:先让点云退回渐变,别挂着上一首的图等新图。
+    /// 换歌了:先让场景撤下旧图,别挂着上一首的图等新图。
     ///
     /// 排上队就经 pace 放行一小段(#153):渲染循环可能正定格着,没人叫醒的话
     /// 这个动作要等到下一次触摸才被取走。
@@ -60,7 +67,7 @@ impl CoverFeed {
     }
 
     /// 新封面解出来了:排上队等下一帧取走。上一个动作还没被取走就直接顶掉 ——
-    /// 点云只显示当前这一首,过期的封面排队也没人要。
+    /// 场景只显示当前这一首,过期的封面排队也没人要。
     pub(crate) fn replace(
         &self,
         ui: &MainWindow,
@@ -114,6 +121,9 @@ pub(crate) struct LyricFeed {
     pending: Rc<std::cell::Cell<bool>>,
     pub(super) player:
         Arc<Result<audio::Player, audio::AudioError>>,
+    /// 测试定的播放位置:没有声卡也能换句、跳转。
+    #[cfg(test)]
+    staged: Rc<std::cell::Cell<Option<i64>>>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -129,6 +139,8 @@ impl LyricFeed {
             generation: Rc::default(),
             pending: Rc::default(),
             player,
+            #[cfg(test)]
+            staged: Rc::default(),
         }
     }
 
@@ -140,14 +152,78 @@ impl LyricFeed {
         ))))
     }
 
+    /// 当作歌放到了第 `at_ms` 毫秒。
+    #[cfg(test)]
+    pub(crate) fn stage_at(&self, at_ms: i64) {
+        self.staged.set(Some(at_ms));
+    }
+
+    /// 歌放到第几毫秒。没播放器时给 `None`。
+    pub(crate) fn position_ms(&self) -> Option<i64> {
+        #[cfg(test)]
+        if let Some(at_ms) = self.staged.get() {
+            return Some(at_ms);
+        }
+        let player = self.player.as_ref().as_ref().ok()?;
+        Some(player.position().as_millis() as i64)
+    }
+
     /// 唱到第几行。没歌词、还在前奏、或没播放器时给 `None`。
     pub(crate) fn current(&self) -> Option<usize> {
-        let player = self.player.as_ref().as_ref().ok()?;
-        let position = player.position().as_millis() as i64;
         app_core::current_line(
             &self.lines.borrow(),
-            position,
+            self.position_ms()?,
         )
+    }
+
+    /// 到这一刻为止已经开始、已经结束了几句。不认次序,平台的行表会乱序、重叠。
+    pub(crate) fn passed(
+        &self,
+        at_ms: i64,
+    ) -> (usize, usize) {
+        let lines = self.lines.borrow();
+        let count =
+            |edge: fn(&app_core::LyricLineDto) -> i64| {
+                lines
+                    .iter()
+                    .filter(|line| edge(line) <= at_ms)
+                    .count()
+            };
+        (
+            count(|line| line.start_ms),
+            count(|line| line.end_ms),
+        )
+    }
+
+    /// 手上这份歌词是哪一份。`glossed`:译文开着。
+    pub(crate) fn edition(
+        &self,
+        glossed: bool,
+    ) -> VerseEdition {
+        VerseEdition {
+            generation: self.generation.get(),
+            glossed,
+        }
+    }
+
+    /// 整首歌词,交给化字去拼。每次都重造,换了一份([`Self::edition`])才该来取。
+    pub(crate) fn verses(
+        &self,
+        glossed: bool,
+    ) -> Rc<[crate::VizVerse]> {
+        self.lines
+            .borrow()
+            .iter()
+            .map(|line| crate::VizVerse {
+                start_ms: line.start_ms,
+                end_ms: line.end_ms,
+                text: line.text.clone(),
+                gloss: line
+                    .translation
+                    .clone()
+                    .filter(|_| glossed),
+            })
+            .collect()
     }
 
     /// 手上这份与界面摆着的(`seen` 是它的代际)不是同一份时,整份交出来。
@@ -208,8 +284,36 @@ pub(crate) struct LyricFeed;
 
 #[cfg(target_arch = "wasm32")]
 impl LyricFeed {
+    pub(crate) fn position_ms(&self) -> Option<i64> {
+        None
+    }
+
     pub(crate) fn current(&self) -> Option<usize> {
         None
+    }
+
+    pub(crate) fn passed(
+        &self,
+        _at_ms: i64,
+    ) -> (usize, usize) {
+        (0, 0)
+    }
+
+    pub(crate) fn edition(
+        &self,
+        glossed: bool,
+    ) -> VerseEdition {
+        VerseEdition {
+            generation: 0,
+            glossed,
+        }
+    }
+
+    pub(crate) fn verses(
+        &self,
+        _glossed: bool,
+    ) -> Rc<[crate::VizVerse]> {
+        Rc::default()
     }
 
     pub(crate) fn sheet(

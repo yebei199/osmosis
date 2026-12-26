@@ -1,8 +1,5 @@
-//! render3d 与 ui 之间的契约类型:指针、封面更新、一帧可视化的入参。
+//! render3d 与 ui 之间的契约类型:指针、封面更新、歌词,以及播放页各效果一帧的入参。
 
-// BSN(next-gen 场景系统,bevy_scene feature)的 bsn! 宏、Scene/SceneList、
-// World::spawn_scene 都已在 bevy::prelude 里,无需额外 use。见 rebuild_content。
-// 0.19 起相机相关类型拆到 bevy_camera,facade 以 `bevy::camera` 再导出。
 use bevy::prelude::Vec2;
 use slint::wgpu_29::wgpu;
 
@@ -20,7 +17,7 @@ pub struct Pointer {
     pub active: bool,
 }
 
-/// 封面这一帧的去向。镜像 `ui::viz::CoverUpdate`。两个效果都收它,当前没在显示的那个也收 ——
+/// 封面这一帧的去向。镜像 `ui::viz::CoverUpdate`。每个效果都收它,当前没在显示的那个也收 ——
 /// 切过去时才不会挂着旧封面。
 ///
 /// 三态而不是 `Option`:换歌与拿到新封面是两件事,中间隔着几百毫秒的网络,
@@ -31,22 +28,57 @@ pub enum CoverUpdate<'a> {
     /// 没有新消息,保持现状。绝大多数帧都是这个。
     #[default]
     Unchanged,
-    /// 换歌了,退回空白(点云是默认渐变,封面实物是一张没印字的空封套)。
+    /// 换歌了,退回空白(化字是中性色的粒子,封面实物是一张没印字的空封套)。
     Clear,
     /// 新封面到了:(宽, 高, RGBA8)。
     Show(u32, u32, &'a [u8]),
 }
 
+/// 封面的字节数与宽高对得上、也没有 0 边。像素来自跨 crate 的 seam,
+/// 坏载荷不该让 wgpu 校验崩掉。
+pub(crate) fn is_whole(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+) -> bool {
+    let expected = width as usize * height as usize * 4;
+    let whole = expected > 0 && rgba.len() == expected;
+    if !whole {
+        log::warn!(
+            "render3d: 封面像素不合法({width}x{height},{} 字节),这一次不换",
+            rgba.len()
+        );
+    }
+    whole
+}
+
+/// 一句歌词。时刻是歌曲里的毫秒。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Verse {
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub text: String,
+    pub gloss: Option<String>,
+}
+
+/// 换了一份歌词才给。没有歌词 = 空的一份。
+#[derive(Clone, Copy, Debug, Default)]
+pub enum LyricUpdate<'a> {
+    #[default]
+    Unchanged,
+    Show(&'a [Verse]),
+}
+
 /// 主体(封面)摆在窗口的哪儿、多大。镜像 `ui::VizPlacement`。
 ///
-/// 版式由界面算,这里只照做:主轴对到 (x, y) 上,封套按 `side` 定尺寸。换版式时界面把这三个数
+/// 版式由界面算,这里只照做:主轴对到 (x, y) 上,封面按 `side` 定尺寸。换版式时界面把这三个数
 /// 连着变过去,画面上就是同一个镜头移过去、推拉过去。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placement {
     /// 封面中心,归一到 0..1(左上原点)。
     pub x: f32,
     pub y: f32,
-    /// 封面边长是窗口高的几倍。点云不看它:方块的格距固定,才铺得满整窗。
+    /// 封面边长是窗口高的几倍。
     pub side: f32,
 }
 
@@ -72,7 +104,29 @@ impl Placement {
     }
 }
 
-/// 驱动一帧播放页视觉要的全部输入,POD。镜像 `ui::VizControls` 加上视口尺寸。
+/// 封面边长夹在一段画得出的范围里:0 会让变换矩阵不可逆,非有限的数
+/// (窗口高还是 0 时除出来的)按半个窗高算。
+pub(crate) fn drawable_side(side: f32) -> f32 {
+    if side.is_finite() {
+        side.clamp(0.01, 1.5)
+    } else {
+        0.5
+    }
+}
+
+/// 字摆在哪。归一到窗口宽高(0..1,左上原点)。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WordStage {
+    /// 第一行字的中线与原文、译文的字号(字号按窗口高归一);字最宽占到窗口宽的几成。
+    pub line_y: f32,
+    pub size: f32,
+    pub gloss_size: f32,
+    pub width: f32,
+    /// 字此刻有多显:展开整栏时界面把它收到 0,粒子随之回到封面上。
+    pub presence: f32,
+}
+
+/// 封面实物一帧要的全部输入,POD。镜像 `ui::VizControls` 加上视口尺寸。
 ///
 /// 打包而不是摊成一串参数:这几样每加一件,`render_viz_frame` 的签名就长一截,
 /// 调用处也看不出哪个位置是谁。apps/* 在 seam 处把 ui 那份平凡拷成这一份。
@@ -80,17 +134,37 @@ impl Placement {
 pub struct VizFrame<'a> {
     /// 播放页时钟,秒。门关即冻结。
     pub time: f32,
-    /// `spectrum` 布局的载荷,频谱行在前。只用前 512 字节拆频段。
+    /// `spectrum` 布局的载荷,频谱行在前。只用频谱行拆频段。
     pub audio: &'a [u8],
     /// 这一帧封面该怎么办。平帧恒为 [`CoverUpdate::Unchanged`]。
     pub cover: CoverUpdate<'a>,
     /// 视觉区里的指针。
     pub pointer: Pointer,
-    /// 播放页效果的编号:0 封面实物(默认)、1 点云。越界回默认(见 `effect::Effect`)。
-    pub effect: i32,
     /// 主体摆在哪、多大。由相机移轴做(见 `camera::lens`),场景图本身铺满整窗。
     pub placement: Placement,
     /// 窗口的物理像素尺寸。与当前纹理不同就按需重建(动态分辨率),0 尺寸忽略。
+    pub width: u32,
+    pub height: u32,
+}
+
+/// 化字一帧要的全部输入。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WordsFrame<'a> {
+    /// 播放页时钟,同 [`VizFrame::time`]。
+    pub time: f32,
+    /// 歌曲放到哪,毫秒。
+    pub position_ms: i64,
+    /// 动效停着:换句直接到位,不飞。
+    pub still: bool,
+    /// 同 [`VizFrame::audio`]。
+    pub audio: &'a [u8],
+    pub cover: CoverUpdate<'a>,
+    pub pointer: Pointer,
+    pub lyrics: LyricUpdate<'a>,
+    /// 封面摆在哪、多大,同 [`VizFrame::placement`]。
+    pub placement: Placement,
+    pub words: WordStage,
+    /// 画布的物理像素尺寸。
     pub width: u32,
     pub height: u32,
 }

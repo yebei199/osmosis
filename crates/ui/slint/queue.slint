@@ -14,7 +14,7 @@ import { BarMetrics } from "playerbar.slint";
 import { Shell } from "globals/shell.slint";
 
 export component QueuePage inherits Rectangle {
-    // 压一层暗底:亮封面的点云会把整页字吃掉。
+    // 压一层暗底:亮封面会把整页字吃掉。
     background: Theme.immersive.with-alpha(0.72);
 
     in property <[TrackRow]> rows;

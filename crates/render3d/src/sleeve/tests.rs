@@ -436,19 +436,3 @@ fn dragging_tilts_and_releasing_returns() {
     stand.quiet(5.0);
     assert!((yaw(&stand) - rest).abs() < 1e-3);
 }
-
-/// 换到点云时整座台面藏起来,换回来又露面。
-#[test]
-fn the_whole_stage_hides_and_returns() {
-    let mut stand = Stand::new();
-    for (visible, expected) in [
-        (false, Visibility::Hidden),
-        (true, Visibility::Inherited),
-    ] {
-        stand.sleeve.set_visible(&mut stand.app, visible);
-        assert_eq!(
-            stand.visibility(stand.sleeve.stage),
-            expected
-        );
-    }
-}

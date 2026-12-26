@@ -235,7 +235,7 @@ export component MainWindow inherits Window {
         changed mouse-y => { Shell.user-input(); }
 
         // ── 播放页覆层:盖住包括导航在内的整个窗口(CONTEXT.md「播放页」)──
-        // 三层合成:流动背景 → 3D 场景(封面实物或封面点云)→ 字与控制簇(docs/adr/0041)。
+        // 三层合成:流动背景 → 3D 场景(化字或封面实物)→ 字与控制簇(docs/adr/0041)。
         // 歌名与歌词画在场景之上(docs/adr/0010 的「歌词是例外」)。
         // 功能(控制簇)永远在最上层 2D、点得到 —— docs/adr/0010。
         if Shell.play-page-open: PlayPage {

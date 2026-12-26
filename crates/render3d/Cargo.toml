@@ -11,6 +11,11 @@ bevy.workspace = true
 # 实际渲染后端(backend-winit / renderer-femtovg-wgpu)由平台入口 crate 追加,这里不选。
 slint = { workspace = true, features = ["unstable-wgpu-29"] }
 log.workspace = true
+# 歌词的排版与栅格(docs/adr/0047)。版本跟着 Slint 带的那两份走,错开就会编出两套。
+# 默认特性全用得上:parley 的 system 管系统字体回退,swash 的 scale + render 管栅格。
+# parley 的版本跟着 slint 走,两边才共用一份。
+parley = "0.12"
+swash = "0.2.11"
 
 [dev-dependencies]
 similar-asserts.workspace = true

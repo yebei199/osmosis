@@ -15,10 +15,10 @@ pub use app_core::LoopMode;
 
 mod viz;
 pub use viz::{
-    CoverUpdate, FlowControls, Painted, Painter,
-    PressColors, PressControls, PressLayout,
-    VIZ_AUDIO_BYTES, VizControls, VizCover, VizPlacement,
-    VizPointer,
+    CoverUpdate, FlowControls, LYRIC_FONTS, Painted,
+    Painter, PressColors, PressControls, PressLayout,
+    VIZ_AUDIO_BYTES, VizControls, VizCover, VizLyrics,
+    VizPlacement, VizPointer, VizVerse, VizWordStage,
 };
 
 // 封面的解码与两套缓存。只在原生 target 上编,理由见模块开头。
@@ -176,11 +176,13 @@ pub fn set_state_dir(dir: std::path::PathBuf) {
 /// 创建窗口、绑定领域状态,然后运行事件循环直到窗口关闭。
 ///
 /// 各平台入口在初始化好渲染后端后调用。不带 bevy 的端(web / ios)走这里:
-/// 显卡画的三张图恒为空图,播放页退回糊封面背景、海报退回静止的网点,`.slint` 里零平台判断。
+/// 显卡画的三张图恒为空图,播放页退回糊封面背景与整栏歌词、海报退回静止的网点,`.slint` 里零平台判断。
 pub fn run() {
     // 这条路上的端(web / iOS)还没有系统媒体控件的实现。
     let (ui, _pace, _feeds, _frames) =
         build_ui(|_| Box::new(NoControls));
+    // 没有粒子可拼字,化字退回整栏歌词。
+    ui.global::<Viz>().set_staged(false);
     // Timer 必须活到事件循环结束,否则会被立即析构、不再触发。
     // 关掉时连建都不建 —— 空转的 2Hz 唤醒在移动端是白耗电。
     let _fps_timer = fps_enabled().then(|| {

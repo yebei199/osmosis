@@ -1026,7 +1026,7 @@ impl Group {
                 return;
             }
             if let Some(ui) = weak.upgrade() {
-                // 点云那份不接:它的取用口在本机播放那一侧
+                // 场景那份不接:它的取用口在本机播放那一侧
                 crate::imagery::cover::show_playing(
                     &ui, decoded,
                 );

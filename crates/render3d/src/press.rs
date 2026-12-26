@@ -9,7 +9,7 @@ use bevy::render::render_resource::ShaderType;
 use slint::wgpu_29::wgpu;
 
 use crate::canvas::{
-    Canvas, FORMAT, Gpu, Painted, Program,
+    Canvas, FORMAT, Gpu, Painted, Pass, Program, Style,
 };
 use pulse::Pulse;
 
@@ -164,7 +164,8 @@ impl Press {
     pub fn new(gpu: Gpu) -> Self {
         let program =
             Program::new(&gpu, include_str!("press.wgsl"));
-        let pipeline = program.pass("fragment", FORMAT);
+        let pipeline = program
+            .pipeline(&Style::sheet("fragment", FORMAT));
         let uniforms = program.uniforms::<Uniforms>();
         let ink_now = upload_ink(&gpu, &[]);
         let ink_was = ink_now.clone();
@@ -248,7 +249,7 @@ impl Press {
             &self.uniforms,
             &Uniforms::new(&self.pulse, layout, scale),
         );
-        self.program.run(&[(
+        self.program.run(&[Pass::sheet(
             &self.pipeline,
             &self.bind,
             &canvas.view,

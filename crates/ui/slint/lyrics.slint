@@ -14,8 +14,6 @@ export component LyricsColumn inherits Rectangle {
     in property <int> current: -1;
     in property <bool> translation-on: true;
     in property <length> size: TextSize.lyric;
-    // 字后面只有流动的色块。有 3D 物体时不糊:方块的硬边会在每一层的边界上断开。
-    in property <bool> plain-behind: true;
     // 整栏的浓淡。乘到每一行上而不是罩在外面:罩一层就只糊得到字,糊不到底。
     in property <float> presence: 1;
 
@@ -172,7 +170,7 @@ export component LyricsColumn inherits Rectangle {
 
             // 盖在这一行上的一层模糊,原文、译文、折行一起糊。往行距里各探一半:糊开的边不被切断,
             // 又碰不到邻行。看不见的行不盖,屏上一次只有几块。
-            if Glass.available && root.plain-behind && line.haze > 0 && line.ink > 0: veil := Rectangle {
+            if Glass.available && line.haze > 0 && line.ink > 0: veil := Rectangle {
                 y: -root.gap / 2;
                 width: 100%;
                 height: line.height + root.gap;

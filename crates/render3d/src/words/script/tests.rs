@@ -1,0 +1,176 @@
+use similar_asserts::assert_eq;
+
+use super::*;
+
+fn verse(start_ms: i64, end_ms: i64) -> Verse {
+    Verse {
+        start_ms,
+        end_ms,
+        text: format!("第 {start_ms} 句"),
+        gloss: None,
+    }
+}
+
+fn blank(start_ms: i64) -> Verse {
+    Verse {
+        start_ms,
+        end_ms: start_ms,
+        text: " ".into(),
+        gloss: None,
+    }
+}
+
+fn path(
+    verses: &[Verse],
+    position_ms: i64,
+) -> (Option<usize>, Option<usize>) {
+    let stage = stage(verses, position_ms);
+    (stage.from, stage.to)
+}
+
+/// 没有歌词、前奏里:粒子都在封面上,而且早已停稳。
+#[test]
+fn particles_rest_on_the_cover_before_the_first_verse() {
+    for verses in [vec![], vec![verse(10_000, 14_000)]] {
+        let stage = stage(&verses, 0);
+        assert_eq!((stage.from, stage.to), (None, None));
+        assert!(stage.since.is_finite());
+        assert!(stage.since > FLY + SPAN);
+    }
+}
+
+#[test]
+fn a_verse_takes_off_before_it_is_sung() {
+    let verses = [verse(10_000, 14_000)];
+    assert_eq!(path(&verses, 9_449), (None, None));
+    assert_eq!(
+        stage(&verses, 9_450),
+        Stage {
+            from: None,
+            to: Some(0),
+            since: 0.0
+        }
+    );
+    assert_eq!(stage(&verses, 10_450).since, 1.0);
+}
+
+/// 2.5 秒之内开始的下一句直接接过去,中间一直留着上一句。
+#[test]
+fn a_close_verse_takes_over_directly() {
+    let verses =
+        [verse(10_000, 14_000), verse(16_500, 20_000)];
+    assert_eq!(path(&verses, 15_900), (None, Some(0)));
+    assert_eq!(path(&verses, 15_950), (Some(0), Some(1)));
+}
+
+/// 快歌里两句挨得比一趟飞行还近:照样赶在下一句起飞前到齐。
+#[test]
+fn a_hurried_verse_lands_before_the_next_takes_off() {
+    let verses =
+        [verse(10_000, 10_800), verse(10_800, 14_000)];
+    let last_moment = stage(&verses, 10_249);
+    assert_eq!(last_moment.to, Some(0));
+    assert!(last_moment.since > FLIGHT * 0.99);
+}
+
+/// 再晚一点就是间奏:先飞回封面,下一句从封面起飞。
+#[test]
+fn particles_go_home_during_an_interlude() {
+    let verses =
+        [verse(10_000, 14_000), verse(16_501, 20_000)];
+    assert_eq!(path(&verses, 13_999), (None, Some(0)));
+    assert_eq!(
+        stage(&verses, 14_500),
+        Stage {
+            from: Some(0),
+            to: None,
+            since: 0.5
+        }
+    );
+    assert_eq!(path(&verses, 16_000), (None, Some(1)));
+    assert_eq!(path(&verses, 30_000), (Some(1), None));
+}
+
+/// 结束时刻缺席(等于开始)或比开始还早:留到下一句。
+#[test]
+fn a_verse_without_an_end_stays_until_the_next() {
+    let verses =
+        [verse(10_000, 10_000), verse(60_000, 3_000)];
+    assert_eq!(path(&verses, 59_000), (None, Some(0)));
+    assert_eq!(path(&verses, 60_000), (Some(0), Some(1)));
+    assert_eq!(path(&verses, 900_000), (Some(0), Some(1)));
+}
+
+/// 结束时刻早得不可信:也要等字拼齐了才散。
+#[test]
+fn a_verse_is_written_out_before_it_leaves() {
+    let verses = [verse(10_000, 10_050)];
+    let mut position = 9_450;
+    while path(&verses, position).1.is_some() {
+        position += 1;
+    }
+    let stayed = (position - 9_450) as f32 / 1_000.0;
+    assert!(stayed >= FLY + SPAN - 0.002, "{stayed}");
+    assert!(stayed < 3.0, "{stayed}");
+}
+
+/// 空行是平台标「唱完了」的办法,自己不拼字。
+#[test]
+fn a_blank_verse_only_ends_the_one_before() {
+    let verses = [
+        verse(10_000, 10_000),
+        blank(14_000),
+        verse(60_000, 64_000),
+    ];
+    assert_eq!(path(&verses, 13_999), (None, Some(0)));
+    assert_eq!(path(&verses, 14_000), (Some(0), None));
+    assert_eq!(path(&verses, 60_000), (None, Some(2)));
+    assert_eq!(path(&[blank(0)], 5_000), (None, None));
+}
+
+/// 后开始的那句说了算,它唱完不退回前一句。
+#[test]
+fn an_overlapping_verse_takes_over_and_does_not_give_back()
+{
+    let verses =
+        [verse(10_000, 30_000), verse(20_000, 24_000)];
+    assert_eq!(path(&verses, 21_000), (Some(0), Some(1)));
+    assert_eq!(path(&verses, 25_000), (Some(1), None));
+}
+
+/// 行表的次序不影响画面。
+#[test]
+fn order_in_the_table_does_not_matter() {
+    let sorted = [
+        verse(1_000, 4_000),
+        verse(5_000, 8_000),
+        verse(20_000, 24_000),
+    ];
+    let shuffled = [2, 0, 1].map(|i| sorted[i].clone());
+    let starts = |verses: &[Verse], position| {
+        let stage = stage(verses, position);
+        [stage.from, stage.to].map(|at: Option<usize>| {
+            at.map(|i| verses[i].start_ms)
+        })
+    };
+    for position in (0..30_000).step_by(250) {
+        assert_eq!(
+            starts(&sorted, position),
+            starts(&shuffled, position),
+            "{position}"
+        );
+    }
+}
+
+#[test]
+fn absurd_times_still_give_an_answer() {
+    let verses = [
+        verse(i64::MIN, i64::MAX),
+        verse(i64::MAX, i64::MIN),
+        verse(0, i64::MIN),
+        blank(i64::MIN),
+    ];
+    for position in [i64::MIN, -1, 0, 5_000, i64::MAX] {
+        assert!(stage(&verses, position).since >= 0.0);
+    }
+}

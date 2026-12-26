@@ -6,6 +6,7 @@
 「深度卡片现在是标注卡」两节、[`0012`](0012-cover-point-cloud-is-one-mesh-in-the-bevy-scene.md)
 的「自动同时进两台相机、白拿遮挡设施」。
 背景与封面、歌词的分法 2026-12-26 由 [`0046`](0046-cover-and-lyrics-share-the-play-page.md) 修订。
+默认效果 2026-12-27 由 [`0047`](0047-lyrics-are-made-of-the-cover.md) 换成化字,封面实物降为可选;第六节随点云删除失效。
 
 ## 背景
 

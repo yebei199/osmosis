@@ -37,7 +37,7 @@ fn idle_amplitude_scales_without_shifting_the_phase() {
 
 // ── 拖动与回弹 ────────────────────────────────────────────────────
 
-/// 往右拖是往右转(yaw 为正),往下拖是顶边朝人(pitch 为正),同点云的手感。
+/// 往右拖是往右转(yaw 为正),往下拖是顶边朝人(pitch 为正)。
 #[test]
 fn dragging_turns_the_sleeve_the_way_the_finger_goes() {
     let mut tilt = Tilt::default();

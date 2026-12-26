@@ -84,9 +84,9 @@ pub(in crate::music) fn play_current(
         api::lyric(&id).await
     });
 
-    // 点云也跟着清:与上面那两样同一条原则。少了这一步,取封面的那几百毫秒里
-    // 点云仍是上一首;而封面取不到时(CDN 会过期、有的歌根本没有封面)它会
-    // **一直**是上一首(见 `docs/adr/0014` 与 `CONTEXT.md`「封面点云」)。
+    // 播放页场景也跟着清:与上面那两样同一条原则。少了这一步,取封面的那几百毫秒里
+    // 场景仍是上一首;而封面取不到时(CDN 会过期、有的歌根本没有封面)它会
+    // **一直**是上一首(见 `CONTEXT.md`「播放页效果」)。
     deck.cover.clear(ui);
     // 媒体控件那份同理:锁屏上挂着上一首的封面,比空着更误导。
     deck.media.clear_art();
@@ -105,7 +105,7 @@ pub(in crate::music) fn play_current(
         let turns = deck.cover_turn.clone();
         slint::spawn_local(async move {
             // 拿不到或解不出就保持空图:封面 CDN 会过期,失败是常态(见 cover.rs)。
-            // 同一次解码喂几处:界面的封面卡、播放页的糊背景、点云的采样纹理。
+            // 同一次解码喂几处:界面的封面卡、播放页的糊背景、播放页场景的纹理。
             // 解码与取色在后台线程上做,UI 线程只剩把像素包成图那一下。
             let still_this_track = move || {
                 turns.load(std::sync::atomic::Ordering::SeqCst) == turn
@@ -127,7 +127,7 @@ pub(in crate::music) fn play_current(
                 {
                     return;
                 }
-                // 一张图三个去处:封面卡、点云、媒体控件。
+                // 一张图三个去处:封面卡、播放页场景、媒体控件。
                 // `Arc` 免掉后面几个各拷一份兆级字节。
                 let pixels = Arc::new(
                     crate::imagery::cover::show_playing(

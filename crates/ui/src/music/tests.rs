@@ -259,7 +259,7 @@ fn an_unknown_section_falls_back_to_the_daily_one() {
 //
 // 取直链、解码、出声全在 spawn 出去的协程里,测试里那一段不进来。这里钉的是
 // 它**同步**做完的那一段:界面在等待的那几百毫秒里长什么样。上一首的残留
-// (封面、歌词、点云、极光)若没在这一刻清掉,新歌会顶着旧图放完整首。
+// (封面、歌词、场景、极光)若没在这一刻清掉,新歌会顶着旧图放完整首。
 
 /// 带封面的一首歌 —— 起播时那条取封面的支线要靠它才走得到。
 #[cfg(not(target_arch = "wasm32"))]
@@ -336,7 +336,7 @@ fn starting_a_track_shows_it_as_loading_right_away() {
 /// 换歌那一刻把上一首的残留全部清掉。
 ///
 /// 封面要过一趟网络,常常根本取不到(CDN 会过期)。留着旧的那份,新歌就会
-/// 顶着上一首的封面、歌词、点云与极光色放完整首 —— 而没有任何东西会去收它。
+/// 顶着上一首的封面、歌词、场景与极光色放完整首 —— 而没有任何东西会去收它。
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn starting_a_track_wipes_what_the_previous_one_left_behind()
@@ -381,7 +381,7 @@ fn starting_a_track_wipes_what_the_previous_one_left_behind()
             deck.cover.take(),
             crate::viz::CoverUpdate::Clear
         ),
-        "点云该先退回渐变,而不是挂着上一首"
+        "场景该先撤下旧图,而不是挂着上一首"
     );
 }
 

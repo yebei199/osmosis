@@ -24,23 +24,6 @@ struct Flow {
 }
 
 @group(0) @binding(0) var<uniform> flow: Flow;
-@group(0) @binding(1) var first: texture_2d<f32>;
-@group(0) @binding(2) var second: texture_2d<f32>;
-@group(0) @binding(3) var smooth_sampler: sampler;
-
-struct Corner {
-    @builtin(position) position: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-}
-
-@vertex
-fn vertex(@builtin(vertex_index) i: u32) -> Corner {
-    let at = corner(i);
-    var out: Corner;
-    out.position = vec4<f32>(at * 2.0 - 1.0, 0.0, 1.0);
-    out.uv = vec2<f32>(at.x, 1.0 - at.y);
-    return out;
-}
 
 // ── 颜色 ──────────────────────────────────────────────────────────────
 

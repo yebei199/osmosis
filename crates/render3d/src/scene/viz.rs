@@ -1,30 +1,21 @@
-//! 可视化每一帧:选效果、装镜头、推进 bevy、等 GPU 落盘、把结果包成一张 slint 图。
+//! 封面实物每一帧:装镜头、推进 bevy、把结果包成一张 slint 图。
 
-use bevy::platform::time::Instant;
 use bevy::prelude::*;
 use bevy::render::RenderApp;
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::texture::GpuImage;
-// BSN(next-gen 场景系统,bevy_scene feature)的 bsn! 宏、Scene/SceneList、
-// World::spawn_scene 都已在 bevy::prelude 里,无需额外 use。见 rebuild_content。
-// 0.19 起相机相关类型拆到 bevy_camera,facade 以 `bevy::camera` 再导出。
 
 use super::PERF_WINDOW;
 use super::Scene;
 use crate::camera::lens;
-use crate::cloud;
-use crate::effect::Effect;
-use crate::seam::{CoverUpdate, SharedTexture, VizFrame};
+use crate::levels::band_levels;
+use crate::seam::{SharedTexture, VizFrame};
 use crate::sleeve;
 
 impl Scene {
-    /// 播放页的一帧:本 crate 里 bevy 侧播放页唯一的驱动入口。
+    /// 封面实物的一帧:本 crate 里 bevy 侧唯一的驱动入口。
     ///
-    /// `time` 是播放页时钟(秒,门关即冻结,见 crates/ui);`audio` 是
-    /// `spectrum` 布局的载荷(频谱行在前),只用前 512 字节拆频段。
-    ///
-    /// 只画当前那一个效果(`effect`),另一个整摊藏着。返回透明底的场景图,UI 侧
-    /// 把它铺满整窗;主体摆在哪由相机移轴做(`placement`)。
+    /// 返回透明底的场景图,UI 侧把它铺满整窗;主体摆在哪由相机移轴做(`placement`)。
     ///
     /// `width` / `height` 为窗口物理像素尺寸,与当前纹理不同就按需重建纹理
     /// (动态分辨率),0 尺寸忽略。纹理未就绪(首帧或刚重建)时返回空图;尺寸不变时
@@ -38,7 +29,6 @@ impl Scene {
             audio,
             cover,
             pointer,
-            effect,
             placement,
             width,
             height,
@@ -50,83 +40,32 @@ impl Scene {
             self.resize(width, height);
         }
 
-        let axis = placement.axis();
-        if !self.cloud_built {
-            self.rebuild_viz_content(axis);
-            self.cloud_built = true;
-        }
-        self.set_effect(Effect::from_index(effect));
-        self.apply_lens(axis);
+        self.come_back();
+        self.apply_lens(placement.axis());
 
-        // 过渡按播放页时钟推进 —— 门关着时钟不走,换歌渐变跟着定格,
+        // 过渡按播放页时钟推进 —— 门关着时钟不走,换歌的交接跟着定格,
         // 重开门从定格处继续。首帧没有上一帧可减,当作没走。
         let delta =
             self.last_time.map_or(0.0, |last| time - last);
         self.last_time = Some(time);
-        self.transition.advance(delta);
 
-        match cover {
-            CoverUpdate::Unchanged => {}
-            CoverUpdate::Clear => self.clear_cover(),
-            CoverUpdate::Show(w, h, rgba) => {
-                self.apply_cover(w, h, rgba);
-            }
-        }
-
+        self.receive_cover(cover);
         self.apply_pointer(&pointer, delta);
 
-        let levels = cloud::band_levels(
-            audio.get(..512).unwrap_or(&[]),
+        let levels = band_levels(audio);
+        self.sleeve.drive(
+            &mut self.app,
+            &sleeve::Drive {
+                time,
+                delta,
+                bass: levels.bass,
+                mid: levels.mid,
+                treble: levels.treble,
+                side: placement.side,
+            },
         );
-        match self.effect {
-            Effect::Sleeve => self.sleeve.drive(
-                &mut self.app,
-                &sleeve::Drive {
-                    time,
-                    delta,
-                    bass: levels.bass,
-                    mid: levels.mid,
-                    treble: levels.treble,
-                    side: placement.side,
-                },
-            ),
-            Effect::Cloud => {
-                self.sleeve.settle(&mut self.app);
-                self.refit_cloud(axis);
-                self.drive_cloud(time, levels, axis);
-            }
-        }
 
         self.drive_and_finish()
-    }
-
-    /// 换效果:当前那一摊露面,另一摊整个藏起来 —— 藏起来的实体不进任何渲染阶段。
-    ///
-    /// 两摊都常驻、都收着封面,换过去不重建、不等封面。点云首帧才建,建的那一刻
-    /// 按当时的效果带上可见性(见 `rebuild_viz_content`),所以这里只管「变了」。
-    pub(crate) fn set_effect(&mut self, effect: Effect) {
-        if effect == self.effect {
-            return;
-        }
-        self.effect = effect;
-        self.sleeve.set_visible(
-            &mut self.app,
-            effect == Effect::Sleeve,
-        );
-        let cloud = self.cloud_visibility();
-        self.app
-            .world_mut()
-            .entity_mut(self.root)
-            .insert(cloud);
-    }
-
-    /// 点云这一摊在当前效果下该不该露面。
-    pub(crate) fn cloud_visibility(&self) -> Visibility {
-        if self.effect == Effect::Cloud {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        }
     }
 
     /// 把主轴对到窗口的 `axis` 处(移轴),与上一次不同才写回 —— 写 `Camera` 或 `Projection`
@@ -138,72 +77,6 @@ impl Scene {
         }
         self.lens = Some(next);
         next.mount(self.app.world_mut(), self.camera);
-    }
-
-    /// 视口变了、点云的场不再配得上它时,等它稳住再换一份网格(见 `cloud::Refit`)。
-    ///
-    /// 只换 `Mesh3d`:实体、材质、两张封面与换歌过渡都不动,重烘那一帧画面上只是
-    /// 外圈多了或少了几列方块。只在点云露面时看 —— 藏着的时候视口怎么变都不花这份工,
-    /// 切过来后由这里补上。
-    fn refit_cloud(&mut self, axis: Vec2) {
-        let now = Instant::now();
-        let waited =
-            self.refit_checked.map_or(0.0, |then| {
-                now.duration_since(then).as_secs_f32()
-            });
-        self.refit_checked = Some(now);
-        let need = cloud::Field::for_viewport(
-            self.size.0,
-            self.size.1,
-            axis,
-        );
-        let Some(field) =
-            self.cloud_refit.step(need, waited)
-        else {
-            return;
-        };
-        let mesh = self
-            .app
-            .world_mut()
-            .resource_mut::<Assets<Mesh>>()
-            .add(cloud::build_cloud_mesh(
-                cloud::cloud_vertices(field),
-            ));
-        self.app
-            .world_mut()
-            .entity_mut(self.root)
-            .insert(Mesh3d(mesh));
-        log::info!(
-            "render3d: 点云场重烘 {}x{} = {} 颗({}x{})",
-            field.columns(),
-            field.rows(),
-            field.cubes(),
-            self.size.0,
-            self.size.1,
-        );
-    }
-
-    /// 点云的一帧:几何一动不动,只换材质那一块 uniform —— 一两万个方块的位移在
-    /// 顶点着色器里算(见 docs/adr/0012)。拖动转的是点云自己,不是相机。
-    fn drive_cloud(
-        &mut self,
-        time: f32,
-        levels: cloud::Levels,
-        axis: Vec2,
-    ) {
-        let frame = cloud::CloudFrame {
-            time,
-            levels,
-            color_mix: self.transition.color_mix(),
-            burst: self.transition.burst(),
-            viewport: self.size,
-            axis,
-        };
-        let world = self.app.world_mut();
-        if let Some(material) = &self.cloud_material {
-            cloud::write_frame(world, material, &frame);
-        }
-        cloud::turn(world, self.root, self.spin.rotation());
     }
 
     /// update 一帧并把离屏纹理(按身份缓存)包装成 Image 交回。
@@ -224,11 +97,10 @@ impl Scene {
 
         if self.frames.is_multiple_of(PERF_WINDOW) {
             log::info!(
-                "render3d: 近 {PERF_WINDOW} 帧均耗时 —— app.update() {:.2}ms({}x{},{:?})",
+                "render3d: 近 {PERF_WINDOW} 帧均耗时 —— app.update() {:.2}ms({}x{})",
                 self.perf / f64::from(PERF_WINDOW),
                 self.size.0,
                 self.size.1,
-                self.effect,
             );
             self.perf = 0.0;
         }
