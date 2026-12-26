@@ -19,7 +19,7 @@ crates/app-core/   客户端领域:状态与改变状态的规则。不依赖 sl
 crates/api/        HTTP 客户端。native/wasm 的差异在此吸收,不向上传播
 crates/audio/      把一条直链变成声音,并吸收各端音频后端的差异
 crates/syncplay/   设备之间的信令客户端:在线名册、校时与组状态(crate 名是已删的同播留下的)
-crates/render3d/   bevy 在共享 wgpu device 上离屏渲染,产出 slint::Image
+crates/render3d/   在共享 wgpu device 上离屏渲染(bevy 场景与整块着色器),产出 slint::Image
 crates/ui/         Slint 界面声明 + 组装点:把 api 注入 app-core
 apps/desktop/      桌面平台入口(linux / windows / macOS)
 apps/android/      Android 平台入口(cdylib)+ gradle/ 打包工程

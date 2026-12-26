@@ -30,8 +30,8 @@ pub const AMBIENT_IDLE: Duration = Duration::from_secs(
     AMBIENT_STOP_DEFAULT_MINUTES as u64 * 60,
 );
 
-/// 短放行的长度:换歌换封面、暂停、暂停中的一次输入。要盖住点云 0.9 秒的换歌渐变与
-/// 纹理上传,也要盖住拖动松手后的动作:1.5 秒时封套回弹与点云惯性都已衰到千分之一以下。
+/// 短放行的长度:换歌换封面、暂停、暂停中的一次输入。要盖住换封面的渐变(点云与海报
+/// 0.9 秒、流动背景 1.1 秒)与纹理上传,也要盖住拖动松手后的动作:1.5 秒时封套回弹与点云惯性都已衰到千分之一以下。
 pub const SETTLE: Duration = Duration::from_millis(1500);
 
 /// 一帧里渲染器交回的需求。

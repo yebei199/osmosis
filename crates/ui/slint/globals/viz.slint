@@ -1,15 +1,18 @@
 import { LyricRow, TrackRow } from "../types.slint";
 
-// 播放页视觉的状态面:糊封面背景、每帧推来的场景图、效果的选择与指针。
+// 播放页视觉的状态面:背景、每帧推来的场景图、效果的选择与指针。
 //
 // **不含窗口几何派生的那几条**(歌词块高度、控制条高度、标题纵位) —— 它们要读
 // root.height 与 safe-area-insets,而 global 拿不到窗口上下文,那批留在 MainWindow。
 // 这条界线与代价见 docs/adr/0027。
 export global Viz {
     // 播放页的 3D 场景(透明底,铺满整窗),render3d 每帧推送。
-    // 无 GPU 的端恒为空图(width == 0),覆层只剩糊封面背景,`.slint` 里
+    // 无 GPU 的端恒为空图(width == 0),覆层只剩背景,`.slint` 里
     // 零平台判断 —— 这就是「余端 graceful 缺省」的落点。
     in property <image> viz-scene;
+    // 场景底下的流动背景:正在放的封面化成的色块(docs/adr/0046),render3d 推送,明度已经限过。
+    // 无 GPU 的端恒为空图,退回 cover-blur。
+    in property <image> flow;
 
     // 播放页的效果:0 封面实物(默认)、1 点云。编号与 render3d 的 `Effect::from_index`、
     // crates/ui/src/viz/effect.rs 的落盘映射手工对齐 —— 三处按下标说话,加档时一起动。
@@ -30,7 +33,7 @@ export global Viz {
     in-out property <bool> viz-pointer-active: false;
 
     in property <image> cover-art;
-    // 同一张封面缩小糊开(imagery/cover.rs 的 blurred_of),播放页铺满当背景光。
+    // 同一张封面缩小糊开(imagery/cover.rs 的 blurred_of),没有流动背景时播放页铺满当背景光。
     in property <image> cover-blur;
     // 正在播的歌名与歌手,play_current 推送。任意 CJK,不指定子集字体。
     in property <string> now-title;

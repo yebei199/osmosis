@@ -22,6 +22,7 @@ use bevy::window::{ExitCondition, WindowPlugin};
 use slint::wgpu_29::wgpu;
 
 use crate::camera::{Lens, spawn_camera};
+use crate::canvas::Gpu;
 use crate::effect::Effect;
 use crate::{cloud, sleeve};
 
@@ -46,6 +47,7 @@ pub(crate) const PERF_WINDOW: u32 = 120;
 /// [`render_viz_frame`](Scene::render_viz_frame) 驱动。
 pub struct Scene {
     app: App,
+    gpu: Gpu,
     target: Handle<Image>,
     /// 点云实体。首帧 despawn 占位实体后重建。
     root: Entity,
@@ -221,6 +223,7 @@ impl Scene {
         app.cleanup();
         Self {
             app,
+            gpu: Gpu { device, queue },
             target,
             root,
             sleeve,
@@ -243,6 +246,11 @@ impl Scene {
             perf: 0.0,
             frames: 0,
         }
+    }
+
+    /// 与 Slint 共用的那套 device,给不进 bevy 的整块画面用。
+    pub fn gpu(&self) -> Gpu {
+        self.gpu.clone()
     }
 }
 

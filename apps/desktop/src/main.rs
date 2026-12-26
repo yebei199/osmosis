@@ -3,7 +3,7 @@
 //! 职责:初始化日志、初始化渲染后端、把控制权交给 UI 层。
 //!
 //! `render3d` 先用共享 wgpu device 配好 Slint 的 wgpu 后端(必须在建窗口前),
-//! 再把每帧驱动 bevy 的闭包交给 `ui::run_with_renderers`。
+//! 再把画三块显卡画面的 `Stage` 交给 `ui::run_with_renderers`。
 //!
 //! 运行:`nix-shell slint.nix --run "cargo run -p app-desktop"`
 
@@ -30,7 +30,7 @@ fn install_downloads() {
     }
 }
 
-/// 建窗口前报 app_id:窗口管理器靠它认出窗口、对上 .desktop。平台由 `Scene::new` 选定,
+/// 建窗口前报 app_id:窗口管理器靠它认出窗口、对上 .desktop。平台由 `Stage::new` 选定,
 /// 所以排在它后面。
 fn announce_app_id() {
     if let Err(err) = slint::set_xdg_app_id(APP_ID) {
@@ -68,11 +68,11 @@ fn main() {
 
     install_downloads();
 
-    // Scene::new 会配置 Slint 的 wgpu 后端,必须在 ui 建窗口之前发生 —— 故先建它。
-    let mut scene = render3d::Scene::new();
+    // Stage::new 会配置 Slint 的 wgpu 后端,必须在 ui 建窗口之前发生 —— 故先建它。
+    let stage = viz_seam::Stage::new();
     announce_app_id();
     ui::run_with_renderers(
-        move |v, w, h| viz_seam::frame(&mut scene, v, w, h),
+        stage,
         // 系统媒体控件:Linux 上是 MPRIS,别的桌面还没有(见 docs/adr/0020)。
         mpris::start,
     );

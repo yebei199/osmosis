@@ -1,6 +1,8 @@
 //! 封面印成的网点:海报右边那一大片圆点,从右往左散开(docs/adr/0044)。
 //!
-//! 只交出一张白点的蒙版,颜色由界面按 `Theme.page.print` 上,换主题不必重印。
+//! 交出两样:各处该印多浓([`Halftone::ink`]),显卡照它实时印出跟着音乐动的点;
+//! 以及一张印好的白点蒙版([`Halftone::print`]),给没有显卡画面的端与首帧。
+//! 颜色都由界面按 `Theme.page.print` 上,换主题不必重印。
 //! 浓度的取法移植自 Twilight Echo 的 `echo_kit.rs`(Apache-2.0,见 NOTICE)。
 
 use slint::{Rgba8Pixel, SharedPixelBuffer};
@@ -17,8 +19,10 @@ const CELL: usize = 18;
 const FULL: f32 = 0.47;
 /// 比这还小的点只是灰尘,不印。
 const DUST: f32 = 0.05;
+/// 再空的地方也铺这么浓的一层底网:大片留白的封面照样印得满一张纸,波纹也有点可推。
+const BASE: f32 = 0.24;
 /// 从左缘起多宽的一段是散开的:左边一颗都没有,过了这一段才印实。
-const SCATTER: f32 = 0.8;
+const SCATTER: f32 = 0.62;
 
 /// 一张封面上各处该印多浓,`0..=1`。
 #[derive(Clone)]
@@ -55,6 +59,14 @@ impl Halftone {
             })
             .collect();
         Some(Self(levelled(light)))
+    }
+
+    /// 浓度贴图:64×64,逐行,一格一字节。与 render3d 的 `INK_SIDE` 手工对齐。
+    pub fn ink(&self) -> Vec<u8> {
+        self.0
+            .iter()
+            .map(|ink| (ink * 255.0).round() as u8)
+            .collect()
     }
 
     /// 印成蒙版。取封面中间偏上的一条:人脸多在那里,而蒙版是横的。
@@ -131,10 +143,11 @@ fn levelled(light: Vec<f32>) -> Vec<f32> {
         })
         .collect();
     let mean = ink.iter().sum::<f32>() / ink.len() as f32;
-    if mean > 0.55 {
-        return ink.iter().map(|ink| 1.0 - ink).collect();
-    }
-    ink
+    let flipped = mean > 0.55;
+    ink.iter()
+        .map(|ink| if flipped { 1.0 - ink } else { *ink })
+        .map(|ink| BASE + (1.0 - BASE) * ink)
+        .collect()
 }
 
 /// 离左缘 `along`(`0..1`)处还剩几成浓:左边散尽,往右越来越实。
@@ -217,7 +230,12 @@ mod tests {
         sum / seen
     }
 
-    /// 左上角一块亮、其余暗:印的是亮的那块。
+    /// 空处的底网:有一层细点,但比印实的地方稀得多。
+    fn is_screen(density: f32) -> bool {
+        (0.05..0.25).contains(&density)
+    }
+
+    /// 上面一条亮、其余暗:印的是亮的那条,暗处只有底网。
     #[test]
     fn light_parts_are_printed() {
         let halftone =
@@ -225,12 +243,14 @@ mod tests {
         assert!(
             density(&halftone, 0.8..1.0, 0.0..0.4) > 0.5
         );
-        assert!(
-            density(&halftone, 0.8..1.0, 0.6..1.0) < 0.02
-        );
+        assert!(is_screen(density(
+            &halftone,
+            0.8..1.0,
+            0.6..1.0
+        )));
     }
 
-    /// 白底上一条暗的:反过来印那条暗的,不印整片白底。
+    /// 白底上一条暗的:反过来印那条暗的,白底只有底网。
     #[test]
     fn a_mostly_white_cover_prints_its_dark_parts() {
         let halftone =
@@ -238,9 +258,11 @@ mod tests {
         assert!(
             density(&halftone, 0.8..1.0, 0.0..0.2) > 0.5
         );
-        assert!(
-            density(&halftone, 0.8..1.0, 0.5..1.0) < 0.02
-        );
+        assert!(is_screen(density(
+            &halftone,
+            0.8..1.0,
+            0.5..1.0
+        )));
     }
 
     /// 从右往左越来越散,最左边一颗都没有。
@@ -254,6 +276,21 @@ mod tests {
         assert!(
             bands.windows(2).all(|pair| pair[0] < pair[1]),
             "{bands:?}"
+        );
+    }
+
+    /// 浓度贴图一格一字节、逐行排:上亮下暗的封面,前几行满、后几行只有底网。
+    #[test]
+    fn the_ink_map_is_one_byte_per_cell() {
+        let ink =
+            picture(|_, y| if y < 0.4 { 240 } else { 10 })
+                .ink();
+        assert_eq!(ink.len(), 64 * 64);
+        assert!(ink[..64 * 20].iter().all(|v| *v > 200));
+        assert!(
+            ink[64 * 40..]
+                .iter()
+                .all(|v| (1..80).contains(v))
         );
     }
 

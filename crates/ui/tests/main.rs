@@ -18,6 +18,7 @@ mod player_bar;
 mod player_bar_reserve;
 mod playlist_edit;
 mod playlists;
+mod poster;
 mod profile;
 mod queue_page;
 mod search;

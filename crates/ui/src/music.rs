@@ -48,11 +48,13 @@ mod scroll;
 mod views;
 // 放哪一首:控制条、传输层、自动续播。
 mod playback;
-// 当前页的海报:封面、颜色、统计与竖条(docs/adr/0044)。
+// 当前页的海报:封面、颜色、网点浓度与统计(docs/adr/0044)。
 #[cfg(not(target_arch = "wasm32"))]
 mod poster;
 
-pub(crate) use feed::{CoverFeed, LyricFeed};
+pub(crate) use feed::{
+    CoverFeed, Feeds, InkFeed, LyricFeed,
+};
 pub use rules::{describe_playback, join_artists};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -213,12 +215,7 @@ pub fn bind(
         crate::media::MediaHooks,
     )
         -> Box<dyn crate::media::MediaControls>,
-) -> (
-    crate::viz::Source,
-    LyricFeed,
-    CoverFeed,
-    crate::runtime::trace::Frames,
-) {
+) -> (Feeds, crate::runtime::trace::Frames) {
     let player = Arc::new(audio::Player::new());
     // 第一次开流前把 CDN 的 DNS 暖好,冷开流不再撞 500ms 的解析(#139)
     audio::warm_cdn_dns();
@@ -339,14 +336,20 @@ pub fn bind(
         describe_playback(&PlaybackState::Idle).into(),
     );
 
-    // 播放页可视化的数据源。无声卡时没有播放器,自然也没有频谱可看。
-    let viz = deck
+    // 显卡画面的声音来源。无声卡时没有播放器,自然也没有频谱可看。
+    let audio = deck
         .player
         .as_ref()
         .as_ref()
         .ok()
         .map(audio::Player::visualizer);
-    (viz, lyrics, cover, deck.frames.clone())
+    let feeds = Feeds {
+        audio,
+        lyrics,
+        cover,
+        ink: deck.poster.ink(),
+    };
+    (feeds, deck.frames.clone())
 }
 
 /// wasm 上没有原生音频栈(见 `Cargo.toml` 的条件依赖)。界面照常在,
@@ -358,12 +361,7 @@ pub fn bind(
         crate::media::MediaHooks,
     )
         -> Box<dyn crate::media::MediaControls>,
-) -> (
-    crate::viz::Source,
-    LyricFeed,
-    CoverFeed,
-    crate::runtime::trace::Frames,
-) {
+) -> (Feeds, crate::runtime::trace::Frames) {
     // 状态行而不是提示:wasm 上这句永远为真,它就是这一端的播放状态。
     ui.global::<Player>()
         .set_playback_text("Web 端暂不支持播放".into());
@@ -382,12 +380,13 @@ pub fn bind(
         },
     );
 
-    (
-        None,
-        LyricFeed,
-        CoverFeed::default(),
-        crate::runtime::trace::Frames::default(),
-    )
+    let feeds = Feeds {
+        audio: None,
+        lyrics: LyricFeed,
+        cover: CoverFeed::default(),
+        ink: InkFeed::default(),
+    };
+    (feeds, crate::runtime::trace::Frames::default())
 }
 
 /// 「Web 端暂不支持播放」里的中文也得在子集字体里 —— 但它只在 wasm 上出现,

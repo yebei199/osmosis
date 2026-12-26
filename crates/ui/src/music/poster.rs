@@ -39,6 +39,8 @@ struct DeskState {
     inflight: HashSet<String>,
     /// 最近用过的在后。
     prints: VecDeque<(String, Print)>,
+    /// 最前面那张封面的浓度从这里交给渲染循环。
+    ink: InkFeed,
 }
 
 impl DeskState {
@@ -67,10 +69,16 @@ impl DeskState {
 pub(super) struct PosterDesk(Rc<RefCell<DeskState>>);
 
 impl PosterDesk {
+    /// 网点浓度的取用口,渲染循环拿着它。
+    pub(super) fn ink(&self) -> InkFeed {
+        self.0.borrow().ink.clone()
+    }
+
     /// 当前页要这几张。手上有的当场摆上,没有的先空着(界面退回兜底色),后台去取。
     fn want(&self, ui: &MainWindow, urls: Vec<String>) {
         let same = self.0.borrow().wanted == urls;
         self.0.borrow_mut().wanted.clone_from(&urls);
+        let ink = self.ink();
         let mut missing = Vec::new();
         for slot in 0..STACKED {
             let url = urls.get(slot);
@@ -79,7 +87,7 @@ impl PosterDesk {
             });
             // 还是这几张就不重摆:网点重印一遍要几毫秒,而列表每动一下都会来这里
             if !same {
-                lay(ui, slot, print.as_ref());
+                lay(ui, &ink, slot, print.as_ref());
             }
             if let (Some(url), None) = (url, print) {
                 missing.push(url.clone());
@@ -133,16 +141,17 @@ impl PosterDesk {
             halftone: cover.halftone,
         };
         if let Some(slot) = slot {
-            lay(ui, slot, Some(&print));
+            lay(ui, &self.ink(), slot, Some(&print));
         }
         self.0.borrow_mut().remember(url, print);
     }
 }
 
-/// 摆上第几张。第一张连同页面色与网点一起换;都是 Slint 属性,自己会重绘,
-/// 不用叫醒渲染循环。
+/// 摆上第几张。第一张连同页面色与网点一起换:属性那几样 Slint 自己会重绘,
+/// 浓度不经属性,由 [`InkFeed`] 叫醒渲染循环。
 fn lay(
     ui: &MainWindow,
+    ink: &InkFeed,
     slot: usize,
     print: Option<&Print>,
 ) {
@@ -152,17 +161,22 @@ fn lay(
         .unwrap_or_default();
     match slot {
         0 => {
+            let halftone = print
+                .and_then(|print| print.halftone.as_ref());
             poster.set_cover(cover);
             poster.set_halftone(
-                print
-                    .and_then(|print| {
-                        print.halftone.as_ref()
-                    })
+                halftone
                     .map(|halftone| {
                         slint::Image::from_rgba8(
                             halftone.print(),
                         )
                     })
+                    .unwrap_or_default(),
+            );
+            ink.replace(
+                ui,
+                halftone
+                    .map(Halftone::ink)
                     .unwrap_or_default(),
             );
             ui.global::<Theme>().set_page_tones(
@@ -625,6 +639,44 @@ mod tests {
         );
         assert_eq!(shown_width(&ui), 7);
         assert!(tinted(&ui));
+    }
+
+    /// 网点的浓度只跟最前面那张走;离开这一页就交一份空的,旧点不留在新页上。
+    #[test]
+    fn the_front_cover_hands_over_its_ink() {
+        let (ui, deck) = deck_window();
+        let ink = deck.poster.ink();
+        let printed = |shade: u8| {
+            let rgba = [shade; 16 * 16 * 4];
+            arrived(7).map(|cover| PosterCover {
+                halftone: Halftone::of(&rgba, 16, 16),
+                ..cover
+            })
+        };
+        deck.poster.want(
+            &ui,
+            vec!["front".to_owned(), "back".to_owned()],
+        );
+        assert_eq!(ink.take(), Some(Vec::new()));
+
+        deck.poster.arrive(
+            &ui,
+            "back".to_owned(),
+            printed(255),
+        );
+        assert!(!ink.pending(), "后面那张不印");
+
+        deck.poster.arrive(
+            &ui,
+            "front".to_owned(),
+            printed(255),
+        );
+        let handed = ink.take().expect("该交出浓度");
+        assert_eq!(handed.len(), 64 * 64);
+        assert!(!ink.pending(), "同一份交出了两次");
+
+        deck.poster.want(&ui, Vec::new());
+        assert_eq!(ink.take(), Some(Vec::new()));
     }
 
     /// 上一页的封面晚到:不上屏,但记住了,翻回去当场就有。

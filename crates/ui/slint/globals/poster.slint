@@ -1,5 +1,12 @@
-// 海报的数据面(docs/adr/0044):这一页展示的那张封面,以及算得出来的几个数。
-// **只有 Rust 写它**(music/poster.rs);颜色另在 Theme.page。
+// 海报的数据面(docs/adr/0044):这一页展示的那张封面、算得出来的几个数,以及显卡画那块底
+// 要知道的几何与指针。颜色另在 Theme.page。
+//
+// 封面、网点与数只有 Rust 写(music/poster.rs);`painted` 由渲染循环写(runtime/render_loop.rs);
+// 几何、指针与收没收起由界面写,渲染循环每帧来读。
+
+import { Library } from "library.slint";
+import { Session } from "session.slint";
+import { Shell } from "shell.slint";
 
 // 海报上的一个数:「1,019」「首」。两段分开,数字画大、单位画小。
 export struct PosterStat {
@@ -14,13 +21,48 @@ export struct PosterFavourite {
     plays: string,
 }
 
+// 海报展开时各样东西摆在哪,逻辑像素,原点是海报左上角。由 hero.slint 算。
+export struct PosterLayout {
+    width: length,
+    height: length,
+    // 网点印在哪张「纸」上。
+    sheet-x: length,
+    sheet-y: length,
+    sheet-width: length,
+    sheet-height: length,
+    // 最前面那张封面的中心与半边长。
+    art-x: length,
+    art-y: length,
+    art-half: length,
+    // 字的右缘:往左的网点收细,不和字争。
+    text-edge: length,
+}
+
 export global Poster {
+    // 这一页的页头是不是海报:我喜欢、某个歌单、某位歌手。
+    out property <bool> postered: Shell.destination < 7
+        && (Library.open-playlist-name != "" || Shell.destination == 6);
+    // 收成一条没有。往下滚就收,回到顶上才展开(musicpage.slint)。
+    in-out property <bool> folded: false;
+    // 展开的海报此刻看得见。渲染循环只在它为真时画。
+    out property <bool> on-screen: Session.logged-in && root.postered
+        && !root.folded && !Shell.play-page-open;
+
+    // 显卡画好的整块底:流动的底色加跟着音乐动的网点,铺满展开的海报。
+    // 没有显卡的端恒为空图,退回下面那张静止的网点蒙版。
+    in property <image> painted;
+    in-out property <PosterLayout> layout;
+    // 指针在海报里的位置,以及此刻在不在海报上。
+    in-out property <length> pointer-x;
+    in-out property <length> pointer-y;
+    in-out property <bool> pointer-in: false;
+
     // 叠在一起的三张封面,第一张在最前面,页面的颜色由它定。没有、还没到、解不出都是空图
     // (width == 0):第一张空着画占位,后两张空着就不画。
     in property <image> cover;
     in property <image> second;
     in property <image> third;
-    // 第一张封面印成的网点:白点的蒙版,2:1,左边散尽。颜色由界面上。
+    // 第一张封面印成的网点:白点的蒙版,2:1,左边散尽。颜色由界面上。没有 `painted` 时用它。
     in property <image> halftone;
     in property <[PosterStat]> stats: [];
     in property <PosterFavourite> favourite;

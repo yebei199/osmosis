@@ -66,7 +66,7 @@ fn android_main(app: slint::android::AndroidApp) {
         };
     }
 
-    // 必须先 init 设好 android 平台;render3d::Scene::new 里的
+    // 必须先 init 设好 android 平台;Stage::new 建 render3d::Scene 时的
     // require_wgpu_29(Manual).select() 是把共享 device 转发给这个已设好的平台,
     // 顺序反了就没平台可转发。见 i-slint-backend-selector 的 android 分支。
     //
@@ -91,9 +91,8 @@ fn android_main(app: slint::android::AndroidApp) {
     slint::android::init(app)
         .expect("slint android init failed");
 
-    let mut scene = render3d::Scene::new();
     ui::run_with_renderers(
-        move |v, w, h| viz_seam::frame(&mut scene, v, w, h),
+        viz_seam::Stage::new(),
         // 系统媒体控件:锁屏与通知栏那条播放条由 SystemUI 画,我们只负责报
         // 状态与接按键(见 docs/adr/0020)。`app` 是 JavaVM 的唯一来源。
         move |hooks| controls::start(&media_app, hooks),

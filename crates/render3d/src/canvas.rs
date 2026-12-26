@@ -1,0 +1,396 @@
+//! 不进 bevy 场景的整块画面:在共享的 wgpu device 上用一份片元着色器画满一张纹理,
+//! 交给 Slint 当图用。海报的底([`crate::Press`])与播放页的流动背景([`crate::Flow`])走这条路。
+
+use bevy::render::render_resource::ShaderType;
+use bevy::render::render_resource::encase::UniformBuffer;
+use bevy::render::render_resource::encase::internal::WriteInto;
+use slint::wgpu_29::wgpu;
+
+/// Slint 收的格式,与 bevy 离屏目标同一种(见 `scene::make_target`)。
+pub(crate) const FORMAT: wgpu::TextureFormat =
+    wgpu::TextureFormat::Rgba8Unorm;
+
+/// 与 Slint、bevy 共用的那套 device 与 queue。
+#[derive(Clone)]
+pub struct Gpu {
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
+}
+
+/// 画完一帧。`settling`:没在放歌也还要接着画,换封面、减速、指针松开还没走完。
+pub struct Painted {
+    pub image: slint::Image,
+    pub settling: bool,
+}
+
+impl Gpu {
+    /// 造一张二维纹理,只取默认视图。
+    pub(crate) fn texture(
+        &self,
+        label: &str,
+        (width, height): (u32, u32),
+        format: wgpu::TextureFormat,
+        usage: wgpu::TextureUsages,
+    ) -> wgpu::Texture {
+        self.device.create_texture(
+            &wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            },
+        )
+    }
+
+    /// 传一张图上去,交回它的视图。`bytes` 逐行紧排,每像素字节数由格式定。
+    pub(crate) fn upload(
+        &self,
+        label: &str,
+        (width, height): (u32, u32),
+        format: wgpu::TextureFormat,
+        bytes: &[u8],
+    ) -> wgpu::TextureView {
+        let texture = self.texture(
+            label,
+            (width, height),
+            format,
+            wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST,
+        );
+        let pixel =
+            format.block_copy_size(None).unwrap_or(4);
+        self.queue.write_texture(
+            texture.as_image_copy(),
+            bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * pixel),
+                rows_per_image: None,
+            },
+            texture.size(),
+        );
+        view_of(&texture)
+    }
+}
+
+pub(crate) fn view_of(
+    texture: &wgpu::Texture,
+) -> wgpu::TextureView {
+    texture.create_view(
+        &wgpu::TextureViewDescriptor::default(),
+    )
+}
+
+/// 一张画给 Slint 的画布。尺寸不变就一直是同一张纹理,Slint 重绘时取到的是最新内容。
+pub(crate) struct Canvas {
+    pub view: wgpu::TextureView,
+    pub image: slint::Image,
+    size: (u32, u32),
+}
+
+impl Canvas {
+    /// 画布换成这个尺寸;已经是了就不动。没有大小、导入不了 Slint 时是 `None`。
+    pub(crate) fn fit(
+        slot: &mut Option<Self>,
+        gpu: &Gpu,
+        size: (u32, u32),
+    ) {
+        let fits = slot
+            .as_ref()
+            .is_some_and(|canvas| canvas.size == size);
+        if !fits {
+            *slot = Self::new(gpu, size);
+        }
+    }
+
+    fn new(gpu: &Gpu, size: (u32, u32)) -> Option<Self> {
+        if size.0 == 0 || size.1 == 0 {
+            return None;
+        }
+        let texture = gpu.texture(
+            "canvas",
+            size,
+            FORMAT,
+            wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+        );
+        let view = view_of(&texture);
+        slint::Image::try_from(texture)
+            .inspect_err(|err| {
+                log::error!("画布导入 Slint 失败: {err:?}");
+            })
+            .ok()
+            .map(|image| Self { view, image, size })
+    }
+}
+
+/// 一份着色器与它那几趟共用的绑定:一块 uniform、两张贴图、一个采样器。
+pub(crate) struct Program {
+    gpu: Gpu,
+    module: wgpu::ShaderModule,
+    layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+}
+
+/// 着色器的全文:共用的颜色函数在前。
+pub(crate) fn source_of(body: &str) -> String {
+    format!("{}\n{body}", include_str!("color.wgsl"))
+}
+
+impl Program {
+    pub(crate) fn new(gpu: &Gpu, body: &str) -> Self {
+        let device = &gpu.device;
+        let module = device.create_shader_module(
+            wgpu::ShaderModuleDescriptor {
+                label: None,
+                source: wgpu::ShaderSource::Wgsl(
+                    source_of(body).into(),
+                ),
+            },
+        );
+        let picture = wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float {
+                filterable: true,
+            },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        };
+        let entries = [
+            wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            picture,
+            picture,
+            wgpu::BindingType::Sampler(
+                wgpu::SamplerBindingType::Filtering,
+            ),
+        ];
+        let entries: Vec<_> = (0..)
+            .zip(entries)
+            .map(|(binding, ty)| {
+                wgpu::BindGroupLayoutEntry {
+                    binding,
+                    visibility:
+                        wgpu::ShaderStages::FRAGMENT,
+                    ty,
+                    count: None,
+                }
+            })
+            .collect();
+        Self {
+            gpu: gpu.clone(),
+            module,
+            layout: device.create_bind_group_layout(
+                &wgpu::BindGroupLayoutDescriptor {
+                    label: None,
+                    entries: &entries,
+                },
+            ),
+            sampler: device.create_sampler(
+                &wgpu::SamplerDescriptor {
+                    mag_filter: wgpu::FilterMode::Linear,
+                    min_filter: wgpu::FilterMode::Linear,
+                    ..Default::default()
+                },
+            ),
+        }
+    }
+
+    /// 以 `entry` 为片元入口、画到 `format` 纹理上的一趟。
+    pub(crate) fn pass(
+        &self,
+        entry: &str,
+        format: wgpu::TextureFormat,
+    ) -> wgpu::RenderPipeline {
+        let device = &self.gpu.device;
+        let layout = device.create_pipeline_layout(
+            &wgpu::PipelineLayoutDescriptor {
+                label: Some(entry),
+                bind_group_layouts: &[Some(&self.layout)],
+                immediate_size: 0,
+            },
+        );
+        device.create_render_pipeline(
+            &wgpu::RenderPipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &self.module,
+                    entry_point: Some("vertex"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &self.module,
+                    entry_point: Some(entry),
+                    targets: &[Some(format.into())],
+                    compilation_options: Default::default(),
+                }),
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            },
+        )
+    }
+
+    /// 装得下一份 `T` 的 uniform。
+    pub(crate) fn uniforms<T>(&self) -> wgpu::Buffer
+    where
+        T: ShaderType,
+    {
+        self.gpu.device.create_buffer(
+            &wgpu::BufferDescriptor {
+                label: None,
+                size: T::min_size().get(),
+                usage: wgpu::BufferUsages::UNIFORM
+                    | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            },
+        )
+    }
+
+    /// 写 uniform。对齐由 encase 按 WGSL 的规则排。
+    pub(crate) fn write<T>(
+        &self,
+        buffer: &wgpu::Buffer,
+        value: &T,
+    ) where
+        T: ShaderType + WriteInto,
+    {
+        let mut bytes = UniformBuffer::new(Vec::new());
+        match bytes.write(value) {
+            Ok(()) => self.gpu.queue.write_buffer(
+                buffer,
+                0,
+                bytes.as_ref(),
+            ),
+            Err(err) => {
+                log::error!("uniform 排不进去: {err}");
+            }
+        }
+    }
+
+    pub(crate) fn bind(
+        &self,
+        uniforms: &wgpu::Buffer,
+        first: &wgpu::TextureView,
+        second: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        let resources = [
+            uniforms.as_entire_binding(),
+            wgpu::BindingResource::TextureView(first),
+            wgpu::BindingResource::TextureView(second),
+            wgpu::BindingResource::Sampler(&self.sampler),
+        ];
+        let entries: Vec<_> = (0..)
+            .zip(resources)
+            .map(|(binding, resource)| {
+                wgpu::BindGroupEntry { binding, resource }
+            })
+            .collect();
+        self.gpu.device.create_bind_group(
+            &wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &self.layout,
+                entries: &entries,
+            },
+        )
+    }
+
+    /// 依次画几趟,一次提交。
+    pub(crate) fn run(
+        &self,
+        passes: &[(
+            &wgpu::RenderPipeline,
+            &wgpu::BindGroup,
+            &wgpu::TextureView,
+        )],
+    ) {
+        let mut encoder =
+            self.gpu.device.create_command_encoder(
+                &wgpu::CommandEncoderDescriptor::default(),
+            );
+        for (pipeline, bind, target) in passes {
+            let mut pass = encoder.begin_render_pass(
+                &wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(
+                        wgpu::RenderPassColorAttachment {
+                            view: target,
+                            resolve_target: None,
+                            depth_slice: None,
+                            // 每个像素都会盖到,清不清一样;清掉省得移动端先读旧内容。
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(
+                                    wgpu::Color::BLACK,
+                                ),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        },
+                    )],
+                    ..Default::default()
+                },
+            );
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, *bind, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        self.gpu.queue.submit([encoder.finish()]);
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod checks {
+    use slint::wgpu_29::wgpu::naga;
+
+    /// 着色器过得了校验,而且它那块 uniform 与 Rust 这边排出来的一样大。
+    /// 不用显卡:名字撞上保留字、字段漏一个,测试里就能看见。
+    pub(crate) fn assert_matches<T>(body: &str)
+    where
+        T: super::ShaderType,
+    {
+        let source = super::source_of(body);
+        let module =
+            match naga::front::wgsl::parse_str(&source) {
+                Ok(module) => module,
+                Err(err) => {
+                    panic!(
+                        "{}",
+                        err.emit_to_string(&source)
+                    )
+                }
+            };
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::empty(),
+        )
+        .validate(&module)
+        .expect("着色器过不了校验");
+
+        let uniform = module
+            .global_variables
+            .iter()
+            .find(|(_, var)| {
+                var.space == naga::AddressSpace::Uniform
+            })
+            .map(|(_, var)| {
+                module.types[var.ty]
+                    .inner
+                    .size(module.to_ctx())
+            })
+            .expect("着色器该有一块 uniform");
+        assert_eq!(u64::from(uniform), T::min_size().get());
+    }
+}

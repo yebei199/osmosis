@@ -1,6 +1,7 @@
-//! 播放页可视化的 seam 数据:UI 侧攒好的一帧控制量,POD,不涉 wgpu 类型。
+//! 显卡画面的 seam 数据:UI 侧攒好的一帧控制量,POD,不涉 wgpu 类型。
 //!
-//! 镜像分离:apps/* 在 seam 处把它平凡拷给 render3d 的播放页场景,ui 与 render3d 互不依赖。
+//! 镜像分离:apps/* 在 seam 处把它平凡拷给 render3d,ui 与 render3d 互不依赖。画哪三块、
+//! 由谁画见 [`painter`],这里是播放页场景那一块的控制量与三块共用的封面、音频。
 //!
 //! 用户选的是哪个效果(封面实物 / 点云)、怎么记住,在 [`effect`] 里。
 
@@ -24,10 +25,6 @@ pub struct VizControls {
     /// 紧凑版式。render3d 据此把主体放在偏上(紧凑)或偏左(宽)的位置,
     /// 场景图本身铺满整窗。
     pub compact: bool,
-    /// 这一帧要不要那套 3D 场景。
-    ///
-    /// 场景是一整帧 bevy 全绘,所以只在播放页开着时渲。
-    pub needs_scene: bool,
 }
 
 /// 播放页封面这一帧的去向。
@@ -36,7 +33,7 @@ pub struct VizControls {
 /// 两者挤进一个 `Option` 的话,「还没有新的」与「这一首没有」长得一样,
 /// 于是播放页会一直挂着上一首的封面(见 `docs/adr/0013` 之后的那个 bug、
 /// 以及 `CONTEXT.md`「封面点云」)。
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub enum CoverUpdate {
     /// 没有新消息,保持现状。绝大多数帧都是这个。
     #[default]
@@ -45,8 +42,8 @@ pub enum CoverUpdate {
     Clear,
     /// 新封面到了,换上并起一次切歌过渡。
     ///
-    /// `Arc` 是因为这张图有两个去处:播放页场景,以及系统媒体控件(安卓要拿它转
-    /// `Bitmap`)。兆级的字节拷两份没有意义 —— 两边都只读。
+    /// `Arc` 是因为这张图有三个去处:播放页的 3D 场景、它底下的流动背景,以及系统媒体
+    /// 控件(安卓要拿它转 `Bitmap`)。兆级的字节拷几份没有意义 —— 都只读。
     Show(std::sync::Arc<VizCover>),
 }
 
@@ -107,3 +104,9 @@ pub(crate) fn payload(
 }
 
 pub(crate) mod effect;
+mod painter;
+
+pub use painter::{
+    FlowControls, Painted, Painter, PressColors,
+    PressControls, PressLayout,
+};

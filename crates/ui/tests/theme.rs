@@ -259,6 +259,30 @@ fn the_fallback_poster_is_legible_in_both_themes() {
             bg: |t| t.get_page().field,
         },
         Pair {
+            what: "海报标题 / 海报底流到亮处",
+            min: AA,
+            fg: |t| t.get_page().field_text,
+            bg: |t| t.get_page().glow,
+        },
+        Pair {
+            what: "海报标题 / 海报底流到暗处",
+            min: AA,
+            fg: |t| t.get_page().field_text,
+            bg: |t| t.get_page().deep,
+        },
+        Pair {
+            what: "海报说明字 / 海报底流到亮处",
+            min: AA,
+            fg: |t| t.get_page().field_dim,
+            bg: |t| t.get_page().glow,
+        },
+        Pair {
+            what: "海报说明字 / 海报底流到暗处",
+            min: AA,
+            fg: |t| t.get_page().field_dim,
+            bg: |t| t.get_page().deep,
+        },
+        Pair {
             what: "次按钮的字 / 次按钮的底",
             min: AA,
             fg: |t| t.get_page().field_text,

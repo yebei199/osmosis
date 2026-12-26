@@ -13,6 +13,9 @@
 //! UI 侧把它铺满整窗、叠在糊封面背景之上。曾经还有一张「遮挡层」与一枚被标注的方块,
 //! 已随 `docs/adr/0041` 删除。
 //!
+//! 不需要 3D 的整块画面不进 bevy:海报的底 [`Press`] 与播放页的流动背景 [`Flow`]
+//! 在同一个 device 上各用一份片元着色器画完(见 `canvas`)。
+//!
 //! 用法(见 `apps/desktop`):先 [`Scene::new`](Scene::new) —— 它顺带配好 Slint 的 wgpu 后端,
 //! 必须在建窗口**之前**调 —— 再把 `move || scene.render_viz_frame()` 交给
 //! `ui::run_with_renderers`。
@@ -28,6 +31,15 @@ mod camera;
 mod scene;
 mod seam;
 
+mod canvas;
+mod flow;
+mod press;
+
+pub use canvas::{Gpu, Painted};
+pub use flow::{Flow, FlowFrame};
+pub use press::{
+    Press, PressColors, PressFrame, PressLayout,
+};
 pub use scene::Scene;
 pub use seam::{
     CoverUpdate, Pointer, SharedTexture, VizFrame,

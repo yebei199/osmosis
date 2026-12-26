@@ -24,5 +24,7 @@ Third-party notices:
   (https://www.apache.org/licenses/LICENSE-2.0).
   The cover palette extraction, tone derivation and halftone screening in
   crates/ui/src/imagery/palette.rs, crates/ui/src/imagery/tone.rs and
-  crates/ui/src/imagery/halftone.rs are ported from its echo_kit.rs and
-  modified.
+  crates/ui/src/imagery/halftone.rs are ported from its echo_kit.rs, and the
+  flowing cover backdrop in crates/render3d/src/flow.rs,
+  crates/render3d/src/flow/ and crates/render3d/src/flow.wgsl from its
+  fluid_backdrop.rs and fluid_backdrop.hlsl. All are modified.

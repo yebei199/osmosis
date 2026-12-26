@@ -15,8 +15,9 @@ pub use app_core::LoopMode;
 
 mod viz;
 pub use viz::{
-    CoverUpdate, VIZ_AUDIO_BYTES, VizControls, VizCover,
-    VizPointer,
+    CoverUpdate, FlowControls, Painted, Painter,
+    PressColors, PressControls, PressLayout,
+    VIZ_AUDIO_BYTES, VizControls, VizCover, VizPointer,
 };
 
 // 封面的解码与两套缓存。只在原生 target 上编,理由见模块开头。
@@ -94,8 +95,8 @@ const MAX_DESTINATION: i32 = 9;
 
 /// 创建窗口并完成所有领域状态绑定。[`run`] 与 [`run_with_renderers`] 的公共前半段。
 ///
-/// 顺带交出按需渲染的节拍(`runtime::pace`)与可视化的数据源(频谱分析器句柄):后者由 music 的播放器产出,
-/// 而消费它的渲染通知回调装在 [`run_with_renderers`] 里 —— 两处只在这里相遇。
+/// 顺带交出按需渲染的节拍(`runtime::pace`)与显卡画面的几个取用口(频谱、歌词、封面、网点浓度):后者由 music 产出,
+/// 而消费它们的渲染通知回调装在 [`run_with_renderers`] 里 —— 两处只在这里相遇。
 ///
 /// 调用前平台入口必须已经初始化好 slint 的渲染后端。
 fn build_ui(
@@ -103,9 +104,7 @@ fn build_ui(
 ) -> (
     MainWindow,
     std::rc::Rc<runtime::pace::Pace>,
-    viz::Source,
-    music::LyricFeed,
-    music::CoverFeed,
+    music::Feeds,
     runtime::trace::Frames,
 ) {
     let ui = MainWindow::new()
@@ -130,8 +129,7 @@ fn build_ui(
     // 播放页效果的选择跟着设备走,与主题、动态效果同一处落盘。
     viz::effect::bind(&ui);
 
-    let (viz_source, lyrics, cover, frames) =
-        music::bind(&ui, media);
+    let (feeds, frames) = music::bind(&ui, media);
 
     ui.global::<Shell>().set_show_fps(fps_enabled());
     ui.global::<Shell>()
@@ -156,7 +154,7 @@ fn build_ui(
             destination.clamp(0, MAX_DESTINATION),
         );
     }
-    (ui, pace, viz_source, lyrics, cover, frames)
+    (ui, pace, feeds, frames)
 }
 
 /// 会话、设置、封面与设备 id 的落点。与下载落点同一个接缝形状:
@@ -172,10 +170,10 @@ pub fn set_state_dir(dir: std::path::PathBuf) {
 /// 创建窗口、绑定领域状态,然后运行事件循环直到窗口关闭。
 ///
 /// 各平台入口在初始化好渲染后端后调用。不带 bevy 的端(web / ios)走这里:
-/// 播放页覆层退回只有糊封面背景的形态(`viz-scene` 恒为空图),`.slint` 里零平台判断。
+/// 显卡画的三张图恒为空图,播放页退回糊封面背景、海报退回静止的网点,`.slint` 里零平台判断。
 pub fn run() {
     // 这条路上的端(web / iOS)还没有系统媒体控件的实现。
-    let (ui, _pace, _viz_source, _lyrics, _cover, _frames) =
+    let (ui, _pace, _feeds, _frames) =
         build_ui(|_| Box::new(NoControls));
     // Timer 必须活到事件循环结束,否则会被立即析构、不再触发。
     // 关掉时连建都不建 —— 空转的 2Hz 唤醒在移动端是白耗电。

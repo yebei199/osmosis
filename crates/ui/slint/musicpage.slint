@@ -11,6 +11,7 @@ import { ArtistList } from "artists.slint";
 import { PageHero, HeroButton } from "hero.slint";
 import { Library } from "globals/library.slint";
 import { Player } from "globals/player.slint";
+import { Poster } from "globals/poster.slint";
 import { Shell } from "globals/shell.slint";
 import { Icon, Icons } from "icons.slint";
 import { Viz } from "globals/viz.slint";
@@ -199,7 +200,10 @@ export component MusicPage inherits VerticalLayout {
     // 替用户拉一次 —— 空着一页只有一行「点一首歌开始」不是个好开局。
     // 「当天拉过就不动」的判断在 Rust 侧,搜索结果因此不会被冲掉。
     // 已下载的列表由切过来那一下的 load_section 刷新,这里不重复喊。
-    init => { if (!Downloads.active) { Player.music-shown(); } }
+    init => {
+        Poster.folded = false;
+        if (!Downloads.active) { Player.music-shown(); }
+    }
 
     // 这一页摆不摆一列歌。页头的「播放」、表头、chips 都看它。
     property <bool> detail: Library.open-playlist-name != "";
@@ -210,23 +214,19 @@ export component MusicPage inherits VerticalLayout {
         || Shell.destination == 6
         || (Shell.destination == 2 && Library.search-tab == 0);
     property <bool> list-shown: Player.tracks.length > 0 && root.song-view;
-    // 页头是不是海报。
-    property <bool> postered: root.detail || Shell.destination == 6;
     // 两个名字对得上才算歌手页 —— 点开歌单时标题就换了。
     property <bool> artist-page: Library.open-artist-name != ""
         && Library.open-artist-name == Library.open-playlist-name;
     property <bool> poster-compact: Shell.compact || root.width < 640px;
     // 四颗带字的按钮排不下时,改名与删除只留图标。
     property <bool> tight: root.width < 960px;
-    // 海报收成一条没有。往下滚就收,回到顶上才展开。
-    property <bool> folded: false;
-    // 收起之后列表多出来的那一截也滚得动才收:刚好装得下的列表,收起后会被夹回顶上,
-    // 又展开,来回跳。
+    // 海报往下滚就收成一条,回到顶上才展开。收起之后列表多出来的那一截也滚得动才收:
+    // 刚好装得下的列表,收起后会被夹回顶上,又展开,来回跳。
     function follow-scroll(y: length, spare: length) {
         if (y < -48px && spare > 280px) {
-            root.folded = true;
+            Poster.folded = true;
         } else if (y > -4px) {
-            root.folded = false;
+            Poster.folded = false;
         }
     }
     // 页头那一行事实:几首、日推几点换批、此刻在放什么。
@@ -241,10 +241,9 @@ export component MusicPage inherits VerticalLayout {
 
     // ── 页头 ──
     // 讲一份具体内容的页(我喜欢、某个歌单、某位歌手)是一张海报。
-    if root.postered: hero := PageHero {
+    if Poster.postered: hero := PageHero {
         // 看海报自己有多宽:窗口刚过紧凑线时,侧栏又占掉一截,摆不下宽的那种。
         compact: root.poster-compact;
-        folded: root.folded;
         // 窗口矮就矮一些,列表至少露出几行。
         full-height: root.poster-compact ? 208px : clamp(root.height * 0.38, 272px, 332px);
         title: root.detail ? Library.open-playlist-name : Destinations.label-of(Shell.destination);
@@ -302,7 +301,7 @@ export component MusicPage inherits VerticalLayout {
     }
 
     // 其余的页还是大标题加一行事实。搜索页没有大标题,搜索框就是它的页头。
-    if !root.postered && Shell.destination != 2: page-header := HorizontalLayout {
+    if !Poster.postered && Shell.destination != 2: page-header := HorizontalLayout {
         spacing: Space.xl;
 
         VerticalLayout {
@@ -592,7 +591,7 @@ export component MusicPage inherits VerticalLayout {
                     }
                     init => {
                         Player.list-scroll-y = self.content-y;
-                        root.folded = false;
+                        Poster.folded = false;
                     }
                     // 只有本地歌单的内容能移出去
                     removable: Library.open-playlist-local;

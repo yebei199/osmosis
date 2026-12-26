@@ -12,7 +12,7 @@ import { Viz } from "globals/viz.slint";
 
 // 播放页:盖住包括导航在内的整个窗口的全屏沉浸层(CONTEXT.md「播放页」)。
 //
-// 三层合成:糊封面背景 → 3D 场景(封面实物或封面点云,铺满整窗)→ 字与控制簇。
+// 三层合成:流动背景(没有显卡的端是糊封面)→ 3D 场景(封面实物或封面点云,铺满整窗)→ 字与控制簇。
 // 歌名与歌词画在场景之上(docs/adr/0010 的「歌词是例外」);功能(控制簇)永远在
 // 最上层 2D、点得到 —— docs/adr/0010。场景里不再有深度卡片(docs/adr/0041)。
 //
@@ -37,6 +37,8 @@ export component PlayPage inherits FocusScope {
     // 内联歌词显示几行:宽版式上下各三行,紧凑版式上下各一行。
     property <int> lyric-reach: Shell.compact ? 1 : 3;
     property <length> lyric-block-h: Shell.compact ? 140px : 380px;
+    // 有流动背景。它自己限过明度,压在字底下的暗层都可以轻一些。
+    property <bool> flowing: Viz.flow.width > 0;
 
     // 抢焦点是这层能收到按键的前提 —— 焦点留在搜索框上的话,下面那个
     // key-pressed 一次都不会触发。
@@ -62,21 +64,37 @@ export component PlayPage inherits FocusScope {
     }
 
   Rectangle {
-    // 深色底上铺一层糊开的封面(每首歌在后台算一次,imagery/cover.rs),
-    // 让整页带上这首歌的颜色,而不是一片黑。
+    // 最底层是这首歌的颜色:显卡把封面化成缓慢流动的色块(docs/adr/0046)。
     background: Theme.immersive;
-    if Viz.cover-blur.width > 0: Image {
+    if root.flowing: Image {
+        width: 100%;
+        height: 100%;
+        image-fit: ImageFit.fill;
+        source: Viz.flow;
+    }
+    // 只有顶上那行与下半截压着字,暗也只暗这两处。
+    if root.flowing: Rectangle {
+        background: @linear-gradient(180deg,
+            Theme.immersive.with-alpha(0.36) 0%,
+            Theme.immersive.with-alpha(0) 24%,
+            Theme.immersive.with-alpha(0) 42%,
+            Theme.immersive.with-alpha(0.32) 72%,
+            Theme.immersive.with-alpha(0.48) 100%);
+    }
+
+    // 没有流动背景的端:铺一层糊开的封面(每首歌在后台算一次,imagery/cover.rs)。
+    if !root.flowing && Viz.cover-blur.width > 0: Image {
         width: 100%;
         height: 100%;
         image-fit: cover;
         source: Viz.cover-blur;
         opacity: 0.42;
     }
-    Rectangle {
+    if !root.flowing: Rectangle {
         background: @linear-gradient(180deg, #060c0966 0%, #060c09b3 70%, #060c09f2 100%);
     }
 
-    // 3D 场景:透明底,叠在糊封面背景上,**铺满整窗**。主体在宽版式偏左(右边一栏
+    // 3D 场景:透明底,叠在背景上,**铺满整窗**。主体在宽版式偏左(右边一栏
     // 给歌名与歌词)、紧凑版式偏上(字摆在下面),由 render3d 的相机移轴做,不在这里
     // 平移整张图 —— 平移出去的那一边会没有任何 3D 内容,出界的东西在那条边上被硬切
     // (docs/adr/0041)。
@@ -103,11 +121,11 @@ export component PlayPage inherits FocusScope {
         width: 100%;
         height: 100%;
         background: @linear-gradient(180deg,
-            Theme.immersive.with-alpha(0.72) 0%,
+            Theme.immersive.with-alpha(root.flowing ? 0.5 : 0.72) 0%,
             Theme.immersive.with-alpha(0) 14%,
             Theme.immersive.with-alpha(0) 38%,
-            Theme.immersive.with-alpha(0.82) 62%,
-            Theme.immersive.with-alpha(0.95) 100%);
+            Theme.immersive.with-alpha(root.flowing ? 0.55 : 0.82) 62%,
+            Theme.immersive.with-alpha(root.flowing ? 0.7 : 0.95) 100%);
     }
 
     // 视觉区的指针:位置归一化后交给当前效果(点云跟着转、封面实物偏转回弹,见

@@ -1,7 +1,8 @@
 # 播放键是封面透镜,光带按钮与 warp 退役
 
 日期:2026-11-11。状态:封面透镜与「玻璃只许三处」2026-12-26 由 [`0044`](0044-each-page-is-a-poster-coloured-by-its-cover.md) 取代;
-光带按钮与 warp 退役仍有效。修订 [`0029`](0029-player-bar-is-main-bar-plus-drawer.md)
+光带按钮与 warp 退役仍有效;「播放页之外不要帧」与「播放页底层用糊封面」由 `0044` 第 5 条与
+[`0046`](0046-cover-and-lyrics-share-the-play-page.md) 修订。修订 [`0029`](0029-player-bar-is-main-bar-plus-drawer.md)
 的「环形播放键的彩虹圈改为常驻」、[`0035`](0035-render-on-demand-with-one-wake-path.md)
 的光环与光带两条、[`0010`](0010-play-page-decoration-in-3d-function-in-2d.md) 五层合成的底层。
 

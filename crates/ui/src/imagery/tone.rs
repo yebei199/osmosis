@@ -69,26 +69,42 @@ fn tone(lead: Hue, mate: Hue, scheme: &Scheme) -> Tone {
 }
 
 /// 海报:深底浅字,第二种颜色印网点、做主按钮,像双色印刷。
+///
+/// 底色在 `field`、`glow`、`deep` 之间流动,字对三种都要够:着色器只取它们的凸组合,
+/// 亮不过其中最亮的那一种。
 fn poster(lead: Hue, mate: Hue, scheme: &Scheme) -> Tone {
     let depth = if scheme.dark { 0.36 } else { 0.43 };
     let chroma = if scheme.dark { 0.125 } else { 0.145 };
     let shadow = lead.in_shadow();
     // 底对白字留足 7:1、5:1,浅色的字往白走就一定够得着
-    let field = Ink(shadow, depth, chroma)
-        .darkened_until(&[WHITE], 7.0);
+    let ground = |hue| {
+        Ink(hue, depth, chroma)
+            .darkened_until(&[WHITE], 7.0)
+    };
+    let field = ground(shadow);
+    let glow = ground(mate.in_shadow());
+    // 彩度照样要满,由色域去收:压暗又收彩就成了黑
+    let deep = Ink(shadow, depth - 0.12, chroma).rgb();
+    let grounds = [field, glow, deep];
     let soft = Ink(shadow, depth + 0.08, chroma * 0.85)
         .darkened_until(&[WHITE], 5.0);
+    // 黄与绿压到别的颜色那么深就成了土色,网点要再亮一档
+    let lift = if mate.is_sunny() { 0.40 } else { 0.28 };
     let solid = Ink(mate, 0.90, 0.10)
-        .lightened_until(&[field], TEXT);
+        .lightened_until(&grounds, TEXT);
     Tone {
         field: opaque(field),
+        glow: opaque(glow),
+        deep: opaque(deep),
         field_text: opaque(
-            Ink(lead, 0.98, 0.012)
-                .lightened_until(&[field, soft], TEXT),
+            Ink(lead, 0.98, 0.012).lightened_until(
+                &[field, glow, deep, soft],
+                TEXT,
+            ),
         ),
         field_dim: opaque(
             Ink(lead, 0.84, 0.045)
-                .lightened_until(&[field], TEXT),
+                .lightened_until(&grounds, TEXT),
         ),
         field_soft: opaque(soft),
         solid: opaque(solid),
@@ -96,7 +112,7 @@ fn poster(lead: Hue, mate: Hue, scheme: &Scheme) -> Tone {
             Ink(shadow, 0.26, 0.09)
                 .darkened_until(&[solid], TEXT),
         ),
-        print: opaque(Ink(mate, depth + 0.28, 0.17).rgb()),
+        print: opaque(Ink(mate, depth + lift, 0.17).rgb()),
         ..Tone::default()
     }
 }
@@ -340,9 +356,8 @@ mod tests {
         dark: bool,
         what: &str,
     ) {
+        let grounds = [tone.field, tone.glow, tone.deep];
         let mut pairs = vec![
-            ("主字压海报底", tone.field_text, tone.field),
-            ("次要字压海报底", tone.field_dim, tone.field),
             (
                 "主字压次要按钮",
                 tone.field_text,
@@ -354,6 +369,13 @@ mod tests {
         pairs.extend(neutral(dark).map(|ground| {
             ("中性底上的字", tone.accent_ink, ground)
         }));
+        // 底在三种颜色之间流动,流到哪一种字都要读得清
+        for ground in grounds {
+            pairs.extend([
+                ("主字压海报底", tone.field_text, ground),
+                ("次要字压海报底", tone.field_dim, ground),
+            ]);
+        }
         for (pair, text, ground) in pairs {
             let ratio = wcag(text, ground);
             assert!(
@@ -361,10 +383,39 @@ mod tests {
                 "{what} dark={dark} {pair}: {ratio}"
             );
         }
-        let apart = wcag(tone.solid, tone.field);
+        for ground in grounds {
+            let apart = wcag(tone.solid, ground);
+            assert!(
+                apart >= 3.0,
+                "{what} dark={dark} 主按钮融进了海报底: {apart}"
+            );
+        }
+        let white = Color::from_rgb_u8(255, 255, 255);
+        let glow = wcag(tone.glow, white);
         assert!(
-            apart >= 3.0,
-            "{what} dark={dark} 主按钮融进了海报底: {apart}"
+            glow >= 7.0,
+            "{what} dark={dark} 亮的那种底太亮: {glow}"
+        );
+        // 暗的那种:看得出比底暗,又还是一种颜色,不是黑
+        assert!(
+            wcag(tone.deep, white)
+                > 1.15 * wcag(tone.field, white),
+            "{what} dark={dark} 暗部与底分不开"
+        );
+        let channels = [
+            tone.deep.red(),
+            tone.deep.green(),
+            tone.deep.blue(),
+        ];
+        let spread = channels
+            .iter()
+            .max()
+            .copied()
+            .unwrap_or(0)
+            - channels.iter().min().copied().unwrap_or(0);
+        assert!(
+            spread >= 24,
+            "{what} dark={dark} 暗部发黑: {channels:?}"
         );
     }
 
@@ -433,7 +484,7 @@ mod tests {
         }
     }
 
-    /// 海报底用占得最多的那个色相,网点用第二个。
+    /// 海报底用占得最多的那个色相,网点与流动的亮色用第二个。
     #[test]
     fn the_strongest_hue_makes_the_field() {
         let tone = cover(&[DEEP_BLUE, DEEP_BLUE, RED])
@@ -441,5 +492,7 @@ mod tests {
             .light;
         assert!(tone.field.blue() > tone.field.red());
         assert!(tone.print.red() > tone.print.blue());
+        assert!(tone.glow.red() > tone.glow.blue());
+        assert!(tone.deep.blue() > tone.deep.red());
     }
 }

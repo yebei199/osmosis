@@ -1,6 +1,14 @@
-//! 封面与歌词的推送口:各自记住上一次给过什么,只在真的变了时才推。
+//! 封面、网点浓度与歌词的推送口:各自记住上一次给过什么,只在真的变了时才推。
 
 use super::*;
+
+/// 渲染循环从音乐这一侧取的四样。
+pub(crate) struct Feeds {
+    pub(crate) audio: crate::viz::Source,
+    pub(crate) lyrics: LyricFeed,
+    pub(crate) cover: CoverFeed,
+    pub(crate) ink: InkFeed,
+}
 
 /// `LyricFeed::window` 交出的一窗歌词:
 /// (代际, 焦点行号, 各行的 (相对偏移, 原文, 译文), 全曲有没有译文)。
@@ -9,7 +17,9 @@ use super::*;
 pub(crate) type LyricWindow =
     (u64, usize, Vec<(i32, String, String)>, bool);
 
-/// 点云封面的取用口:播放页每帧问它「这一帧封面该怎么办」。
+/// 正在放的封面的取用口:播放页每帧问它「这一帧封面该怎么办」。
+///
+/// 播放页有两样要它:3D 场景与流动背景。取的只有渲染循环一处,取出来再分给两边。
 ///
 /// 只在换歌那一帧交出动作,取走即回到"没消息" —— 一张封面是兆级的字节,
 /// 每帧搬一次过 seam 纯属白耗(见 `crates/render3d::cloud`)。
@@ -23,7 +33,7 @@ pub(crate) struct CoverFeed {
 }
 
 impl CoverFeed {
-    /// 有没有动作在等人取。渲染循环据此决定定格时也要渲一帧点云。
+    /// 有没有动作在等人取。渲染循环据此决定定格时也要画一帧播放页。
     pub(crate) fn pending(&self) -> bool {
         !matches!(
             *self.pending.borrow(),
@@ -40,7 +50,7 @@ impl CoverFeed {
     ///
     /// 排上队就经 pace 放行一小段(#153):渲染循环可能正定格着,没人叫醒的话
     /// 这个动作要等到下一次触摸才被取走。
-    pub(super) fn clear(&self, ui: &MainWindow) {
+    pub(crate) fn clear(&self, ui: &MainWindow) {
         *self.pending.borrow_mut() =
             crate::viz::CoverUpdate::Clear;
         crate::runtime::pace::settle(ui);
@@ -55,6 +65,35 @@ impl CoverFeed {
     ) {
         *self.pending.borrow_mut() =
             crate::viz::CoverUpdate::Show(pixels);
+        crate::runtime::pace::settle(ui);
+    }
+}
+
+/// 海报网点浓度的取用口,规矩同 [`CoverFeed`]:换了封面才有一份,取走即回到「没消息」。
+///
+/// 两态就够:没有封面是一份空的浓度,与「没有消息」本来就分得开。
+#[derive(Clone, Default)]
+pub(crate) struct InkFeed {
+    pending: Rc<RefCell<Option<Vec<u8>>>>,
+}
+
+impl InkFeed {
+    pub(crate) fn pending(&self) -> bool {
+        self.pending.borrow().is_some()
+    }
+
+    pub(crate) fn take(&self) -> Option<Vec<u8>> {
+        self.pending.borrow_mut().take()
+    }
+
+    /// 海报换了封面。没被取走的上一份直接顶掉;放行一小段让重印走完。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn replace(
+        &self,
+        ui: &MainWindow,
+        ink: Vec<u8>,
+    ) {
+        *self.pending.borrow_mut() = Some(ink);
         crate::runtime::pace::settle(ui);
     }
 }

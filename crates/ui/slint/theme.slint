@@ -37,6 +37,9 @@ export struct Tone {
     field-text: color,
     field-dim: color,
     field-soft: color,
+    // 海报底流动时另外两种颜色:第二色相的亮部,主色相的暗部。上面那两种字压在它们上面也够清楚。
+    glow: color,
+    deep: color,
     // 海报上那颗主按钮。
     solid: color,
     solid-text: color,
@@ -63,6 +66,7 @@ export global Theme {
     // 没有内容色时的兜底:Osmosis 的绿。只写在这里,Rust 不另存一份。
     property <Tone> fallback-dark: {
         field: #1d3a25, field-text: #f3faf0, field-dim: #b8cfb8, field-soft: #33523a,
+        glow: #0f3a39, deep: #0a2212,
         solid: #bfe6a0, solid-text: #12240f,
         print: #6ba35c,
         accent: #9dd672, accent-text: #0b1a06, accent-ink: #9dd672,
@@ -70,6 +74,7 @@ export global Theme {
     };
     property <Tone> fallback-light: {
         field: #234c2c, field-text: #f5fbf2, field-dim: #c2d6c1, field-soft: #3a6242,
+        glow: #104b49, deep: #0d3219,
         solid: #c9ecab, solid-text: #12240f,
         print: #6fa862,
         accent: #3d7d29, accent-text: #f4fbef, accent-ink: #2e6a1d,

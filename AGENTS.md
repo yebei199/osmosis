@@ -21,7 +21,7 @@ Cargo workspace,依赖方向严格单向(`cargo xtask boundaries` 检查,ADR 000
 | `crates/app-core` | 客户端领域状态与规则;不依赖 slint、不做 IO、不认识 `api` |
 | `crates/api` | HTTP 客户端;`Send` 约束关在这里 |
 | `crates/audio`、`crates/syncplay` | 出声;设备间信令(在线名册、遥控) |
-| `crates/render3d` | bevy 在共享 wgpu device 上离屏渲染成 `slint::Image` |
+| `crates/render3d` | 在共享 wgpu device 上离屏渲染成 `slint::Image`:bevy 场景,与海报、播放页背景的整块着色器 |
 | `crates/ui` | `.slint` 界面(`slint/`)+ 组装点;`tests/` 是无头 UI 测试 |
 | `apps/desktop` | 桌面入口,包名 `app-desktop`,二进制与进程名 `osmosis-desktop` |
 | `apps/android` | android 入口(cdylib)+ `gradle/` |

@@ -185,8 +185,8 @@ fn assert_clear(ui: &MainWindow) {
         "Button",
     ] {
         for other in testing::ElementHandle::find_by_element_type_name(ui, kind) {
-            // 输入探针只记录指针，没有点击动作；胶囊自身不计为遮挡。
-            if other.id().as_deref() == Some("MainWindow::input-probe") || other.accessible_label().as_deref() == Some("播放组") { continue; }
+            // 两个探针只记录指针，没有点击动作；胶囊自身不计为遮挡。
+            if matches!(other.id().as_deref(), Some("MainWindow::input-probe" | "PageHero::hover-probe")) || other.accessible_label().as_deref() == Some("播放组") { continue; }
             assert!(!overlaps(&capsule, &other), "胶囊压到 {kind} {:?} at {:?}", other.accessible_label(), other.absolute_position());
         }
     }
