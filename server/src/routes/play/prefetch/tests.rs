@@ -407,6 +407,15 @@ async fn only_liked_tracks_are_enqueued_at_startup() {
     let account =
         testing::fresh_account(&pool, "pf_seed").await;
     let mut tx = pool.begin().await.unwrap();
+    // enqueue_all_liked 动的是全表,事务结束前那些行都锁着,别的测试的 claim 会跳过它们、
+    // 扑个空。先占住整张表,让它们等到这里回滚。
+    sqlx::query(
+        "LOCK TABLE prefetch_jobs \
+         IN SHARE ROW EXCLUSIVE MODE",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
     let p = platform("pf_seed");
     let liked = track(&p, "1");
     let listed = track(&p, "2");
