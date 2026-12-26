@@ -7,9 +7,9 @@
 //! 一次都没记下时跳过率是 `None`。
 //!
 //! **喜爱度**(ADR 0042)的公式在 [`crate::score`];这里只把每首歌记下了听多久的
-//! 那几次播放按列取成数组([`LISTENS`]),交给它在 Rust 里算 —— 公式只有一份、
-//! 能单测,SQL 里不再抄一遍。还在放的那一次此刻只有检查点的累计,暂时读成没听完,
-//! 放完补记后自己改正;进程被杀的那一次停在最后一个检查点,接受。
+//! 那几次播放按列取成数组、数出连着切掉的一串有几首([`heard_ctes`]),交给它在
+//! Rust 里算 —— 公式只有一份、能单测,SQL 里不再抄一遍。还在放的那一次此刻只有检查点的
+//! 累计,暂时读成没听完,放完补记后自己改正;进程被杀的那一次停在最后一个检查点,接受。
 
 use std::collections::HashMap;
 
@@ -17,32 +17,65 @@ use contract::{LyricKindDto, TrackDto, TrackFacetsDto};
 use sqlx::PgConnection;
 
 use crate::error::AppError;
-use crate::score::{self, Listen};
+use crate::score::{
+    self, CUT_BEFORE, Listen, RUN_GAP_MINUTES,
+};
 use crate::store::liked;
 use crate::store::playlist::TrackRef;
 
-/// `play_events AS pe` 按曲目分组后,算喜爱度要的三列:听了多久、时长、离现在几天。
-/// 只取记下了听多久、时长已知的那些,三列按同一个次序排,下标对得上。
-const LISTENS: &str = "
-    coalesce(array_agg(pe.listened_ms ORDER BY pe.id) FILTER (
-        WHERE pe.listened_ms IS NOT NULL AND pe.duration_ms > 0
-    ), '{}') AS listened,
-    coalesce(array_agg(pe.duration_ms ORDER BY pe.id) FILTER (
-        WHERE pe.listened_ms IS NOT NULL AND pe.duration_ms > 0
-    ), '{}') AS lengths,
-    coalesce(array_agg(
-        extract(epoch FROM now() - pe.played_at)::float8 / 86400
-        ORDER BY pe.id
-    ) FILTER (
-        WHERE pe.listened_ms IS NOT NULL AND pe.duration_ms > 0
-    ), '{}') AS ages";
+/// 一串 CTE,最后的 `heard` 是 `asked` 里每首歌算喜爱度要的四列:听了多久、时长、
+/// 离现在几天、这一串切掉几首。要求 `$1` 是账号、前面已有 `asked`。
+///
+/// 串要在整个账号的播放上数,之后才能按 `asked` 过滤;耗时随账号的播放总数涨。
+/// 没记下听了多久、时长不明的播放不进来,所以既不参与也不打断。
+fn heard_ctes() -> String {
+    format!(
+        "marked AS (
+             SELECT id, platform, track_id, listened_ms, duration_ms, played_at,
+                    listened_ms < duration_ms * {CUT_BEFORE} AS cut,
+                    played_at - lag(played_at) OVER (ORDER BY id)
+                        > make_interval(mins => {RUN_GAP_MINUTES}) AS apart
+             FROM play_events
+             WHERE account_id = $1 AND listened_ms >= 0 AND duration_ms > 0
+         ),
+         stretches AS (
+             SELECT *,
+                    count(*) FILTER (WHERE NOT cut OR apart)
+                        OVER (ORDER BY id) AS stretch
+             FROM marked
+         ),
+         listens AS (
+             SELECT *,
+                    CASE WHEN cut
+                         THEN count(*) FILTER (WHERE cut)
+                                  OVER (PARTITION BY stretch)
+                         ELSE 1
+                    END AS run
+             FROM stretches
+         ),
+         heard AS (
+             SELECT platform, track_id,
+                    array_agg(listened_ms ORDER BY id) AS listened,
+                    array_agg(duration_ms ORDER BY id) AS lengths,
+                    array_agg(
+                        extract(epoch FROM now() - played_at)::float8 / 86400
+                        ORDER BY id
+                    ) AS ages,
+                    array_agg(run ORDER BY id) AS runs
+             FROM listens
+             JOIN asked USING (platform, track_id)
+             GROUP BY platform, track_id
+         )"
+    )
+}
 
-/// [`LISTENS`] 那三列读回来的样子。
+/// [`heard_ctes`] 那四列读回来的样子。
 #[derive(sqlx::FromRow)]
 struct Listens {
     listened: Vec<i64>,
     lengths: Vec<i64>,
     ages: Vec<f64>,
+    runs: Vec<i64>,
 }
 
 impl Listens {
@@ -53,15 +86,20 @@ impl Listens {
                 .iter()
                 .zip(&self.lengths)
                 .zip(&self.ages)
+                .zip(&self.runs)
                 .map(
                     |(
-                        (&listened_ms, &duration_ms),
-                        &age_days,
+                        (
+                            (&listened_ms, &duration_ms),
+                            &age_days,
+                        ),
+                        &run,
                     )| {
                         Listen {
                             listened_ms,
                             duration_ms,
                             age_days,
+                            run,
                         }
                     },
                 ),
@@ -91,6 +129,7 @@ pub async fn fill(
         })
         .unzip();
 
+    let heard = heard_ctes();
     let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "WITH asked AS (
              SELECT DISTINCT platform, track_id
@@ -104,13 +143,13 @@ pub async fn fill(
                     ) AS measured,
                     count(*) FILTER (
                         WHERE pe.duration_ms > 0 AND pe.listened_ms < $4
-                    ) AS skips,
-                    {LISTENS}
+                    ) AS skips
              FROM play_events pe
              JOIN asked USING (platform, track_id)
              WHERE pe.account_id = $1
              GROUP BY pe.platform, pe.track_id
          ),
+         {heard},
          labels AS (
              SELECT tt.platform, tt.track_id,
                     array_agg(t.name ORDER BY t.id) AS tags
@@ -126,12 +165,14 @@ pub async fn fill(
                 coalesce(p.skips, 0) AS skips,
                 f.verdict,
                 coalesce(l.tags, '{{}}') AS tags,
-                coalesce(p.listened, '{{}}') AS listened,
-                coalesce(p.lengths, '{{}}') AS lengths,
-                coalesce(p.ages, '{{}}') AS ages
+                coalesce(h.listened, '{{}}') AS listened,
+                coalesce(h.lengths, '{{}}') AS lengths,
+                coalesce(h.ages, '{{}}') AS ages,
+                coalesce(h.runs, '{{}}') AS runs
          FROM asked a
          LEFT JOIN platform_tracks d USING (platform, track_id)
          LEFT JOIN plays p USING (platform, track_id)
+         LEFT JOIN heard h USING (platform, track_id)
          LEFT JOIN labels l USING (platform, track_id)
          LEFT JOIN track_feedback f
            ON f.account_id = $1
@@ -178,6 +219,7 @@ pub async fn top_scored(
     account_id: i64,
     limit: usize,
 ) -> Result<Vec<TrackRef>, AppError> {
+    let heard = heard_ctes();
     let rows: Vec<Scored> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "WITH asked AS (
              SELECT lt.platform, lt.track_id
@@ -189,20 +231,14 @@ pub async fn top_scored(
              FROM track_feedback
              WHERE account_id = $1 AND verdict > 0
          ),
-         plays AS (
-             SELECT pe.platform, pe.track_id,
-                    {LISTENS}
-             FROM play_events pe
-             JOIN asked USING (platform, track_id)
-             WHERE pe.account_id = $1
-             GROUP BY pe.platform, pe.track_id
-         )
+         {heard}
          SELECT a.platform, a.track_id, f.verdict,
-                coalesce(p.listened, '{{}}') AS listened,
-                coalesce(p.lengths, '{{}}') AS lengths,
-                coalesce(p.ages, '{{}}') AS ages
+                coalesce(h.listened, '{{}}') AS listened,
+                coalesce(h.lengths, '{{}}') AS lengths,
+                coalesce(h.ages, '{{}}') AS ages,
+                coalesce(h.runs, '{{}}') AS runs
          FROM asked a
-         LEFT JOIN plays p USING (platform, track_id)
+         LEFT JOIN heard h USING (platform, track_id)
          LEFT JOIN track_feedback f
            ON f.account_id = $1
           AND f.platform = a.platform AND f.track_id = a.track_id",

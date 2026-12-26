@@ -146,8 +146,8 @@ async fn every_facet_is_aggregated() {
         TrackFacetsDto {
             play_count: 4,
             verdict: Some(-1),
-            // 踩的锚 -600,三次没听完的播放再往下压 111(算法见 server::score 的测试)
-            score: -711,
+            // 踩的锚 -600;前两次是连着切掉的一串、合起来压 29,90 秒正好值 0
+            score: -629,
             skip_rate: Some(33),
             lyric_kind: Some(LyricKindDto::Translated),
             tags: vec!["夜".to_owned(), "雨".to_owned()],
@@ -175,6 +175,100 @@ async fn untouched_and_foreign_tracks_read_default() {
         .expect("聚合");
 
     assert!(tracks.iter().all(|t| t.facets.is_empty()));
+}
+
+/// 这几首歌此刻的喜爱度,次序照 `ids`。
+async fn scores(
+    tx: &mut Transaction<'static, Postgres>,
+    account: &Account,
+    ids: &[&str],
+) -> Vec<i16> {
+    let mut tracks: Vec<TrackDto> =
+        ids.iter().map(|id| track(id)).collect();
+    facets::fill(tx, account.id, &mut tracks)
+        .await
+        .expect("聚合");
+    tracks.iter().map(|t| t.facets.score).collect()
+}
+
+/// 把这个账号已有的播放都往前挪这么多分钟。事务里 `now()` 不走,只能这样造间隔。
+async fn age_plays(
+    tx: &mut Transaction<'static, Postgres>,
+    account: &Account,
+    minutes: i32,
+) {
+    sqlx::query(
+        "UPDATE play_events
+         SET played_at = played_at - make_interval(mins => $2)
+         WHERE account_id = $1",
+    )
+    .bind(account.id)
+    .bind(minutes)
+    .execute(&mut **tx)
+    .await
+    .expect("挪起播时间");
+}
+
+/// 同一阵里连着切掉三首,各扣单独一首的三分之一;没补记的那次和别的账号的
+/// 播放既不参与也不打断(ADR 0042)。
+#[tokio::test]
+async fn cuts_in_a_row_share_one_penalty() {
+    let mut tx = tx().await;
+    let me = make_account(&mut tx, "fc_run").await;
+    let other = make_account(&mut tx, "fc_run_other").await;
+    let ids = ["fc_run_1", "fc_run_2", "fc_run_3"];
+    play(&mut tx, &me, ids[0], Some(2_000)).await;
+    play(&mut tx, &other, ids[0], Some(200_000)).await;
+    play(&mut tx, &me, "fc_run_4", None).await;
+    play(&mut tx, &me, ids[1], Some(2_000)).await;
+    play(&mut tx, &other, ids[1], Some(2_000)).await;
+    // 相隔正好 30 分钟仍是一串
+    age_plays(&mut tx, &me, 30).await;
+    play(&mut tx, &me, ids[2], Some(2_000)).await;
+
+    assert_eq!(
+        scores(&mut tx, &me, &ids).await,
+        [-21, -21, -21]
+    );
+}
+
+/// 中间听进去一首就断成两串。
+#[tokio::test]
+async fn a_finished_track_breaks_a_run() {
+    let mut tx = tx().await;
+    let account = make_account(&mut tx, "fc_break").await;
+    let ids = [
+        "fc_break_1",
+        "fc_break_2",
+        "fc_break_3",
+        "fc_break_4",
+    ];
+    play(&mut tx, &account, ids[0], Some(2_000)).await;
+    play(&mut tx, &account, ids[1], Some(2_000)).await;
+    play(&mut tx, &account, ids[2], Some(200_000)).await;
+    play(&mut tx, &account, ids[3], Some(2_000)).await;
+
+    assert_eq!(
+        scores(&mut tx, &account, &ids).await,
+        [-32, -32, 64, -62]
+    );
+}
+
+/// 隔了 31 分钟才切的那一首不算在前一串里。
+#[tokio::test]
+async fn a_long_pause_breaks_a_run() {
+    let mut tx = tx().await;
+    let account = make_account(&mut tx, "fc_pause").await;
+    let ids = ["fc_pause_1", "fc_pause_2", "fc_pause_3"];
+    play(&mut tx, &account, ids[0], Some(2_000)).await;
+    play(&mut tx, &account, ids[1], Some(2_000)).await;
+    age_plays(&mut tx, &account, 31).await;
+    play(&mut tx, &account, ids[2], Some(2_000)).await;
+
+    assert_eq!(
+        scores(&mut tx, &account, &ids).await,
+        [-32, -32, -62]
+    );
 }
 
 /// 千首的歌单一次聚合完,不随歌单变长而一首一查(#160 的风险项)。

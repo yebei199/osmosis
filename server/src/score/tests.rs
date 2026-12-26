@@ -17,6 +17,7 @@ fn today(listened_ms: i64) -> Listen {
         listened_ms,
         duration_ms: 200_000,
         age_days: 0.0,
+        run: 1,
     }
 }
 
@@ -35,22 +36,89 @@ fn anchors_are_the_four_levels() {
 
 #[test]
 fn a_listen_reads_by_completion() {
-    // 听完(九成以上)是 +1,一成以下是 -1,一半是 0,中间线性
+    // 九成以上是 +1,四成五是 0,之间线性;更早是切掉,按剩下那段的平方扣
     close(listen_value(200_000, 200_000).unwrap(), 1.0);
     close(listen_value(180_000, 200_000).unwrap(), 1.0);
-    close(listen_value(100_000, 200_000).unwrap(), 0.0);
-    close(listen_value(60_000, 200_000).unwrap(), -0.5);
-    close(listen_value(20_000, 200_000).unwrap(), -1.0);
-    close(listen_value(5_000, 200_000).unwrap(), -1.0);
+    close(listen_value(135_000, 200_000).unwrap(), 0.5);
+    close(listen_value(90_000, 200_000).unwrap(), 0.0);
+    close(
+        listen_value(60_000, 200_000).unwrap(),
+        -1.0 / 9.0,
+    );
+    close(
+        listen_value(30_000, 200_000).unwrap(),
+        -4.0 / 9.0,
+    );
+    close(listen_value(0, 200_000).unwrap(), -1.0);
     // 往回拖过、累计超过时长的按听完算
     close(listen_value(250_000, 200_000).unwrap(), 1.0);
 }
 
 #[test]
-fn noise_and_unknown_lengths_say_nothing() {
-    assert_eq!(listen_value(NOISE_MS - 1, 200_000), None);
-    assert!(listen_value(NOISE_MS, 200_000).is_some());
+fn unknown_lengths_and_negative_times_say_nothing() {
     assert_eq!(listen_value(100_000, 0), None);
+    assert_eq!(listen_value(100_000, -1), None);
+    assert_eq!(listen_value(-1, 200_000), None);
+}
+
+/// 一次单独的播放:切得越早扣得越多,不到 3 秒的也算。
+#[test]
+fn a_single_listen_moves_the_correction_by_how_far_it_got()
+{
+    for (listened_ms, expected) in [
+        (2_000, -62),
+        (5_000, -58),
+        (10_000, -51),
+        (20_000, -40),
+        (30_000, -29),
+        (60_000, -7),
+        (90_000, 0),
+        (140_000, 37),
+        (180_000, 64),
+        (200_000, 64),
+    ] {
+        assert_eq!(
+            correction([today(listened_ms)]),
+            expected,
+            "听了 {listened_ms} 毫秒"
+        );
+    }
+    assert_eq!(correction([today(2_000); 3]), -149);
+}
+
+#[test]
+fn listening_longer_never_reads_worse() {
+    let mut previous = -1.0;
+    for listened_ms in (0..=220_000).step_by(100) {
+        let value =
+            listen_value(listened_ms, 200_000).unwrap();
+        assert!(
+            value >= previous,
+            "听到 {listened_ms} 毫秒反而变低:{value} < {previous}"
+        );
+        previous = value;
+    }
+}
+
+/// 连着切掉的一串分摊下来,合起来等于单独切掉一首。
+#[test]
+fn a_run_of_cuts_weighs_as_one() {
+    let shared = Listen {
+        run: 3,
+        ..today(2_000)
+    };
+    assert_eq!(correction([shared]), -21);
+    for run in 1..=20 {
+        let listens = (0..run).map(|_| Listen {
+            run,
+            ..today(2_000)
+        });
+        assert_eq!(
+            correction(listens),
+            -62,
+            "一串 {run} 首"
+        );
+    }
 }
 
 #[test]
@@ -70,8 +138,6 @@ fn correction_grows_with_listens_but_saturates() {
     // 一百遍也只逼近界,收在 ±199,不与锚的档距之半相接
     assert_eq!(correction([today(200_000); 100]), 199);
     assert_eq!(correction([today(5_000); 100]), -199);
-    // 太短的那几下不进账
-    assert_eq!(correction([today(1_000); 100]), 0);
 }
 
 #[test]
@@ -99,11 +165,20 @@ fn listening_never_crosses_a_spoken_level() {
 }
 
 /// 与 `server/tests/facets.rs` 的 `every_facet_is_aggregated` 同一组播放:
-/// 踩过,听了 30 秒、29.999 秒、90 秒(时长 200 秒)。
+/// 踩过,听了 30 秒、29.999 秒(连着切掉的一串)、90 秒(时长 200 秒,正好不算切掉)。
 #[test]
 fn a_disliked_track_with_three_short_listens() {
-    let listens =
-        [today(30_000), today(29_999), today(90_000)];
-    assert_eq!(correction(listens), -111);
-    assert_eq!(score(Some(-1), listens), -711);
+    let listens = [
+        Listen {
+            run: 2,
+            ..today(30_000)
+        },
+        Listen {
+            run: 2,
+            ..today(29_999)
+        },
+        today(90_000),
+    ];
+    assert_eq!(correction(listens), -29);
+    assert_eq!(score(Some(-1), listens), -629);
 }
