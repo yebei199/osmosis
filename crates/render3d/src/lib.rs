@@ -32,9 +32,14 @@ mod scene;
 mod seam;
 
 mod canvas;
+mod curve;
 mod flow;
 mod mips;
+mod motion;
 mod press;
+mod stage;
+mod terrain;
+mod turnover;
 mod words;
 
 pub use canvas::{Gpu, Painted};
@@ -47,4 +52,5 @@ pub use seam::{
     CoverUpdate, LyricUpdate, Placement, Pointer,
     SharedTexture, Verse, VizFrame, WordStage, WordsFrame,
 };
+pub use terrain::{Terrain, TerrainFrame};
 pub use words::Words;

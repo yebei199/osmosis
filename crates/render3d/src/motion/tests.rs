@@ -1,18 +1,16 @@
 use similar_asserts::assert_eq;
 
 use super::*;
-use crate::seam::Pointer;
 
 const FRAME: f32 = 1.0 / 60.0;
 const QUIET_ROW: [u8; 512] = [20; 512];
 const LOUD_ROW: [u8; 512] = [200; 512];
 
-fn frame(time: f32, audio: &[u8]) -> WordsFrame<'_> {
-    WordsFrame {
+fn frame(time: f32, audio: &[u8]) -> Tick<'_> {
+    Tick {
         time,
         audio,
-        width: 1000,
-        height: 500,
+        size: (1000, 500),
         ..Default::default()
     }
 }
@@ -61,7 +59,7 @@ fn stillness_holds_the_clock_and_drops_the_kicks() {
     let mut motion = Motion::default();
     let now = struck(&mut motion);
     let turn = motion.turn();
-    motion.step(&WordsFrame {
+    motion.step(&Tick {
         still: true,
         ..frame(now + 5.0, &LOUD_ROW)
     });
@@ -88,7 +86,7 @@ fn energy_follows_loudness() {
 /// 往右拖就往右转,松手弹回原位,弹回去之前都算没收住。
 #[test]
 fn dragging_turns_and_springs_back() {
-    let still = |time, x, down| WordsFrame {
+    let still = |time, x, down| Tick {
         still: true,
         pointer: Pointer {
             x,

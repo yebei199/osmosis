@@ -5,12 +5,15 @@
 
 /// 播放页的效果编号,与 `.slint` 的 `viz-effect` 对齐。别的编号都画封面实物。
 const WORDS: i32 = 0;
+const TERRAIN: i32 = 2;
 
 /// 有显卡的端画得出的三块画面,共用 [`render3d::Scene`] 建的那套 device。
-/// 播放页那块按效果由 `words`(化字)或 `scene`(封面实物)画。
+/// 播放页那块按效果由 `words`(化字)、`terrain`(声音地形)
+/// 或 `scene`(封面实物)画。
 pub struct Stage {
     scene: render3d::Scene,
     words: render3d::Words,
+    terrain: render3d::Terrain,
     press: render3d::Press,
     flow: render3d::Flow,
 }
@@ -25,6 +28,7 @@ impl Stage {
                 gpu.clone(),
                 ui::LYRIC_FONTS,
             ),
+            terrain: render3d::Terrain::new(gpu.clone()),
             press: render3d::Press::new(gpu.clone()),
             flow: render3d::Flow::new(gpu),
             scene,
@@ -66,6 +70,25 @@ impl Stage {
         }))
     }
 
+    fn terrain(
+        &mut self,
+        controls: &ui::VizControls,
+        width: u32,
+        height: u32,
+    ) -> ui::Painted {
+        painted(self.terrain.paint(
+            &render3d::TerrainFrame {
+                time: controls.time,
+                audio: &controls.audio,
+                cover: cover(&controls.cover),
+                pointer: pointer(controls.pointer),
+                placement: placement(controls.placement),
+                width,
+                height,
+            },
+        ))
+    }
+
     fn sleeve(
         &mut self,
         controls: &ui::VizControls,
@@ -102,13 +125,25 @@ impl ui::Painter for Stage {
             render3d::LyricUpdate::Unchanged,
             render3d::LyricUpdate::Show,
         );
-        // 没在显示的那个也收着,切过去不等图。
-        Some(if controls.effect == WORDS {
-            self.scene.keep(cover(&controls.cover));
-            self.words(controls, lyrics, width, height)
-        } else {
-            self.words.keep(cover(&controls.cover), lyrics);
-            self.sleeve(controls, width, height)
+        // 没在显示的几个也收着,切过去不等图。
+        let kept = cover(&controls.cover);
+        if controls.effect != WORDS {
+            self.words.keep(kept, lyrics);
+        }
+        if controls.effect != TERRAIN {
+            self.terrain.keep(kept);
+        }
+        if matches!(controls.effect, WORDS | TERRAIN) {
+            self.scene.keep(kept);
+        }
+        Some(match controls.effect {
+            WORDS => {
+                self.words(controls, lyrics, width, height)
+            }
+            TERRAIN => {
+                self.terrain(controls, width, height)
+            }
+            _ => self.sleeve(controls, width, height),
         })
     }
 

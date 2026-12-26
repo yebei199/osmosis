@@ -1,8 +1,8 @@
-//! 化字里跟着时间走的那些量:时钟、鼓点、响度、拖动。不碰 GPU。
+//! 化字与声音地形里跟着时间走的那些量:时钟、鼓点、响度、拖动。不碰 GPU。
 
 use crate::drag::Drag;
 use crate::levels::{Levels, band_levels};
-use crate::seam::WordsFrame;
+use crate::seam::Pointer;
 use crate::sleeve::beat::{Onset, RIPPLE_ONSET};
 use crate::sleeve::motion::{Glow, Tilt};
 
@@ -21,6 +21,19 @@ const LOUD: f32 = 0.55;
 pub(crate) struct Kick {
     pub age: f32,
     pub strength: f32,
+}
+
+/// 走一帧要知道的。
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Tick<'a> {
+    /// 播放页时钟,秒。
+    pub time: f32,
+    /// 动效停着。
+    pub still: bool,
+    pub audio: &'a [u8],
+    pub pointer: Pointer,
+    /// 窗口的物理像素尺寸。
+    pub size: (u32, u32),
 }
 
 pub(crate) struct Motion {
@@ -51,22 +64,18 @@ impl Default for Motion {
 
 impl Motion {
     /// 走一帧,交回离上一帧几秒。
-    pub(crate) fn step(
-        &mut self,
-        frame: &WordsFrame<'_>,
-    ) -> f32 {
+    pub(crate) fn step(&mut self, tick: &Tick<'_>) -> f32 {
         let delta = self
             .last
-            .replace(frame.time)
-            .map_or(0.0, |last| frame.time - last);
-        if frame.still {
+            .replace(tick.time)
+            .map_or(0.0, |last| tick.time - last);
+        if tick.still {
             self.fall_silent();
         } else {
-            self.clock = frame.time;
-            self.listen(band_levels(frame.audio), delta);
+            self.clock = tick.time;
+            self.listen(band_levels(tick.audio), delta);
         }
-        let size = (frame.width, frame.height);
-        match self.drag.pull(&frame.pointer, size) {
+        match self.drag.pull(&tick.pointer, tick.size) {
             Some((dx, dy)) => self.tilt.drag(dx, dy, delta),
             None => self.tilt.release(),
         }
@@ -120,8 +129,14 @@ impl Motion {
         let [yaw, pitch] = SWAY.map(|(reach, pace)| {
             reach * (self.clock * pace).sin()
         });
-        let (drag_pitch, drag_yaw) = self.tilt.angles();
+        let (drag_yaw, drag_pitch) = self.pulled();
         (yaw + drag_yaw, pitch + drag_pitch)
+    }
+
+    /// 拖出来的偏转 (yaw, pitch),弧度,不含自己晃的。
+    pub(crate) fn pulled(&self) -> (f32, f32) {
+        let (pitch, yaw) = self.tilt.angles();
+        (yaw, pitch)
     }
 
     /// 拖出来的偏转还没弹回去。

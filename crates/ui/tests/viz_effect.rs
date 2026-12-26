@@ -69,7 +69,7 @@ fn picking_a_row_switches_the_effect_and_closes_the_menu() {
 
     open_menu(&ui);
     let rows = options(&ui);
-    assert_eq!(rows.len(), 2, "两个效果各一行");
+    assert_eq!(rows.len(), 3, "三个效果各一行");
 
     rows[1].mock_single_click(
         slint::platform::PointerEventButton::Left,

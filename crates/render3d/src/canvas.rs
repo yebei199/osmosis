@@ -28,6 +28,11 @@ pub struct Painted {
 }
 
 impl Gpu {
+    /// 纹理的边长最多到多少。
+    pub(crate) fn limit(&self) -> u32 {
+        self.device.limits().max_texture_dimension_2d
+    }
+
     /// 造一张二维纹理,只取默认视图。
     pub(crate) fn texture(
         &self,
@@ -127,25 +132,30 @@ pub(crate) fn view_of(
 }
 
 /// 一张画给 Slint 的画布。尺寸不变就一直是同一张纹理,Slint 重绘时取到的是最新内容。
+#[derive(Clone)]
 pub(crate) struct Canvas {
     pub view: wgpu::TextureView,
     pub image: slint::Image,
-    size: (u32, u32),
+    pub size: (u32, u32),
 }
 
 impl Canvas {
-    /// 画布换成这个尺寸;已经是了就不动。没有大小、导入不了 Slint 时是 `None`。
+    /// 画布换成这个尺寸,最大到显卡的上限;已经是了就不动。
+    /// 交回的那份与 `slot` 里的是同一张纹理。没有大小、导入不了 Slint 时是 `None`。
     pub(crate) fn fit(
         slot: &mut Option<Self>,
         gpu: &Gpu,
-        size: (u32, u32),
-    ) {
+        (width, height): (u32, u32),
+    ) -> Option<Self> {
+        let limit = gpu.limit();
+        let size = (width.min(limit), height.min(limit));
         let fits = slot
             .as_ref()
             .is_some_and(|canvas| canvas.size == size);
         if !fits {
             *slot = Self::new(gpu, size);
         }
+        slot.clone()
     }
 
     fn new(gpu: &Gpu, size: (u32, u32)) -> Option<Self> {

@@ -2,36 +2,32 @@
 //! (docs/adr/0047)。播放页的默认效果。
 //!
 //! - `script` 由行表与播放位置说此刻从哪句去哪句,`type_setting` 排版,`casting` 给粒子分落点;
-//! - `lines` 把要上台的几句备好,`motion` 与 `turnover` 管时钟、鼓点、拖动与换封面;
+//! - `lines` 把要上台的几句备好,`crate::stage` 管时钟、鼓点、拖动、换封面与画布;
 //! - `look` 把上面这些换算成一块 uniform,`brush` 照着画。
 
 mod brush;
 mod casting;
 mod lines;
 mod look;
-mod motion;
 mod script;
-mod turnover;
 mod type_setting;
 
 use slint::wgpu_29::wgpu;
 
 use crate::canvas::{Canvas, Gpu, Painted};
+use crate::motion::Tick;
 use crate::seam::{
     CoverUpdate, LyricUpdate, WordsFrame, is_whole,
 };
+use crate::stage::Stage;
 use brush::Brush;
 use lines::Lines;
 use look::{Room, Uniforms};
-use motion::Motion;
-use turnover::Turnover;
 
 pub struct Words {
     brush: Brush,
     lines: Lines,
-    motion: Motion,
-    turnover: Turnover<wgpu::TextureView>,
-    canvas: Option<Canvas>,
+    stage: Stage<wgpu::TextureView>,
 }
 
 impl Words {
@@ -43,9 +39,7 @@ impl Words {
         Self {
             brush: Brush::new(gpu),
             lines: Lines::new(fonts),
-            motion: Motion::default(),
-            turnover: Turnover::default(),
-            canvas: None,
+            stage: Stage::default(),
         }
     }
 
@@ -53,18 +47,23 @@ impl Words {
         &mut self,
         frame: &WordsFrame<'_>,
     ) -> Painted {
-        let delta = self.motion.step(frame);
-        self.turnover.step(delta);
+        self.stage.step(&Tick {
+            time: frame.time,
+            still: frame.still,
+            audio: frame.audio,
+            pointer: frame.pointer,
+            size: (frame.width, frame.height),
+        });
         self.change_cover(frame.cover);
         self.change_lyrics(frame.lyrics);
         if frame.still {
-            self.turnover.settle();
+            self.stage.turnover.settle();
         }
-        Painted {
-            image: self.draw(frame),
-            settling: self.turnover.moving()
-                || self.motion.swinging(),
+        let canvas = self.stage.canvas(self.brush.gpu());
+        if let Some(canvas) = &canvas {
+            self.draw(frame, canvas);
         }
+        self.stage.painted(canvas)
     }
 
     /// 这一帧没在显示:只收下,不画。换封面直接落到终态,切回来不补放。
@@ -73,20 +72,19 @@ impl Words {
         cover: CoverUpdate<'_>,
         lyrics: LyricUpdate<'_>,
     ) {
-        self.motion.rest();
         self.change_cover(cover);
         self.change_lyrics(lyrics);
-        self.turnover.settle();
+        self.stage.rest();
     }
 
+    /// 坏尺寸、超出显卡上限的封面当没来过。
     fn change_cover(&mut self, cover: CoverUpdate<'_>) {
-        match cover {
-            CoverUpdate::Unchanged => {}
-            CoverUpdate::Clear => self.turnover.clear(),
-            CoverUpdate::Show(width, height, rgba) => {
-                self.show(width, height, rgba);
-            }
-        }
+        let limit = self.brush.gpu().limit();
+        self.stage.turnover.follow(cover, |size, rgba| {
+            let usable = is_whole(size.0, size.1, rgba)
+                && size.0.max(size.1) <= limit;
+            usable.then(|| self.brush.cover(size, rgba))
+        });
     }
 
     fn change_lyrics(&mut self, lyrics: LyricUpdate<'_>) {
@@ -95,55 +93,19 @@ impl Words {
         }
     }
 
-    fn show(
-        &mut self,
-        width: u32,
-        height: u32,
-        rgba: &[u8],
-    ) {
-        let limit = self.limit();
-        if is_whole(width, height, rgba)
-            && width.max(height) <= limit
-        {
-            let cover =
-                self.brush.cover((width, height), rgba);
-            self.turnover.show(cover);
-        }
-    }
-
-    fn limit(&self) -> u32 {
-        self.brush
-            .gpu()
-            .device
-            .limits()
-            .max_texture_dimension_2d
-    }
-
-    /// 画进画布;尺寸为 0 时交回空图。
     fn draw(
         &mut self,
         frame: &WordsFrame<'_>,
-    ) -> slint::Image {
-        let limit = self.limit();
-        let size = (
-            frame.width.min(limit),
-            frame.height.min(limit),
-        );
-        Canvas::fit(
-            &mut self.canvas,
-            self.brush.gpu(),
-            size,
-        );
-        let Some(canvas) = &self.canvas else {
-            return slint::Image::default();
-        };
+        canvas: &Canvas,
+    ) {
+        let size = canvas.size;
         self.brush.fit(size);
 
         let room = Room::new(frame, size);
         let mut look = Uniforms::cover(
             &room,
-            &self.motion,
-            &self.turnover,
+            &self.stage.motion,
+            &self.stage.turnover,
         );
         let act =
             self.lines.act(self.brush.gpu(), &room, frame);
@@ -154,10 +116,9 @@ impl Words {
         );
         self.brush.paint(
             canvas,
-            self.turnover.sides(),
+            self.stage.turnover.sides(),
             &act,
             &look,
         );
-        canvas.image.clone()
     }
 }

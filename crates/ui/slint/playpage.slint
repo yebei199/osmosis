@@ -157,6 +157,8 @@ export component PlayPage inherits FocusScope {
     // ── 分地方 ──
     // 化字:歌词由封面的粒子拼成。
     property <bool> woven: Viz.viz-effect == 0 && Viz.staged;
+    // 声音地形:封面是地平线上的太阳,地面铺满整窗,缩不到角上。
+    property <bool> grounded: Viz.viz-effect == 2;
     // 这首有歌词可看。新歌的歌词还在路上时沿用上一首的分法:不然每换一首,封面都要先挪到中间再挪回来。
     property <bool> worded: true;
     property <bool> has-rows: Viz.lyric-rows.length > 0;
@@ -181,7 +183,7 @@ export component PlayPage inherits FocusScope {
     property <bool> single: root.woven && root.worded && !root.expanded;
     property <bool> columned: root.worded && !root.single;
     // 紧凑版式里歌词占满,封面缩到左上角。
-    property <bool> tucked: Shell.compact && root.expanded;
+    property <bool> tucked: Shell.compact && root.expanded && !root.grounded;
     function flip-lyrics() {
         if (root.expandable) {
             Viz.lyrics-expanded = !Viz.lyrics-expanded;
@@ -247,7 +249,8 @@ export component PlayPage inherits FocusScope {
         : root.tucked ? root.safe-left + root.side-gap + root.cover-side / 2
         : Shell.compact ? root.width / 2
         : root.width * 0.27;
-    property <length> cover-y: !root.worded ? root.solo-top + root.cover-side / 2
+    property <length> cover-y: root.grounded && !(Shell.compact && root.worded) ? root.height * 0.4
+        : !root.worded ? root.solo-top + root.cover-side / 2
         : root.single ? root.single-y
         : Shell.compact ? root.head + Space.lg + root.cover-side / 2
         : root.height * 0.44;
@@ -278,13 +281,13 @@ export component PlayPage inherits FocusScope {
     property <float> column-ink: clamp(root.column-turn * 2 - 1, 0, 1) * root.words-shown;
 
     // 字那一栏从哪起、多宽。化字的紧凑版式只有展开之后才有这一栏,收着时就按展开的摆,淡入淡出时不挪。
-    property <bool> text-tucked: Shell.compact && (root.expanded || root.woven);
+    property <bool> text-tucked: Shell.compact && !root.grounded && (root.expanded || root.woven);
     property <length> text-x: !Shell.compact ? root.width * 0.5
         : root.safe-left + root.side-gap + (root.text-tucked ? 72px + Space.lg : 0px);
     property <length> text-w: min(620px,
         root.width - root.text-x - root.safe-right - (Shell.compact ? root.side-gap : 64px));
     property <length> title-y: !Shell.compact ? root.head + Space.xl
-        : root.text-tucked ? root.head + Space.lg + 6px
+        : root.text-tucked || root.expanded ? root.head + Space.lg + 6px
         : root.cover-y + root.cover-side * (0.5 + root.reflection);
     // 歌名连歌手多高。紧凑版式定死一行:字号在过渡里连着变,跟着量的话歌词栏的落点一直在挪。
     property <length> title-h: Shell.compact ? 76px : play-title.height;
@@ -369,6 +372,9 @@ export component PlayPage inherits FocusScope {
         height: 100%;
         image-fit: fill;
         source: Viz.viz-scene;
+        // 地形让不出地方:歌词占满时压成背景光,字才读得动。
+        opacity: root.grounded && Shell.compact && root.expanded ? 0.3 : 1;
+        animate opacity { duration: Motion.medium; easing: Motion.ease; }
     }
 
     // vignette:把注意力拢回中心。
@@ -389,6 +395,18 @@ export component PlayPage inherits FocusScope {
             Theme.immersive.with-alpha(0) 38%,
             Theme.immersive.with-alpha((root.flowing ? 0.55 : 0.82) * (1 - root.word-presence)) 62%,
             Theme.immersive.with-alpha((root.flowing ? 0.7 : 0.95) * (1 - root.word-presence)) 100%);
+    }
+
+    // 宽版式的歌词栏压在地形上:从栏的左边起往右加深。
+    if root.grounded && !Shell.compact && root.column-ink > 0: Rectangle {
+        x: root.text-x - 160px;
+        width: root.width - self.x;
+        height: 100%;
+        opacity: root.column-ink;
+        background: @linear-gradient(90deg,
+            Theme.immersive.with-alpha(0) 0%,
+            Theme.immersive.with-alpha(0.62) 26%,
+            Theme.immersive.with-alpha(0.62) 100%);
     }
 
     // 视觉区的指针:位置归一化后交给当前效果(封面偏转、松手回弹,见 crates/render3d),
@@ -438,7 +456,8 @@ export component PlayPage inherits FocusScope {
     solo-title := Caption {
         width: min(760px, root.width - root.safe-left - root.safe-right - 2 * root.side-gap);
         x: (root.width - self.width) / 2;
-        y: root.solo-top + root.solo-side * (1 + root.reflection);
+        y: root.grounded ? root.foot - self.height
+            : root.solo-top + root.solo-side * (1 + root.reflection);
         size: Shell.compact ? TextSize.hero-compact : TextSize.hero;
         lines: 2;
         align: center;
@@ -502,6 +521,8 @@ export component PlayPage inherits FocusScope {
         current: Viz.lyric-current;
         translation-on: Viz.translation-on;
         size: Shell.compact ? TextSize.lyric-compact : TextSize.lyric;
+        // 字后面是山脊的硬边时不糊:会在每一行的边界上断开。
+        plain-behind: !root.grounded;
         presence: root.woven ? root.column-ink : root.words-shown;
         tapped => { root.flip-lyrics(); }
     }

@@ -232,17 +232,15 @@ impl Press {
         layout: &PressLayout,
         scale: f32,
     ) -> slint::Image {
-        let limits = self.gpu.device.limits();
-        let limit = limits.max_texture_dimension_2d;
-        let physical = |logical: f32| {
-            ((logical * scale).round() as u32).min(limit)
-        };
+        let physical =
+            |logical: f32| (logical * scale).round() as u32;
         let size = (
             physical(layout.width),
             physical(layout.height),
         );
-        Canvas::fit(&mut self.canvas, &self.gpu, size);
-        let Some(canvas) = &self.canvas else {
+        let Some(canvas) =
+            Canvas::fit(&mut self.canvas, &self.gpu, size)
+        else {
             return slint::Image::default();
         };
         self.program.write(
@@ -254,7 +252,7 @@ impl Press {
             &self.bind,
             &canvas.view,
         )]);
-        canvas.image.clone()
+        canvas.image
     }
 }
 

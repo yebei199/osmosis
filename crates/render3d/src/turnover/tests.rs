@@ -161,3 +161,34 @@ fn bad_time_does_not_move_it() {
     }
     assert_eq!(turnover.scatter(), before);
 }
+
+/// 像素全是 0 的封面当作用不了的,其余的用首个字节当贴图。
+fn usable(_: (u32, u32), rgba: &[u8]) -> Option<u8> {
+    rgba.first().copied().filter(|byte| *byte > 0)
+}
+
+/// 照界面的消息走:没消息不动,换歌散开,封面到了拼回去。
+#[test]
+fn it_follows_the_messages_about_the_cover() {
+    let mut turnover = Turnover::default();
+    turnover.follow(CoverUpdate::Show(1, 1, &[7]), usable);
+    assert_eq!(turnover.sides(), [None, Some(&7)]);
+    turnover.follow(CoverUpdate::Unchanged, usable);
+    assert!(!turnover.moving());
+    turnover.follow(CoverUpdate::Clear, usable);
+    assert!(turnover.moving());
+    assert_eq!(turnover.sides(), [Some(&7), None]);
+    turnover.follow(CoverUpdate::Show(1, 1, &[8]), usable);
+    turnover.settle();
+    assert_eq!(turnover.sides(), [None, Some(&8)]);
+}
+
+/// 用不了的封面当没来过:挂着的那张不散。
+#[test]
+fn an_unusable_cover_changes_nothing() {
+    let mut turnover = Turnover::default();
+    turnover.follow(CoverUpdate::Show(1, 1, &[7]), usable);
+    turnover.follow(CoverUpdate::Show(1, 1, &[0]), usable);
+    assert_eq!(turnover.sides(), [None, Some(&7)]);
+    assert!(!turnover.moving());
+}

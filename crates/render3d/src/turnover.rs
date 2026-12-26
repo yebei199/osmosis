@@ -1,7 +1,9 @@
-//! 换封面:旧的整片打散、退回中性色,悬着等新的;新的到了再拼回去(docs/adr/0047 规则 5)。
+//! 化字与声音地形的换封面:旧的整片打散、退回中性色,悬着等新的;新的到了再拼回去(docs/adr/0047 规则 5)。
 //! 不碰 GPU,`T` 是一张封面的贴图。
 
 use std::f32::consts::FRAC_PI_2;
+
+use crate::seam::CoverUpdate;
 
 /// 打散、拼回各要多久,秒。
 const HALF_SECS: f32 = 0.95;
@@ -41,8 +43,27 @@ impl<T> Default for Turnover<T> {
 }
 
 impl<T> Turnover<T> {
+    /// 照界面的消息换。`make` 把宽高与像素变成贴图;用不了的封面是 `None`,当没来过。
+    pub(crate) fn follow(
+        &mut self,
+        cover: CoverUpdate<'_>,
+        make: impl FnOnce((u32, u32), &[u8]) -> Option<T>,
+    ) {
+        match cover {
+            CoverUpdate::Unchanged => {}
+            CoverUpdate::Clear => self.clear(),
+            CoverUpdate::Show(width, height, rgba) => {
+                if let Some(next) =
+                    make((width, height), rgba)
+                {
+                    self.show(next);
+                }
+            }
+        }
+    }
+
     /// 换歌了,封面还没到。本来就没有封面的,没有东西可打散。
-    pub(crate) fn clear(&mut self) {
+    fn clear(&mut self) {
         self.next = None;
         let from = match self.phase {
             Phase::Settled if self.now.is_some() => 0.0,
@@ -55,7 +76,7 @@ impl<T> Turnover<T> {
     }
 
     /// 封面到了。第一张直接就位;正挂着一张时先把它打散。
-    pub(crate) fn show(&mut self, cover: T) {
+    fn show(&mut self, cover: T) {
         match self.phase {
             Phase::Settled if self.now.is_none() => {
                 self.now = Some(cover);

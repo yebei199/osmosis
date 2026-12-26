@@ -5,11 +5,12 @@ use bevy::math::{Rect, UVec2, Vec2, Vec4};
 use bevy::render::render_resource::ShaderType;
 
 use super::casting::{Clearing, GRID};
-use super::motion::Motion;
 use super::script::{FLY, LAG, SPAN};
-use super::turnover::Turnover;
 use super::type_setting::TypeSpec;
+use crate::curve::smoothstep;
+use crate::motion::Motion;
 use crate::seam::{WordStage, WordsFrame, drawable_side};
+use crate::turnover::Turnover;
 
 /// 字背后那片的边缘参差多少,单位是封面边长。
 const RAGGED: f32 = 0.17;
@@ -125,7 +126,8 @@ impl Uniforms {
         self.presence = room.presence;
         self.since = since;
         self.hush = before
-            + (after - before) * smooth(0.0, 1.2, since);
+            + (after - before)
+                * smoothstep(0.0, 1.2, since);
         self.band = now
             .or(was)
             .map_or(0.0, |sheet| room.band(sheet));
@@ -252,13 +254,13 @@ impl Show {
         Self {
             along: (since - FLY * 0.82) / SPAN,
             words: 1.0,
-            gloss: 0.8 * smooth(0.9, 1.7, since),
+            gloss: 0.8 * smoothstep(0.9, 1.7, since),
         }
     }
 
     /// 粒子一动身,实字与译文就一起淡掉。
     fn leaving(since: f32) -> Self {
-        let left = 1.0 - smooth(0.0, 0.2, since);
+        let left = 1.0 - smoothstep(0.0, 0.2, since);
         Self {
             along: 2.0,
             words: left,
@@ -268,7 +270,7 @@ impl Show {
 
     /// 字收起来的路上,实字先淡掉,粒子才好散开。
     fn faded(self, presence: f32) -> Vec4 {
-        let clear = smooth(0.6, 1.0, presence);
+        let clear = smoothstep(0.6, 1.0, presence);
         Vec4::new(
             self.along,
             self.words * clear,
@@ -276,11 +278,6 @@ impl Show {
             0.0,
         )
     }
-}
-
-fn smooth(from: f32, to: f32, x: f32) -> f32 {
-    let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 #[cfg(test)]

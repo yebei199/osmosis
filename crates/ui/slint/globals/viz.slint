@@ -24,11 +24,11 @@ export global Viz {
     // 无 GPU 的端恒为空图,退回 cover-blur。
     in property <image> flow;
 
-    // 播放页的效果:0 化字(默认)、1 封面实物。编号与 apps/viz_seam.rs 的分派、
+    // 播放页的效果:0 化字(默认)、1 封面实物、2 声音地形。编号与 apps/viz_seam.rs 的分派、
     // crates/ui/src/viz/effect.rs 的落盘映射手工对齐 —— 三处按下标说话,加档时一起动。
     // 启动时由 Rust 从设置文件恢复;菜单里点一档就直接改它,下一帧生效(docs/adr/0041)。
     in-out property <int> viz-effect: 0;
-    out property <[string]> viz-effect-names: ["化字", "封面实物"];
+    out property <[string]> viz-effect-names: ["化字", "封面实物", "声音地形"];
     // 封面此刻该摆在哪。换版式时它连着变,渲染循环每帧照着移镜头。唯一写者是 playpage.slint。
     in-out property <CoverPlacement> placement: { x: 0.5, y: 0.5, side: 0.4 };
     // 化字的字摆在哪、多大、显几成。唯一写者同上。

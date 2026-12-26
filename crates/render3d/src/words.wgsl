@@ -92,13 +92,6 @@ fn ripple(r: f32) -> f32 {
     return height;
 }
 
-fn turned(p: vec3<f32>) -> vec3<f32> {
-    let c = cos(words.turn);
-    let s = sin(words.turn);
-    let q = vec3<f32>(c.x * p.x + s.x * p.z, p.y, c.x * p.z - s.x * p.x);
-    return vec3<f32>(q.x, c.y * q.y - s.y * q.z, s.y * q.y + c.y * q.z);
-}
-
 // 两张封面在 `uv` 处的颜色,按 `part` 混起来,取第 `level` 级的糊度。
 fn printed(uv: vec2<f32>, level: f32, part: f32) -> vec3<f32> {
     return mix(
@@ -166,7 +159,7 @@ fn grain_vertex(
     let outward = vec3<f32>(at / max(r, 0.3), 0.3);
     home += loose * age * (outward * (0.1 + 0.5 * other) + stream(home * 1.3) * (0.1 + 0.22 * age));
     let fade = mix(1.0, (1.0 - age) * (1.0 - age) * 0.85 * smoothstep(0.0, 0.08, age), loose);
-    home = turned(home);
+    home = leaned(home, words.turn);
 
     // 从上一处飞到下一处,两头都可以是封面。
     let was_word = was.z * words.presence;

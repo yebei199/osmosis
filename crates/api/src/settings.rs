@@ -62,6 +62,8 @@ pub enum PlayEffect {
     Words,
     /// 封面实物:一块印着封面的薄封套。
     Object,
+    /// 声音地形:频谱铺成的山脉,封面是地平线上的太阳。
+    Terrain,
 }
 
 /// 动效停止时间的默认值,单位分钟(用户 2026-12-26 定)。
@@ -373,6 +375,7 @@ mod tests {
         for (effect, name) in [
             (PlayEffect::Words, "words"),
             (PlayEffect::Object, "object"),
+            (PlayEffect::Terrain, "terrain"),
         ] {
             let settings = Settings {
                 play_effect: effect,

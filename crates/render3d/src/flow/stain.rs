@@ -9,6 +9,8 @@ use std::f32::consts::{PI, TAU};
 
 use bevy::color::{Oklaba, Srgba};
 
+use crate::curve::smoothstep;
+
 /// 明度下限、上限,浓色可以比上限再亮多少。
 /// 字是白的,压在上面。
 pub(crate) const MIN_LIGHTNESS: f32 = 0.135;
@@ -346,12 +348,6 @@ fn brightest(chroma: f32) -> f32 {
 
 fn polar(l: f32, hue: f32, chroma: f32) -> Oklaba {
     Oklaba::lab(l, hue.cos() * chroma, hue.sin() * chroma)
-}
-
-fn smoothstep(from: f32, to: f32, x: f32) -> f32 {
-    let t = ((x - from) / (to - from).max(1e-6))
-        .clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 #[cfg(test)]

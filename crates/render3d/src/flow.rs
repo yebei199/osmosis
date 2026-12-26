@@ -8,7 +8,7 @@
 //! 窗口尺寸跑。画面要变的东西都没变时一趟也不画。
 
 mod current;
-mod stain;
+pub(crate) mod stain;
 
 use bevy::color::ColorToComponents;
 use bevy::math::{Vec2, Vec4};
@@ -250,8 +250,7 @@ impl Flow {
         height: u32,
         rgba: &[u8],
     ) -> Option<Side> {
-        let limit = self.limit();
-        if width > limit || height > limit {
+        if width.max(height) > self.gpu.limit() {
             return None;
         }
         let stain = Stain::read(width, height, rgba)?;
@@ -267,22 +266,20 @@ impl Flow {
         })
     }
 
-    fn limit(&self) -> u32 {
-        self.gpu.device.limits().max_texture_dimension_2d
-    }
-
     fn draw(
         &mut self,
         width: u32,
         height: u32,
     ) -> slint::Image {
-        let limit = self.limit();
-        let size = (width.min(limit), height.min(limit));
-        Canvas::fit(&mut self.canvas, &self.gpu, size);
-        let Some(canvas) = &self.canvas else {
+        let Some(canvas) = Canvas::fit(
+            &mut self.canvas,
+            &self.gpu,
+            (width, height),
+        ) else {
             self.shown = None;
             return slint::Image::default();
         };
+        let size = canvas.size;
 
         let pose = Drawn {
             covers: self.covers,
@@ -295,7 +292,7 @@ impl Flow {
             .drawn
             .is_none_or(|drawn| drawn.outdated_by(&pose));
         if !repaint && self.shown == Some(size) {
-            return canvas.image.clone();
+            return canvas.image;
         }
 
         self.write(&pose, size);
@@ -327,7 +324,7 @@ impl Flow {
         ));
         self.program.run(&passes);
         self.shown = Some(size);
-        canvas.image.clone()
+        canvas.image
     }
 
     fn write(&self, pose: &Drawn, size: (u32, u32)) {

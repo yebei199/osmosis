@@ -1,4 +1,4 @@
-// 各份着色器(press.wgsl、flow.wgsl、words.wgsl)共用的部分,编译前拼在它们前面(canvas.rs)。
+// 各份着色器(press.wgsl、flow.wgsl、words.wgsl、terrain.wgsl)共用的部分,编译前拼在它们前面(canvas.rs)。
 // 0 号绑定是各自的 uniform。
 
 fn to_linear(c: vec3<f32>) -> vec3<f32> {
@@ -27,6 +27,14 @@ fn grain(p: vec2<f32>) -> f32 {
 @group(0) @binding(1) var first: texture_2d<f32>;
 @group(0) @binding(2) var second: texture_2d<f32>;
 @group(0) @binding(3) var smooth_sampler: sampler;
+
+// 先绕竖轴转 `turn.x`,再绕横轴转 `turn.y`,弧度。
+fn leaned(p: vec3<f32>, turn: vec2<f32>) -> vec3<f32> {
+    let c = cos(turn);
+    let s = sin(turn);
+    let q = vec3<f32>(c.x * p.x + s.x * p.z, p.y, c.x * p.z - s.x * p.x);
+    return vec3<f32>(q.x, c.y * q.y - s.y * q.z, s.y * q.y + c.y * q.z);
+}
 
 // 盖住整块画布的一个大三角。
 fn corner(i: u32) -> vec2<f32> {

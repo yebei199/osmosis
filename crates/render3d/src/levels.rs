@@ -1,7 +1,7 @@
 //! 频谱行按低、中、高拆成三段电平。海报、流动背景、化字与封面实物都从这里听音乐。
 
 /// 频谱行的长度:载荷里排在最前面的这么多字节。
-const SPECTRUM: usize = 512;
+pub(crate) const SPECTRUM: usize = 512;
 
 /// 三段电平,各自归一到 0..=1。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

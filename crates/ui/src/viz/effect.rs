@@ -1,4 +1,4 @@
-//! 播放页效果的选择:化字(默认)或封面实物。
+//! 播放页效果的选择:化字(默认)、封面实物、声音地形。
 //!
 //! 选择在界面上即时生效 —— `.slint` 点下去就改 `Viz.viz-effect`,渲染循环下一帧把它
 //! 交给 render3d —— 这里只管「记住」:启动时从 `api::settings` 恢复,选了就落盘。
@@ -34,6 +34,7 @@ fn index_of(effect: PlayEffect) -> i32 {
     match effect {
         PlayEffect::Words => WORDS,
         PlayEffect::Object => 1,
+        PlayEffect::Terrain => 2,
     }
 }
 
@@ -41,6 +42,7 @@ fn index_of(effect: PlayEffect) -> i32 {
 fn effect_at(index: i32) -> PlayEffect {
     match index {
         1 => PlayEffect::Object,
+        2 => PlayEffect::Terrain,
         _ => PlayEffect::Words,
     }
 }
@@ -52,9 +54,11 @@ mod tests {
     /// 两个方向互为反函数 —— 存进去的是哪一档,读出来就落在哪一档上。
     #[test]
     fn every_effect_round_trips_through_its_index() {
-        for effect in
-            [PlayEffect::Words, PlayEffect::Object]
-        {
+        for effect in [
+            PlayEffect::Words,
+            PlayEffect::Object,
+            PlayEffect::Terrain,
+        ] {
             assert_eq!(effect_at(index_of(effect)), effect);
         }
     }
@@ -68,7 +72,7 @@ mod tests {
     /// 越界的编号落默认,不存一个不存在的效果。
     #[test]
     fn an_out_of_range_index_saves_the_default() {
-        for index in [-1, 2, 99] {
+        for index in [-1, 3, 99] {
             assert_eq!(effect_at(index), PlayEffect::Words);
         }
     }
