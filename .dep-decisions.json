@@ -11,6 +11,12 @@
     "reason": "RustCrypto 新一代,改动小",
     "date": "2026-11-13"
   },
+  "rust:async-io": {
+    "version": "2.7.0",
+    "verdict": "upgrade",
+    "reason": "只提高 MSRV，仓库用 nightly",
+    "date": "2026-12-26"
+  },
   "rust:bevy": {
     "version": "0.20.1",
     "verdict": "decline",
@@ -60,10 +66,10 @@
     "date": "2026-12-16"
   },
   "rust:libc": {
-    "version": "0.2.191",
+    "version": "0.2.192",
     "verdict": "upgrade",
-    "reason": "兼容升级;tokio 顺带修 unsound 公告",
-    "date": "2026-11-13"
+    "reason": "只补平台常量",
+    "date": "2026-12-26"
   },
   "rust:log": {
     "version": "0.4.35",
@@ -138,10 +144,10 @@
     "date": "2026-12-16"
   },
   "rust:tokio": {
-    "version": "1.54.2",
+    "version": "1.55.0",
     "verdict": "upgrade",
-    "reason": "v0.3.6 按用户决定升级",
-    "date": "2026-12-16"
+    "reason": "修读写与进程回收的小问题，没用 full 特性，parking_lot 改动不影响",
+    "date": "2026-12-26"
   },
   "rust:tokio-tungstenite": {
     "version": "0.30.0",
@@ -198,10 +204,10 @@
     "date": "2026-11-13"
   },
   "rust:zbus": {
-    "version": "6.6.0",
+    "version": "6.9.0",
     "verdict": "upgrade",
-    "reason": "v0.3.6 按用户决定升级",
-    "date": "2026-12-16"
+    "reason": "修了别的程序用未知头字段切断总线连接的安全问题；6.8 的不兼容只涉及没用到的 hand-over",
+    "date": "2026-12-26"
   },
   "vuln:RUSTSEC-2026-0592": {
     "verdict": "fix",
