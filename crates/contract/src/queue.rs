@@ -154,6 +154,9 @@ pub struct QueueOperationOutcomeDto {
     pub reason: Option<String>,
 }
 
+/// 随机默认开着(用户 2026-12-26 定)。设备上没存过选择、组里还没放过歌时用它。
+pub const SHUFFLE_BY_DEFAULT: bool = true;
+
 /// 第三层:播放端最近确认的执行状态。**是一份报告,不是实时真相。**
 #[derive(
     Debug, Clone, PartialEq, Serialize, Deserialize,

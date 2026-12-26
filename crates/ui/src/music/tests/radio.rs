@@ -158,9 +158,11 @@ fn a_stalled_radio_gives_up_after_its_tries() {
 #[test]
 fn a_queue_that_is_not_the_radios_does_not_stall() {
     let (ui, deck) = radio_on_its_last_track();
-    deck.queue
-        .borrow_mut()
-        .replace(vec![track_with_id("b")], 0);
+    deck.queue.borrow_mut().replace(
+        vec![track_with_id("b")],
+        0,
+        0,
+    );
 
     after_advance(&ui, &deck, false);
 
@@ -213,9 +215,11 @@ fn the_first_look_at_the_radio_says_it_is_loading() {
 fn opening_radio_keeps_a_paused_queue() {
     let (ui, deck) = deck_window();
     ui.global::<Shell>().set_destination(4);
-    deck.queue
-        .borrow_mut()
-        .replace(vec![track_with_id("a")], 0);
+    deck.queue.borrow_mut().replace(
+        vec![track_with_id("a")],
+        0,
+        0,
+    );
     ui.global::<Player>().set_is_playing(false);
 
     assert!(!radio::starts_fresh(&ui, &deck));

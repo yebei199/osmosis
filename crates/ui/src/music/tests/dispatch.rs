@@ -17,15 +17,20 @@ use crate::Player;
 /// `deck_window` 只造一副 `Deck`,不接回调 —— 邻居那些测试一律直接调内部
 /// 函数,所以从来不需要。而这一组要测的恰恰是**用户按下去**那条路:
 /// 两道闸从前就写在回调入口上,绕过入口去调内部函数,测的就不是同一件事。
-fn wire_transport(ui: &MainWindow, deck: &Deck) {
+pub(super) fn wire_transport(ui: &MainWindow, deck: &Deck) {
     bind_play(ui, deck);
     bind_controls(ui, deck);
+    // 这里验的是派发,按原序说得清楚;随机另有测试(见 `shuffle`)
+    deck.queue.borrow_mut().unshuffle();
     bind_volume(ui, deck);
     bind_seek(ui, deck);
 }
 
 /// 一批歌摆进「界面上那个列表」,也就是点歌时的批次来源。
-fn batch_of(deck: &Deck, ids: &[&str]) -> Vec<TrackDto> {
+pub(super) fn batch_of(
+    deck: &Deck,
+    ids: &[&str],
+) -> Vec<TrackDto> {
     let batch: Vec<TrackDto> =
         ids.iter().map(|id| track_with_id(id)).collect();
     *deck.tracks.borrow_mut() = batch.clone();
@@ -233,7 +238,7 @@ fn next_track_advances_the_local_queue() {
     let (ui, deck) = deck_window();
     wire_transport(&ui, &deck);
     let batch = batch_of(&deck, &["a", "b"]);
-    deck.queue.borrow_mut().replace(batch, 0);
+    deck.queue.borrow_mut().replace(batch, 0, 0);
 
     ui.global::<Player>().invoke_next_track();
 
@@ -300,7 +305,7 @@ fn tapped_before(deck: &Deck, id: &str) {
         .iter()
         .position(|track| track.id == id)
         .expect("点的那首在这一批里");
-    deck.queue.borrow_mut().replace(batch, index);
+    deck.queue.borrow_mut().replace(batch, index, 0);
 }
 
 /// 还在加载的那一首再点一下:经回调入口走到去重那道闸,被挡下 —— 不发布、
@@ -479,7 +484,7 @@ fn local_toggle_pauses_and_resumes_the_existing_source() {
         || {
             let (ui, deck) = healthy_deck_window();
             let batch = batch_of(&deck, &["a", "b"]);
-            deck.queue.borrow_mut().replace(batch, 1);
+            deck.queue.borrow_mut().replace(batch, 1, 0);
             deck.execution.adopt(41, 7, vec![101, 102]);
             let player = deck
                 .player
@@ -533,9 +538,11 @@ fn local_replay_keeps_identity_and_stamps_one_checkpoint() {
         || {
             let (ui, deck) = healthy_deck_window();
             let batch = batch_of(&deck, &["a", "b"]);
-            deck.queue
-                .borrow_mut()
-                .replace(batch.clone(), 1);
+            deck.queue.borrow_mut().replace(
+                batch.clone(),
+                1,
+                0,
+            );
             deck.execution.adopt(41, 7, vec![101, 102]);
             let player = deck
                 .player
@@ -594,7 +601,7 @@ fn local_replay_without_identity_still_starts_the_current_track()
         || {
             let (ui, deck) = healthy_deck_window();
             let batch = batch_of(&deck, &["a", "b"]);
-            deck.queue.borrow_mut().replace(batch, 1);
+            deck.queue.borrow_mut().replace(batch, 1, 0);
             let before = deck.execution.stamp().1;
 
             ui.global::<Player>().invoke_toggle_play();
@@ -667,7 +674,7 @@ fn local_pick_in_the_synced_batch_stamps_without_republishing()
     let (ui, deck) = deck_window();
     wire_transport(&ui, &deck);
     let batch = batch_of(&deck, &["a", "b"]);
-    deck.queue.borrow_mut().replace(batch.clone(), 0);
+    deck.queue.borrow_mut().replace(batch.clone(), 0, 0);
     deck.execution.adopt(41, 7, vec![101, 102]);
     let before = deck.execution.stamp().1;
 
@@ -692,7 +699,7 @@ fn local_previous_returns_to_the_previous_queue_entry() {
     let (ui, deck) = deck_window();
     wire_transport(&ui, &deck);
     let batch = batch_of(&deck, &["a", "b"]);
-    deck.queue.borrow_mut().replace(batch, 1);
+    deck.queue.borrow_mut().replace(batch, 1, 0);
 
     ui.global::<Player>().invoke_prev_track();
 
@@ -810,7 +817,7 @@ fn next_past_the_last_track_stops_the_sound() {
         || {
             let (ui, deck) = healthy_deck_window();
             let batch = batch_of(&deck, &["a", "b"]);
-            deck.queue.borrow_mut().replace(batch, 1);
+            deck.queue.borrow_mut().replace(batch, 1, 0);
             let player = deck
                 .player
                 .as_ref()

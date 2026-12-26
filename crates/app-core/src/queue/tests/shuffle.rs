@@ -41,18 +41,38 @@ fn a_single_track_batch_is_still_marked_shuffled() {
     );
 }
 
-/// 换一批把随机清掉:新批的次序是原序,调用方要重新洗。
+/// 随机跟人不跟批:开着换批,点中的那首先放,其余全部打乱 ——
+/// 批里排在它前面的也算还没放过,一轮里每首恰好一次。
 #[test]
-fn replacing_the_batch_clears_the_flag() {
-    let mut queue = Queue::new(batch(4), 0);
-    queue.shuffle(42);
+fn a_new_batch_is_shuffled_around_the_picked_track() {
+    let mut queue = Queue::default();
+    queue.shuffle(0);
 
-    queue.replace(batch(4), 0);
+    queue.replace(batch(20), 7, 42);
 
-    assert!(
-        !queue.is_shuffled(),
-        "新批还没洗过 —— 说它是随机的就是撒谎"
-    );
+    assert!(queue.is_shuffled());
+    let mut heard = vec![id_of(&queue).expect("有歌")];
+    while let Some(track) = queue.next(0) {
+        heard.push(track.id.clone());
+    }
+    assert_eq!(heard[0], "7");
+    assert_ne!(heard[1], "8", "其余该是打乱的");
+    heard.sort_by_key(|id| id.parse::<u32>().ok());
+    let all: Vec<String> =
+        (0..20).map(|id| id.to_string()).collect();
+    assert_eq!(heard, all);
+}
+
+/// 关着换批照原序,从点中的那首往下。
+#[test]
+fn a_new_batch_keeps_its_order_when_shuffle_is_off() {
+    let mut queue = Queue::new(batch(3), 0);
+
+    queue.replace(batch(5), 2, 42);
+
+    assert!(!queue.is_shuffled());
+    assert_eq!(queue.order(), &[0, 1, 2, 3, 4]);
+    assert_eq!(id_of(&queue), Some("2".to_owned()));
 }
 
 /// 洗牌是**排列**:每首恰好出现一次,谁也不缺、谁也不重。

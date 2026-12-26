@@ -146,11 +146,19 @@ pub(in crate::music) fn apply(
         resume.index + 1,
         resume.position
     );
-    deck.queue
-        .borrow_mut()
-        .replace(resume.tracks, resume.index);
-    if let Some(order) = resume.order {
-        deck.queue.borrow_mut().restore_order(order, true);
+    {
+        let mut queue = deck.queue.borrow_mut();
+        queue.replace(
+            resume.tracks,
+            resume.index,
+            shuffle_seed(),
+        );
+        // 开没开听这台设备记着的;上次洗好的次序只在开着时接着用。
+        if let Some(order) = resume.order
+            && queue.is_shuffled()
+        {
+            queue.restore_order(order, true);
+        }
     }
     deck.execution.adopt(
         queue_id,

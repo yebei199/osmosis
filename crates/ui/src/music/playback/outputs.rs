@@ -182,6 +182,7 @@ fn local_seed(
             player.position().as_millis() as u64
         }),
         playing: player.is_some_and(is_sounding),
+        shuffled: deck.queue.borrow().is_shuffled(),
         play_event_id: deck
             .current_play
             .borrow()

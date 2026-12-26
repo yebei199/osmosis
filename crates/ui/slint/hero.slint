@@ -152,9 +152,13 @@ export component PageHero inherits Rectangle {
     in property <bool> renaming: false;
     // 展开时多高,由页面按窗口高给。
     in property <length> full-height: 300px;
+    // 随机开没开:主键照现在这样放,副键换成另一种放。
+    in property <bool> shuffle-on: false;
+    property <string> play-text: root.shuffle-on ? "随机播放" : "播放";
+    property <string> other-text: root.shuffle-on ? "顺序播放" : "随机播放";
     callback back();
-    callback play();
-    callback shuffle();
+    // 参数是要不要随机。
+    callback play(bool);
     callback renamed(string);
 
     property <length> pad: root.compact ? 18px : root.full-height < 300px ? 24px : 32px;
@@ -469,15 +473,15 @@ export component PageHero inherits Rectangle {
         spacing: Space.sm;
         if root.playable: play-all := HeroButton {
             primary: true;
-            icon: Icons.play-fill;
-            text: "播放";
-            clicked => { root.play(); }
+            icon: root.shuffle-on ? Icons.shuffle : Icons.play-fill;
+            text: root.play-text;
+            clicked => { root.play(root.shuffle-on); }
         }
-        if root.playable && !root.compact: shuffle-all := HeroButton {
-            icon: Icons.shuffle;
-            text: root.buttons-w < 360px ? "" : "随机播放";
-            label: "随机播放";
-            clicked => { root.shuffle(); }
+        if root.playable && !root.compact: play-other := HeroButton {
+            icon: root.shuffle-on ? Icons.play-fill : Icons.shuffle;
+            text: root.buttons-w < 360px ? "" : root.other-text;
+            label: root.other-text;
+            clicked => { root.play(!root.shuffle-on); }
         }
         @children
     }
@@ -525,9 +529,9 @@ export component PageHero inherits Rectangle {
             alignment: center;
             fold-play := HeroIconButton {
                 primary: true;
-                icon: Icons.play-fill;
-                label: "播放";
-                clicked => { root.play(); }
+                icon: root.shuffle-on ? Icons.shuffle : Icons.play-fill;
+                label: root.play-text;
+                clicked => { root.play(root.shuffle-on); }
             }
         }
         // 窄版式里播放组胶囊浮在页面右上角,正压着这一条的右端(app.slint):让出它那一块。

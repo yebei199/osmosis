@@ -22,14 +22,13 @@ fn set_loop_mode_round_trips() {
     assert_eq!(queue.loop_mode(), LoopMode::All);
 }
 
-/// 换一批保留循环模式:随机是批的属性(换批清掉),循环是用户意图,
-/// 跟人不跟批。
+/// 换一批保留循环模式:它是用户意图,跟人不跟批。
 #[test]
 fn replacing_the_batch_keeps_the_loop_mode() {
     let mut queue = Queue::new(batch(3), 0);
     queue.set_loop_mode(LoopMode::All);
 
-    queue.replace(batch(5), 0);
+    queue.replace(batch(5), 0, 0);
 
     assert_eq!(queue.loop_mode(), LoopMode::All);
 }

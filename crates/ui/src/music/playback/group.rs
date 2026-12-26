@@ -350,7 +350,39 @@ fn start_entry(
     play_current(ui, deck);
 }
 
-/// 取状态那一版的执行副本。正在放的那一条若也在新副本里,停在它上面,不打断。
+/// 手上的队列换成组里这一版。正在放的那一条若也在新副本里,停在它上面,不打断。
+/// 随机的开关是这台设备自己的,离组以后还要用,留着。
+pub(in crate::music) fn adopt_copy(
+    deck: &Deck,
+    queue_id: i64,
+    revision: i64,
+    entries: Vec<api::QueueEntryDto>,
+) {
+    let playing = deck
+        .execution
+        .entry_at(deck.queue.borrow().index());
+    let entry_ids: Vec<i64> = entries
+        .iter()
+        .map(|entry| entry.entry_id)
+        .collect();
+    let index = playing
+        .and_then(|id| {
+            entry_ids.iter().position(|entry| *entry == id)
+        })
+        .unwrap_or(0);
+    let tracks = entries
+        .into_iter()
+        .map(|entry| entry.track)
+        .collect();
+    deck.queue.borrow_mut().replace(
+        tracks,
+        index,
+        shuffle_seed(),
+    );
+    deck.execution.adopt(queue_id, revision, entry_ids);
+}
+
+/// 取状态那一版的执行副本。
 fn fetch_copy(
     ui: &MainWindow,
     deck: &Deck,
@@ -367,44 +399,40 @@ fn fetch_copy(
     let deck = deck.clone();
     let weak = ui.as_weak();
     let _ = slint::spawn_local(async move {
-        let fetched =
-            api::fetch_queue(queue_id, revision).await;
-        deck.alignment.inner.borrow_mut().fetching = None;
-        let entries = match fetched {
-            Ok(entries) => entries,
-            Err(error) => {
-                deck.alignment.inner.borrow_mut().fault =
-                    Some(crate::sync::group::describe_copy_fault(
-                        &error.to_string(),
-                    ));
-                return;
-            }
-        };
-        let playing = deck
-            .execution
-            .entry_at(deck.queue.borrow().index());
-        let entry_ids: Vec<i64> = entries
-            .iter()
-            .map(|entry| entry.entry_id)
-            .collect();
-        let index = playing
-            .and_then(|id| {
-                entry_ids
-                    .iter()
-                    .position(|entry| *entry == id)
-            })
-            .unwrap_or(0);
-        let tracks = entries
-            .into_iter()
-            .map(|entry| entry.track)
-            .collect();
-        deck.queue.borrow_mut().replace(tracks, index);
-        deck.execution.adopt(queue_id, revision, entry_ids);
-        deck.alignment.inner.borrow_mut().entry = None;
+        let fetched = api::fetch_queue(queue_id, revision)
+            .await
+            .map_err(|error| error.to_string());
         if let Some(ui) = weak.upgrade() {
-            align(&ui, &deck);
+            settle_copy(
+                &ui, &deck, queue_id, revision, fetched,
+            );
         }
     });
+}
+
+/// 副本取回来了:装上并照状态对齐;没取到就记下原因,由状态行去说。
+fn settle_copy(
+    ui: &MainWindow,
+    deck: &Deck,
+    queue_id: i64,
+    revision: i64,
+    fetched: Result<Vec<api::QueueEntryDto>, String>,
+) {
+    deck.alignment.inner.borrow_mut().fetching = None;
+    match fetched {
+        Ok(entries) => {
+            adopt_copy(deck, queue_id, revision, entries);
+            deck.alignment.inner.borrow_mut().entry = None;
+            align(ui, deck);
+        }
+        Err(error) => {
+            deck.alignment.inner.borrow_mut().fault = Some(
+                crate::sync::group::describe_copy_fault(
+                    &error,
+                ),
+            );
+        }
+    }
 }
 
 /// 系统说本机丢了 / 拿回了音频焦点(安卓的 `onAudioFocusChange`)。

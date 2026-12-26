@@ -172,7 +172,7 @@ fn replacing_the_batch_resets_the_queue() {
 
     let new_batch: Vec<TrackDto> =
         (10..13).map(track).collect();
-    queue.replace(new_batch, 1);
+    queue.replace(new_batch, 1, 0);
 
     assert_eq!(id_of(&queue), Some("11".to_owned()));
     assert_eq!(
@@ -207,7 +207,7 @@ fn replacing_the_batch_resets_the_round() {
     queue.next(1);
     queue.next(1);
 
-    queue.replace(vec![track(3)], 0);
+    queue.replace(vec![track(3)], 0, 0);
 
     assert_eq!(queue.round(), 0);
 }
@@ -226,7 +226,7 @@ fn the_play_order_is_readable_and_starts_as_the_batch_order()
 
 /// 从队列页点一行:跳过去,而**排列一动不动**。
 ///
-/// 走 `replace` 的话会把随机清掉再重洗,于是点一行顺带换掉了播放次序 ——
+/// 走 `replace` 的话会重洗,于是点一行顺带换掉了播放次序 ——
 /// 用户点的是「放这一首」,不是「重洗一次」。
 #[test]
 fn jumping_keeps_the_shuffled_order() {
@@ -280,7 +280,7 @@ fn only_replacing_starts_a_new_batch() {
         "同一批里挪动不算换批"
     );
 
-    queue.replace(batch(3), 0);
+    queue.replace(batch(3), 0, 0);
     assert_ne!(
         queue.batch(),
         first,
@@ -397,7 +397,7 @@ fn nothing_blocked_behaves_like_plain_advance() {
 #[test]
 fn retaining_tracks_keeps_batch_current_and_play_order() {
     let mut queue = Queue::new(batch(4), 2);
-    queue.replace(batch(4), 2);
+    queue.replace(batch(4), 2, 0);
     queue.set_loop_mode(LoopMode::All);
     assert!(queue.restore_order(vec![3, 2, 0, 1], true));
     let original_batch = queue.batch();

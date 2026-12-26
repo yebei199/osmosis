@@ -587,13 +587,11 @@ pub(in crate::music) fn play_batch(
 ) {
     // 只动队列,不动浏览视图:眼前那页列表是用户在看的来源,不是队列的镜子
     // (#137 ④)。
-    // replace 把随机清掉(新批还没洗过),开着的话补洗一次把它立回去。
-    // 开没开问队列自己,不回读界面上那个开关 —— 开关是它的投影。
-    let shuffled = deck.queue.borrow().is_shuffled();
-    deck.queue.borrow_mut().replace(tracks, index);
-    if shuffled {
-        deck.queue.borrow_mut().shuffle(shuffle_seed());
-    }
+    deck.queue.borrow_mut().replace(
+        tracks,
+        index,
+        shuffle_seed(),
+    );
     play_current(ui, deck);
     push_media(ui, deck);
 }

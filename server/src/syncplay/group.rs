@@ -141,30 +141,11 @@ pub async fn apply(
             };
             group.set_outputs(device, outputs);
             if let (None, Some(seed)) = (&group.now, seed) {
-                entries = queue::lock_whole(
-                    &mut tx,
-                    account,
-                    seed.queue_id,
-                    seed.revision,
+                entries = carry_on(
+                    &mut tx, account, device, &mut group,
+                    &seed, at,
                 )
                 .await?;
-                let list = blocked_playlist(
-                    &mut tx, account, &entries,
-                )
-                .await?;
-                group
-                    .seed(
-                        (seed.queue_id, seed.revision),
-                        &list,
-                        seed.entry_id,
-                        (
-                            seed.position_ms * 1_000,
-                            seed.playing,
-                        ),
-                        at,
-                        seed.play_event_id,
-                    )
-                    .map_err(refused)?;
             }
         }
         Intent::Leave => group.leave(device),
@@ -236,6 +217,42 @@ pub async fn apply(
     )
     .await;
     Ok(state)
+}
+
+/// 组从发起那台本机正在放的那一份接着放,随机照它的开关。交回那一版的条目。
+async fn carry_on(
+    tx: &mut queue::Tx<'_>,
+    account: AccountId,
+    device: &str,
+    group: &mut Group,
+    seed: &contract::GroupSeedDto,
+    at: i64,
+) -> Result<Vec<Entry>, AppError> {
+    let queue = (seed.queue_id, seed.revision);
+    let entries =
+        queue::lock_whole(tx, account, queue.0, queue.1)
+            .await?;
+    let list =
+        blocked_playlist(tx, account, &entries).await?;
+    group
+        .seed(
+            queue,
+            &list,
+            seed.entry_id,
+            (seed.position_ms * 1_000, seed.playing),
+            at,
+            seed.play_event_id,
+        )
+        .and_then(|()| {
+            group.shuffle(
+                device,
+                &list,
+                seed.shuffled,
+                at as u64,
+            )
+        })
+        .map_err(refused)?;
+    Ok(entries)
 }
 
 pub async fn advance(

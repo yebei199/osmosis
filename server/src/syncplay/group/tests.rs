@@ -39,7 +39,29 @@ fn group() -> Group {
     group
         .jump("phone", (7, 1), &list(), 1, 0, 42)
         .expect("成员点歌该成");
+    // 多数规则与次序无关,按原序说得清楚;随机另有测试。
     group
+        .shuffle("phone", &list(), false, 0)
+        .expect("成员拨随机该成");
+    group
+}
+
+/// 组里头一次放歌就是随机的:点中的那首先放,其余都在。
+#[test]
+fn a_group_starts_out_shuffled() {
+    let mut group = Group::default();
+    group.set_outputs("pc", vec!["pc".to_owned()]);
+
+    group
+        .jump("pc", (7, 1), &list(), 2, 0, 42)
+        .expect("成员点歌该成");
+
+    let now = now(&group);
+    assert!(now.shuffled);
+    assert_eq!(now.order[0], 2);
+    let mut all = now.order.clone();
+    all.sort_unstable();
+    assert_eq!(all, vec![1, 2, 3]);
 }
 
 fn now(group: &Group) -> &Now {
@@ -992,6 +1014,7 @@ mod persistence {
                     entry_id: queue.entry_ids[0],
                     position_ms: 0,
                     playing: true,
+                    shuffled: false,
                     play_event_id: None,
                 }),
             },

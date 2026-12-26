@@ -136,6 +136,8 @@ pub struct Settings {
     /// 动态效果。关掉就是减弱动效:弹簧临界阻尼不回弹;
     /// 跟着设备走 —— 这是台性能与口味偏好,不是账号偏好。
     pub motion: bool,
+    /// 随机播放开不开。拨一次记一次,没拨过是 [`contract::SHUFFLE_BY_DEFAULT`]。
+    pub shuffle: bool,
     /// 播放页的效果。跟着设备走:手机上可能想要轻一点的那个,桌面上未必。
     pub viz_effect: VizEffect,
     /// 环境动效多久不碰就停。跟着设备走:手机上省电,桌面上可以一直动。
@@ -150,6 +152,7 @@ impl Default for Settings {
             volume: DEFAULT_VOLUME,
             theme: ThemeMode::Dark,
             motion: true,
+            shuffle: contract::SHUFFLE_BY_DEFAULT,
             viz_effect: VizEffect::Object,
             ambient_stop: AmbientStop::default(),
         }
@@ -169,6 +172,7 @@ struct RawSettings {
     theme: Option<ThemeMode>,
     motion: Option<bool>,
     aurora_buttons: Option<bool>,
+    shuffle: Option<bool>,
     /// 按字符串收,不直接收枚举:哪天删掉一个效果,老文件里那个名字不该让整份
     /// 设置解析失败、把音量一起冲回默认。认不得的名字落默认效果。
     viz_effect: Option<String>,
@@ -199,6 +203,9 @@ pub fn parse(raw: &str) -> Settings {
             .motion
             .or(raw.aurora_buttons)
             .unwrap_or(true),
+        shuffle: raw
+            .shuffle
+            .unwrap_or(contract::SHUFFLE_BY_DEFAULT),
         viz_effect: raw
             .viz_effect
             .and_then(|name| {
@@ -319,6 +326,17 @@ mod tests {
             (parsed.volume - 0.3).abs() < f32::EPSILON,
             "少一个字段不该把已经存好的音量一起冲掉"
         );
+    }
+
+    /// 随机拨过就记住,没拨过默认开(用户 2026-12-26 定)。
+    #[test]
+    fn shuffle_survives_and_defaults_on() {
+        let settings = Settings {
+            shuffle: false,
+            ..Settings::default()
+        };
+        assert!(!parse(&render(&settings)).shuffle);
+        assert!(parse(r#"{"volume":0.3}"#).shuffle);
     }
 
     /// 动态效果的开关存得住,老文件没有这个字段时默认开。

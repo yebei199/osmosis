@@ -41,14 +41,13 @@ pub struct Queue {
     previous: VecDeque<usize>,
     /// 已经放完，游标仍留在队尾供电台追加。回退先重放最后出声的那首。
     exhausted: bool,
-    /// 这一批洗过没有。
+    /// 随机开着没有。与循环一样是用户意图:换批([`Self::replace`])保留它。
     ///
     /// 真相住在这儿而不是界面上:接进系统媒体控件之后,拨开关的人可能在锁屏、
     /// 在桌面外壳、也可能在 app 自己的控制条上,而它们都只是这一位的投影。
     /// 存两份的话,总有一份会先变。
     shuffled: bool,
-    /// 循环模式。与 `shuffled` 不同,它是用户意图而不是批的属性:
-    /// 换批([`Self::replace`])保留它,跟人不跟批。
+    /// 循环模式。换批([`Self::replace`])保留它,跟人不跟批。
     loop_mode: LoopMode,
     /// 列表循环回卷过几次。
     ///
@@ -86,21 +85,26 @@ impl Queue {
         }
     }
 
-    /// 换一批:整个队列被替换,旧批与旧次序消失,**随机也跟着清掉**。
-    ///
-    /// 新批还没洗过,说它是随机的就是撒谎。开着随机换批的话,调用方在
-    /// `replace` 之后再补一次 [`Self::shuffle`] —— 那一下顺带把标志立回去。
+    /// 换一批:整个队列被替换,旧批与旧次序消失。随机与循环跟人不跟批,都保留;
+    /// 随机开着就当场洗第 `start` 首之后的那些,`seed` 只在这时用到。
     pub fn replace(
         &mut self,
         tracks: Vec<TrackDto>,
         start: usize,
+        seed: u64,
     ) {
-        // 循环模式跟人不跟批:它是用户意图,换批不该把它拨回去。
+        let shuffled = self.shuffled;
         let loop_mode = self.loop_mode;
         let batch = self.batch + 1;
         *self = Self::new(tracks, start);
         self.loop_mode = loop_mode;
         self.batch = batch;
+        if shuffled {
+            // 从头洗整批:点中的那首在前,批里排在它前面的也还没放过。
+            self.order.swap(0, self.cursor);
+            self.cursor = 0;
+            self.shuffle(seed);
+        }
     }
 
     /// 这是第几批。每次 [`Self::replace`] 加一;洗牌、跳转、推进都不动它。
@@ -416,15 +420,15 @@ impl Queue {
         self.cursor = current;
     }
 
-    /// 这一批洗过没有。界面上那个开关与系统媒体控件上的都读它。
+    /// 随机开着没有。界面上那个开关与系统媒体控件上的都读它。
     pub fn is_shuffled(&self) -> bool {
         self.shuffled
     }
 
     /// 跳到批里的第 `index` 首,**不动排列**。
     ///
-    /// 与 [`Self::replace`] 的区别正是这一句:`replace` 会重建整批、把随机
-    /// 清掉再重洗,于是从队列页点一行会顺带换掉播放次序 —— 用户点的是
+    /// 与 [`Self::replace`] 的区别正是这一句:`replace` 会重建整批、
+    /// 随机开着就重洗,于是从队列页点一行会顺带换掉播放次序 —— 用户点的是
     /// 「放这一首」,不是「重洗一次」。
     ///
     /// 找的是这一首在 `order` 里的位置,所以随机开着时也对得上。

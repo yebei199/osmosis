@@ -246,6 +246,39 @@ fn the_radio_card_leads_to_the_radio() {
     }
 }
 
+/// 主键照现在这样放,副键是另一种;字与做的事对得上。
+#[test]
+fn the_play_keys_say_which_order_they_use() {
+    let ui = liked_page(false, 1200.0);
+    crate::show_tracks(&ui, vec![crate::track_row("a")]);
+    let player = ui.global::<Player>();
+    let asked = std::rc::Rc::new(std::cell::RefCell::new(
+        Vec::new(),
+    ));
+    let seen = asked.clone();
+    player.on_play_all(move |shuffled| {
+        seen.borrow_mut().push(shuffled);
+    });
+    for (on, main, other) in [
+        (true, "随机播放", "顺序播放"),
+        (false, "播放", "随机播放"),
+    ] {
+        player.set_shuffle_on(on);
+        for (id, label) in [
+            ("PageHero::play-all", main),
+            ("PageHero::play-other", other),
+        ] {
+            let key = element(&ui, id);
+            assert_eq!(
+                key.accessible_label().as_deref(),
+                Some(label)
+            );
+            key.invoke_accessible_default_action();
+        }
+        assert_eq!(asked.take(), vec![on, !on]);
+    }
+}
+
 /// 翻到电台,数「加载新歌」喊了几次。
 fn radio_loads(
     ui: &MainWindow,

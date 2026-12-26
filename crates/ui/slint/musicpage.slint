@@ -328,8 +328,8 @@ export component MusicPage inherits VerticalLayout {
             back-shown: root.detail;
             back => { Library.close-playlist(); }
             playable: root.list-shown;
-            play => { Player.play-all(); }
-            shuffle => { Player.shuffle-all(); }
+            shuffle-on: Player.shuffle-on;
+            play(shuffled) => { Player.play-all(shuffled); }
             // 改名时标题就地变成输入框。另开一层对话框的话,
             // 那一层要盖住的正是「原来叫什么」。
             renaming: Library.renaming;

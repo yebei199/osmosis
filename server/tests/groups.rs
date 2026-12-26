@@ -139,6 +139,23 @@ fn tracks() -> Vec<TrackDto> {
     ["a", "b", "c"].into_iter().map(track).collect()
 }
 
+/// 从本机在放的那一条接着的种子:没开随机,没带起播事件。
+fn seed_at(
+    queue: &queue::QueueRef,
+    at: usize,
+    position_ms: u64,
+) -> GroupSeedDto {
+    GroupSeedDto {
+        queue_id: queue.queue_id,
+        revision: queue.revision,
+        entry_id: queue.entry_ids[at],
+        position_ms,
+        playing: true,
+        shuffled: false,
+        play_event_id: None,
+    }
+}
+
 /// 同一条电台队列持续发布,暂停和播放中的组都保留精确旧版;解除引用后恢复回收。
 #[tokio::test]
 async fn radio_output_retains_the_group_revision_until_released()
@@ -491,14 +508,7 @@ async fn radio_output_concurrent_seed_and_publish_keep_committed_references_read
         .bind(first.queue_id).execute(&mut *publisher).await.expect("冻结发布临界区");
     let seed_pool = actor.clone();
     let seed_roster = roster.clone();
-    let seed = GroupSeedDto {
-        queue_id: first.queue_id,
-        revision: first.revision,
-        entry_id: first.entry_ids[0],
-        position_ms: 30_000,
-        playing: true,
-        play_event_id: None,
-    };
+    let seed = seed_at(&first, 0, 30_000);
     let adopting = tokio::spawn(async move {
         group::apply(
             &seed_pool,
@@ -707,16 +717,9 @@ async fn radio_output_reseeds_repaired_groups_in_both_entry_paths()
                 "phone",
                 Intent::Outputs {
                     outputs: vec!["pc".to_owned()],
-                    seed: with_seed.then_some(
-                        GroupSeedDto {
-                            queue_id: local.queue_id,
-                            revision: local.revision,
-                            entry_id: local.entry_ids[0],
-                            position_ms: 30_000,
-                            playing: true,
-                            play_event_id: None,
-                        },
-                    ),
+                    seed: with_seed.then_some(seed_at(
+                        &local, 0, 30_000,
+                    )),
                 },
             )
             .await
@@ -843,6 +846,7 @@ async fn radio_output_seed_validation_and_valid_playback_are_preserved()
                 entry_id: -1,
                 position_ms: 0,
                 playing: false,
+                shuffled: false,
                 play_event_id: None,
             }),
         },
@@ -918,6 +922,7 @@ async fn radio_output_seed_validation_and_valid_playback_are_preserved()
                     entry_id,
                     position_ms: 0,
                     playing: true,
+                    shuffled: false,
                     play_event_id: None,
                 }),
             },
@@ -1010,12 +1015,8 @@ async fn seed_from_pc(
         Intent::Outputs {
             outputs: vec!["pc".to_owned()],
             seed: Some(GroupSeedDto {
-                queue_id: seeded.queue_id,
-                revision: seeded.revision,
-                entry_id: seeded.entry_ids[at],
-                position_ms: 30_000,
-                playing: true,
                 play_event_id: play_event,
+                ..seed_at(&seeded, at, 30_000)
             }),
         },
     )
@@ -1640,14 +1641,7 @@ async fn the_group_skips_a_blocked_track_on_advance_and_next()
         "phone",
         Intent::Outputs {
             outputs: vec!["pc".to_owned()],
-            seed: Some(GroupSeedDto {
-                queue_id: seeded.queue_id,
-                revision: seeded.revision,
-                entry_id: seeded.entry_ids[0],
-                position_ms: 0,
-                playing: true,
-                play_event_id: None,
-            }),
+            seed: Some(seed_at(&seeded, 0, 0)),
         },
     )
     .await

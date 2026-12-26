@@ -8,7 +8,7 @@
 //! [`START_WAIT_US`]」、出声设备都就绪了再提前(#154),
 //! 让状态先到各台出声设备手上,大家在那一刻一起出声。
 
-use contract::LoopModeDto;
+use contract::{LoopModeDto, SHUFFLE_BY_DEFAULT};
 
 /// 跳转、继续时,以及出声设备都就绪之后,锚点定在「现在」之后多久(与 #137 ⑤ 的 `app_core::LEAD_US` 同值)。
 pub const LEAD_US: i64 = 500_000;
@@ -397,11 +397,10 @@ impl Group {
     ) {
         let (queue_id, revision) = queue;
         let held = self.now.take();
-        let (shuffled, loop_mode) = held
-            .as_ref()
-            .map_or((false, LoopModeDto::Off), |now| {
-                (now.shuffled, now.loop_mode)
-            });
+        let (shuffled, loop_mode) = held.as_ref().map_or(
+            (SHUFFLE_BY_DEFAULT, LoopModeDto::Off),
+            |now| (now.shuffled, now.loop_mode),
+        );
         let same_batch = held.as_ref().is_some_and(|now| {
             (now.queue_id, now.revision)
                 == (queue_id, revision)

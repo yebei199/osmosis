@@ -90,10 +90,9 @@ export global Player {
     callback music-shown();
     // 放某首歌。参数是 TrackRow 的 id。
     callback play(string);
-    // 页头的「播放」:从当前这一批的第一首放起。
-    callback play-all();
-    // 海报上的「随机播放」:打开随机,从这一批里随便哪一首放起。
-    callback shuffle-all();
+    // 海报上的两颗播放键:把随机拨成参数那样,再放当前这一批。开着从随便哪一首放起,
+    // 关着从第一首。
+    callback play-all(bool);
     // 当前这一批有几首(筛过之后;堆头不算)。页头那句「N 首」读它。
     in property <int> track-count: 0;
     // 这一批里有没有一首知道专辑名。都不知道时不摆专辑那一列。

@@ -9,6 +9,7 @@ use similar_asserts::assert_eq;
 
 use super::super::fixtures::*;
 use super::super::*;
+use super::dispatch::{batch_of, wire_transport};
 use crate::{Player, Shell, Viz};
 
 /// Idle仍保留本地当前曲目:停止和刷新不能伪造Playing,也不能留远端曲目。
@@ -16,7 +17,11 @@ use crate::{Player, Shell, Viz};
 fn local_idle_queue_keeps_playback_entry() {
     let (ui, deck) = projection_window();
     let local = track_with_id("local-retained");
-    deck.queue.borrow_mut().replace(vec![local.clone()], 0);
+    deck.queue.borrow_mut().replace(
+        vec![local.clone()],
+        0,
+        0,
+    );
     deck.group.assume(Some(state(&["pc"], true)));
     deck.group.push_playback(&ui);
     assert_eq!(
@@ -86,9 +91,7 @@ fn empty_idle_queue_clears_remote_projection() {
 #[test]
 fn silent_member_projection_stays_global() {
     let (ui, deck) = projection_window();
-    deck.queue
-        .borrow_mut()
-        .replace(vec![track_with_id("local-retained")], 0);
+    queue_up(&deck, &["local-retained"]);
     for (version, playing) in [(3, true), (4, false)] {
         let mut remote = state(&["pc"], playing);
         remote.version = version;
@@ -121,12 +124,16 @@ fn silent_member_projection_stays_global() {
     }
 }
 
+/// 本机队列换成这几首,停在第一首。
+fn queue_up(deck: &Deck, ids: &[&str]) {
+    let tracks =
+        ids.iter().map(|id| track_with_id(id)).collect();
+    deck.queue.borrow_mut().replace(tracks, 0, 0);
+}
+
 /// 把控制条、输出设备那一排、队列页接到窗口上。
 fn wire(ui: &MainWindow, deck: &Deck) {
-    bind_play(ui, deck);
-    bind_controls(ui, deck);
-    bind_volume(ui, deck);
-    bind_seek(ui, deck);
+    wire_transport(ui, deck);
     bind_outputs(ui, deck);
     queuepage::bind(ui, deck);
     // pc 在线:组里有一台出声设备活着,点歌照常走组意图(#165 的回落不介入)。
@@ -134,13 +141,6 @@ fn wire(ui: &MainWindow, deck: &Deck) {
         id: "pc".to_owned(),
         name: "pc".to_owned(),
     }]);
-}
-
-fn batch_of(deck: &Deck, ids: &[&str]) -> Vec<TrackDto> {
-    let batch: Vec<TrackDto> =
-        ids.iter().map(|id| track_with_id(id)).collect();
-    *deck.tracks.borrow_mut() = batch.clone();
-    batch
 }
 
 /// 组的一版状态:成员是本机(`me`)与 pc,出声的是 `outputs`,在放第 12 条、200 秒长。
@@ -391,6 +391,7 @@ fn leaving_group_restores_local_modes() {
     queue.replace(
         vec![track_with_id("a"), track_with_id("b")],
         0,
+        0,
     );
     queue.shuffle(13);
     queue.set_loop_mode(app_core::LoopMode::All);
@@ -427,7 +428,11 @@ fn picking_a_device_in_the_group_sets_the_outputs() {
 /// 本机加载中的电台有有效执行副本,经真实播放状态机生成种子。
 fn load_local_radio(deck: &Deck) {
     let track = track_with_id("local-radio");
-    deck.queue.borrow_mut().replace(vec![track.clone()], 0);
+    deck.queue.borrow_mut().replace(
+        vec![track.clone()],
+        0,
+        0,
+    );
     deck.execution.adopt(17, 27, vec![3071]);
     let future = app_core::play(
         &deck.playback,
@@ -871,10 +876,7 @@ fn each_sounding_device_shows_and_takes_its_own_volume() {
 #[test]
 fn an_output_prefetches_the_track_the_group_announced() {
     let (_ui, deck) = deck_window();
-    deck.queue.borrow_mut().replace(
-        vec![track_with_id("a"), track_with_id("b")],
-        0,
-    );
+    queue_up(&deck, &["a", "b"]);
     let id =
         |deck: &Deck| upcoming(deck).map(|track| track.id);
 
@@ -1040,9 +1042,7 @@ fn local_radio_seed_rejects_reply_after_local_replacement()
     wire(&ui, &deck);
     start_local_fm(&ui, &deck);
     ui.global::<Shell>().invoke_set_output("pc".into());
-    deck.queue
-        .borrow_mut()
-        .replace(vec![track_with_id("other")], 0);
+    queue_up(&deck, &["other"]);
     deck.group.assume(Some(radio_state(2, true)));
     deck.group.answer(Ok(Some((7, 2))));
     assert!(!super::super::radio::due(&deck, 0));
@@ -1435,7 +1435,7 @@ fn blocking_in_the_group_keeps_the_execution_copy_aligned()
         .iter()
         .map(|id| track_with_id(id))
         .collect();
-    deck.queue.borrow_mut().replace(tracks, 0);
+    deck.queue.borrow_mut().replace(tracks, 0, 0);
     deck.execution.adopt(7, 2, vec![10, 11, 12]);
     deck.group.assume(Some(state(&["me"], true)));
     deck.blocks.borrow_mut().push(app_core::BlockRuleDto {

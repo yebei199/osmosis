@@ -19,34 +19,20 @@ pub(in crate::music) fn bind_play(
     ui: &MainWindow,
     deck: &Deck,
 ) {
-    // 页头的「播放」:从这一批的第一首放起,走的是与点一行同一条路。
+    // 海报上的播放键:挑出从哪一首放起,走的是与点一行同一条路。
     let first = deck.clone();
     let weak = ui.as_weak();
-    ui.global::<Player>().on_play_all(move || {
+    ui.global::<Player>().on_play_all(move |shuffled| {
         let Some(ui) = weak.upgrade() else { return };
-        let Some(id) = first
-            .tracks
-            .borrow()
-            .first()
-            .map(|track| track.id.clone())
-        else {
-            return;
-        };
-        ui.global::<Player>().invoke_play(id.into());
-    });
-
-    let any = deck.clone();
-    let weak = ui.as_weak();
-    ui.global::<Player>().on_shuffle_all(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let Some(id) =
-            any_of(&any.tracks.borrow(), shuffle_seed())
+        let seed =
+            if shuffled { shuffle_seed() } else { 0 };
+        let Some(id) = any_of(&first.tracks.borrow(), seed)
         else {
             return;
         };
         let player = ui.global::<Player>();
-        // 先开随机再放:换进来的新一批按开着的随机洗
-        if !player.get_shuffle_on() {
+        // 先拨随机再放:换进来的新一批照拨好的那一位排
+        if player.get_shuffle_on() != shuffled {
             player.invoke_shuffle_toggled();
         }
         player.invoke_play(id.into());
@@ -113,6 +99,12 @@ pub(in crate::music) fn bind_controls(
         dispatch(&ui, &previous, Intent::Prev);
     });
 
+    // 随机从这台设备记着的那一位开局;队列还是空的,立的只是标志。
+    if api::settings::load().shuffle {
+        deck.queue.borrow_mut().shuffle(0);
+    }
+    ui.global::<Player>()
+        .set_shuffle_on(deck.queue.borrow().is_shuffled());
     let shuffle = deck.clone();
     let weak = ui.as_weak();
     ui.global::<Player>().on_shuffle_toggled(move || {
@@ -137,6 +129,10 @@ pub(in crate::music) fn bind_controls(
         };
         // 界面上那个开关是这一位的投影,拨完由这里写回去 —— 开关自己不置位。
         ui.global::<Player>().set_shuffle_on(on);
+        api::settings::save(&api::settings::Settings {
+            shuffle: on,
+            ..api::settings::load()
+        });
         // 系统控件上的随机也该立刻跟着翻,轮询要 1 秒之后才轮到。
         push_media(&ui, &shuffle);
     });
@@ -317,7 +313,7 @@ fn group_loop(deck: &Deck) -> app_core::LoopMode {
     }
 }
 
-/// 这一批里随便一首,由 `seed` 定。空批没有。
+/// 这一批里的一首,由 `seed` 定;0 是第一首。空批没有。
 #[cfg(not(target_arch = "wasm32"))]
 fn any_of(
     tracks: &[TrackDto],

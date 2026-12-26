@@ -15,6 +15,8 @@ mod lyrics;
 mod radio;
 #[cfg(not(target_arch = "wasm32"))]
 mod restore;
+#[cfg(not(target_arch = "wasm32"))]
+mod shuffle;
 mod views;
 
 use super::fixtures::*;
@@ -268,6 +270,28 @@ fn track_with_cover(id: &str) -> TrackDto {
     }
 }
 
+/// 一批歌摆进眼前的列表,也当作在放的那一批,停在第 `at` 首。
+///
+/// 经 show 摆上去:列表的行由分组状态投影(#160),只写 deck.tracks 不上屏。
+#[cfg(not(target_arch = "wasm32"))]
+fn show_and_queue(
+    ui: &MainWindow,
+    deck: &Deck,
+    tracks: Vec<TrackDto>,
+    at: usize,
+) {
+    show(
+        ui,
+        deck,
+        TracksDto {
+            tracks: tracks.clone(),
+            unavailable: 0,
+            hidden: 0,
+        },
+    );
+    deck.queue.borrow_mut().replace(tracks, at, 0);
+}
+
 /// 点下去那一刻就得看见「加载中」,而不是等网络回来才动。
 ///
 /// `spawn_local` 的 future 要到下一轮事件循环才跑,而列表那一行的加载态是
@@ -278,17 +302,7 @@ fn starting_a_track_shows_it_as_loading_right_away() {
     let (ui, deck) = deck_window();
     let batch =
         vec![track_with_id("a"), track_with_id("b")];
-    // 经 show 摆上去:列表的行由分组状态投影(#160),只写 deck.tracks 不上屏
-    show(
-        &ui,
-        &deck,
-        TracksDto {
-            tracks: batch.clone(),
-            unavailable: 0,
-            hidden: 0,
-        },
-    );
-    deck.queue.borrow_mut().replace(batch, 0);
+    show_and_queue(&ui, &deck, batch, 0);
     ui.global::<Player>().set_is_playing(true);
 
     play_current(&ui, &deck);
@@ -329,17 +343,7 @@ fn starting_a_track_wipes_what_the_previous_one_left_behind()
  {
     let (ui, deck) = deck_window();
     let batch = vec![track_with_cover("a")];
-    // 经 show 摆上去:列表的行由分组状态投影(#160),只写 deck.tracks 不上屏
-    show(
-        &ui,
-        &deck,
-        TracksDto {
-            tracks: batch.clone(),
-            unavailable: 0,
-            hidden: 0,
-        },
-    );
-    deck.queue.borrow_mut().replace(batch, 0);
+    show_and_queue(&ui, &deck, batch, 0);
 
     // 上一首留下的那一摊。
     deck.media.set_art(Arc::new(pixels(2)));
@@ -409,17 +413,7 @@ fn an_empty_queue_starts_nothing() {
 fn a_track_that_fails_to_start_clears_the_loading_state() {
     let (ui, deck) = deck_window_pumped();
     let batch = vec![track_with_id("a")];
-    // 经 show 摆上去:列表的行由分组状态投影(#160),只写 deck.tracks 不上屏
-    show(
-        &ui,
-        &deck,
-        TracksDto {
-            tracks: batch.clone(),
-            unavailable: 0,
-            hidden: 0,
-        },
-    );
-    deck.queue.borrow_mut().replace(batch, 0);
+    show_and_queue(&ui, &deck, batch, 0);
 
     play_current(&ui, &deck);
 
@@ -447,6 +441,25 @@ fn a_track_that_fails_to_start_clears_the_loading_state() {
     );
 }
 
+/// 三首里放第二首,交回列表的模型;它必须还是起播前的那一个。
+#[cfg(not(target_arch = "wasm32"))]
+#[track_caller]
+fn play_second_of_three(
+    ui: &MainWindow,
+    deck: &Deck,
+    why: &str,
+) -> slint::ModelRc<crate::TrackRow> {
+    let tracks = batch(&["a", "b", "c"]).tracks;
+    show_and_queue(ui, deck, tracks, 1);
+    let model = ui.global::<Player>().get_tracks();
+
+    play_current(ui, deck);
+
+    let now = ui.global::<Player>().get_tracks();
+    assert!(now == model, "{why}");
+    now
+}
+
 /// 起播时标加载态只改那一行,不整表重建(#137 ⑥)。
 ///
 /// 整表重建一次要把近千行重新格式化、重标红心、重摆封面,而起播一首要建两次
@@ -456,15 +469,11 @@ fn a_track_that_fails_to_start_clears_the_loading_state() {
 #[test]
 fn marking_the_loading_row_keeps_the_list_model() {
     let (ui, deck) = deck_window();
-    show(&ui, &deck, batch(&["a", "b", "c"]));
-    let model = ui.global::<Player>().get_tracks();
-    let queued = deck.tracks.borrow().clone();
-    deck.queue.borrow_mut().replace(queued, 1);
-
-    play_current(&ui, &deck);
-
-    let now = ui.global::<Player>().get_tracks();
-    assert!(now == model, "标加载态把整张列表的模型换掉了");
+    let now = play_second_of_three(
+        &ui,
+        &deck,
+        "标加载态把整张列表的模型换掉了",
+    );
     assert!(now.row_data(1).expect("第二行该在").loading);
     assert!(!now.row_data(0).expect("第一行该在").loading);
 }
@@ -474,16 +483,12 @@ fn marking_the_loading_row_keeps_the_list_model() {
 #[test]
 fn clearing_the_loading_row_keeps_the_list_model() {
     let (ui, deck) = deck_window_pumped();
-    show(&ui, &deck, batch(&["a", "b", "c"]));
-    let model = ui.global::<Player>().get_tracks();
-    let queued = deck.tracks.borrow().clone();
-    deck.queue.borrow_mut().replace(queued, 1);
-
     // 测试里没有声卡,起播当场失败,标上与收掉在这一步里都走完
-    play_current(&ui, &deck);
-
-    let now = ui.global::<Player>().get_tracks();
-    assert!(now == model, "收加载态把整张列表的模型换掉了");
+    let now = play_second_of_three(
+        &ui,
+        &deck,
+        "收加载态把整张列表的模型换掉了",
+    );
     assert!(!now.row_data(1).expect("第二行该在").loading);
 }
 

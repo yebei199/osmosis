@@ -120,6 +120,7 @@ fn an_unchanged_local_queue_is_not_rebuilt_every_second() {
             track_with_id("c"),
         ],
         0,
+        0,
     );
     ui.global::<Viz>().set_queue_page_open(true);
     refresh(&ui, &deck);
@@ -147,6 +148,7 @@ fn an_unchanged_local_queue_is_not_rebuilt_every_second() {
     // 换了一批才重建
     deck.queue.borrow_mut().replace(
         vec![track_with_id("x"), track_with_id("y")],
+        0,
         0,
     );
     refresh(&ui, &deck);

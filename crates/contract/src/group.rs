@@ -180,6 +180,9 @@ pub struct GroupSeedDto {
     pub entry_id: i64,
     pub position_ms: u64,
     pub playing: bool,
+    /// 本机的随机开没开,组照着来。旧客户端不报,当没开。
+    #[serde(default)]
+    pub shuffled: bool,
     /// 本机这一段的起播事件(`play_events` 的行号):组接着放的还是这一段,结束时补记它。
     /// 本机还没报上起播时没有。
     #[serde(default)]

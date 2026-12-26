@@ -291,7 +291,7 @@ fn pick(ui: &MainWindow, deck: &Deck, entry: &str) {
         return;
     }
 
-    // 本机:跳过去就行,**不重建队列** —— `replace` 会把随机清掉再重洗,
+    // 本机:跳过去就行,**不重建队列** —— 随机开着时 `replace` 会重洗,
     // 而用户点的是「放这一首」,不是「重洗一次」(见 `Queue::jump_to`)。
     let at = index_of(deck, entry_id);
     let Some(at) = at else { return };

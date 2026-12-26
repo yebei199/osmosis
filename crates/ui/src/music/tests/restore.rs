@@ -144,9 +144,11 @@ fn a_restored_daily_or_radio_queue_keeps_its_source() {
             Some(source.clone());
         let resume = resume_from(&head, saved_entries())
             .expect("该恢复");
-        deck.queue
-            .borrow_mut()
-            .replace(resume.tracks.clone(), resume.index);
+        deck.queue.borrow_mut().replace(
+            resume.tracks.clone(),
+            resume.index,
+            0,
+        );
 
         heard::resume_source(
             &deck,
@@ -183,4 +185,31 @@ fn a_checkpoint_reports_the_play_without_letting_it_go() {
             listened_ms: 30_000,
         })
     );
+}
+
+/// 上次洗好的次序只在这台设备随机开着时接着用;关着就照原序往下放。
+#[test]
+fn the_saved_order_is_used_only_while_shuffle_is_on() {
+    let (ui, deck) = deck_window();
+    let saved = || {
+        resume_from(
+            &saved_head(
+                Some(101),
+                Some(vec![102, 101, 100]),
+            ),
+            saved_entries(),
+        )
+        .expect("该恢复")
+    };
+
+    deck.queue.borrow_mut().shuffle(0);
+    apply(&ui, &deck, 9, 2, saved());
+    assert!(deck.queue.borrow().is_shuffled());
+    assert_eq!(deck.queue.borrow().order(), &[2, 1, 0]);
+
+    deck.queue.borrow_mut().unshuffle();
+    apply(&ui, &deck, 9, 2, saved());
+    assert!(!deck.queue.borrow().is_shuffled());
+    assert_eq!(deck.queue.borrow().order(), &[0, 1, 2]);
+    assert_eq!(deck.queue.borrow().index(), 1);
 }
