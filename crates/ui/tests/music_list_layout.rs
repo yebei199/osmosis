@@ -127,6 +127,19 @@ fn the_track_list_spans_the_column_in_landscape() {
     );
 }
 
+/// 列表的视口与列表一样大:标准库的那个右边与底下各短 12px,行的底色被切掉一截。
+#[test]
+fn the_list_shows_rows_up_to_its_own_edges() {
+    let ui = music_page(1280.0, 800.0, 3);
+    one_track(&ui);
+    testing::mock_elapsed_time(std::time::Duration::ZERO);
+
+    let list = element(&ui, "MusicPage::track-list");
+    let view = element(&ui, "ListView::view");
+    assert_eq!(right(&view), right(&list));
+    assert_eq!(bottom(&view), bottom(&list));
+}
+
 /// 宽屏(MEO-1878):专辑单占一列,在歌名(连着下面那行歌手)的右边。
 #[test]
 fn wide_layout_splits_the_row_into_columns() {
@@ -263,10 +276,10 @@ fn wide_columns_follow_the_ratio_not_the_text() {
     );
 }
 
-/// 手机版式里列表在底栏与控制条之上收住(MEO-1878):最后一行的红心
-/// 不被任何一条压住。量的是边,不是截图。
+/// 手机版式里列表铺到底栏上沿、从控制条底下过去,不钻到底栏后面。
+/// 最后一行滚得出来由 `player_bar_reserve.rs` 守。
 #[test]
-fn compact_list_ends_above_the_bars() {
+fn compact_list_runs_under_the_bar_down_to_the_nav() {
     testing::init_no_event_loop();
     let ui = MainWindow::new().expect("建不出主窗口");
     ui.window()
@@ -289,16 +302,16 @@ fn compact_list_ends_above_the_bars() {
     let nav = element(&ui, "MainWindow::bottom-bar");
     let bar = element(&ui, "PlayerBar::capsule");
     assert!(
-        bottom(&list) <= top(&nav),
+        (bottom(&list) - top(&nav)).abs() < 0.5,
         "列表底 {} 底栏顶 {}",
         bottom(&list),
         top(&nav)
     );
     assert!(
-        bottom(&list) <= top(&bar),
-        "列表底 {} 控制条顶 {}",
+        bottom(&list) >= bottom(&bar),
+        "列表底 {} 控制条底 {}",
         bottom(&list),
-        top(&bar)
+        bottom(&bar)
     );
 }
 

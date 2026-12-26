@@ -6,24 +6,24 @@
 // 行内的字段都是**已经格式化好的字符串**:歌手怎么拼、时长怎么写由 Rust 决定
 // 并测过(见 types.slint)。
 
-import { ListView } from "std-widgets.slint";
+import { ListView } from "listview.slint";
 import { TrackRow } from "types.slint";
 import { Theme, Radius, Motion, Space, TextSize, Type, Layout, Weight, Tracking } from "theme.slint";
 import { Player } from "globals/player.slint";
 import { Shell } from "globals/shell.slint";
 import { Icon, Icons } from "icons.slint";
 import { Chip, ChipKind } from "widgets.slint";
+import { ListTail } from "tail.slint";
 
 // ListView 而不是 Flickable + for:后者会把整批歌全部实例化,而歌单详情能到
 // 近千行 —— 每行还要配一张封面的话,那就是上千张图同时在内存里。
 export component TrackList inherits ListView {
     in property <[TrackRow]> tracks;
+    // 歌的行,后面跟着凑成 `tail` 的空行。
+    property <int> slots: root.tracks.length + ListTail.rows(root.tail, Player.track-row-height);
     // 这一批歌是不是某个本地歌单的内容。是的话每行多一个「−」——
     // 从每日推荐里「移除」一首没有意义,那不是一个能改的集合。
     in property <bool> removable: false;
-    // 时间轴档:最近播放用。左侧一条竖线,每行一个圆点,最新那条
-    // (第一行)是 accent 实心加光晕 —— 列表还是同一个列表,只多一列装饰。
-    in property <bool> timeline: false;
     // 整批都没有专辑名:宽版式把歌手从歌名底下挪出来单独成列,不留一片空白。
     property <bool> artist-column: Shell.wide && !Player.albums-known;
     // 正在放的是哪一行,按 `TrackRow.id` 认。空串 = 不标(别的页面都不标)。
@@ -53,330 +53,332 @@ export component TrackList inherits ListView {
     in property <length> scroll-to-y: 0px;
     in property <int> scroll-seq: 0;
     in-out property <int> scroll-done: 0;
+    // 上一次替人滚到了哪。`content-y` 停在这儿就不是人滚的。
+    out property <length> placed-at: 0px;
     function apply-scroll() {
         if (root.scroll-done != root.scroll-seq && root.content-height > 0) {
-            root.content-y = max(
+            root.placed-at = max(
                 min(0px, root.visible-height - root.content-height),
                 -root.scroll-to-y);
+            root.content-y = root.placed-at;
             root.scroll-done = root.scroll-seq;
         }
     }
     changed scroll-seq => { root.apply-scroll(); }
     changed content-height => { root.apply-scroll(); }
 
-    vertical-stretch: 1;
-    // 滚动条由摆列表的页面画(widgets.slint 的 ScrollThumb):自带那根是个空心框。
-    vertical-scrollbar-policy: ScrollBarPolicy.always-off;
-
     // 一行(docs/design.md「曲目行」):不再是一格一格的卡片,只在悬停时铺一层淡底。
     // 宽版式:序号 | 封面 | 歌名/歌手 | 专辑 | 红心 | 时长 | 更多;紧凑版式:
     // 封面 | 歌名/歌手 | 红心与更多。正在放的那一行歌名换强调色,封面压暗、叠上电平条。
-    for row[i] in root.tracks: line := Rectangle {
-        height: row.header ? Player.pile-row-height : Player.track-row-height;
+    for i in root.slots: Rectangle {
+        height: i >= root.tracks.length ? ListTail.height(root.tail, Player.track-row-height)
+            : root.tracks[i].header ? Player.pile-row-height : Player.track-row-height;
         // 行宽钉在列表宽上。ListView 按行的 preferred 宽排视口,宽屏多列的
-        // preferred 归零之后,不钉的话整行缩成文字最小宽(MEO-1878)。不取 visible-width:
-        // 关掉自带滚动条之后它仍替那根条让出 12px,行就比表头短一截。
+        // preferred 归零之后,不钉的话整行缩成文字最小宽(MEO-1878)。
         width: root.width;
 
-        // 就是它在响 —— 与 root.current 绑的那一首比对,空串不算(见上面
-        // `current` 的注释)。
-        property <bool> is-current: root.current != "" && row.id == root.current;
-        property <bool> hovered: touch.has-hover && !Shell.compact;
+        if i < root.tracks.length: line := Rectangle {
+            property <TrackRow> track: root.tracks[i];
+            // 就是它在响 —— 与 root.current 绑的那一首比对,空串不算(见上面
+            // `current` 的注释)。
+            property <bool> is-current: root.current != "" && line.track.id == root.current;
+            property <bool> hovered: touch.has-hover && !Shell.compact;
 
-        Rectangle {
-            border-radius: Radius.sm;
-            background: row.header ? transparent
-                : row.loading ? Theme.accent-wash
-                : line.hovered ? Theme.hover : transparent;
-            animate background { duration: Motion.fast; easing: Motion.ease; }
-        }
-
-        // 报封面需求的那条线。ListView 会把滚出去的行**复用**到新行上,
-        // 而复用不会重跑 init —— 只有这个 changed 才追得上第 500 行。
-        // 反过来 init 也少不了:首屏那几行是创建出来的,不经过 changed。
-        property <string> wanted: row.cover-url;
-        changed wanted => { root.needs-cover(self.wanted); }
-        init => { root.needs-cover(self.wanted); }
-
-        // 按住不放 → 菜单。Slint 没有内置的长按:按下起表,松手或取消撤表,
-        // 表响了就把这一次点击算作"开菜单",于是松手时不会顺带把歌放出来。
-        //
-        // 表长在行里而不是列表上:列表只有一个的话,两行先后按下会共用同一个
-        // 计时,后按的那行接管前一行的进度。ListView 只实例化可见的十几行,
-        // 而它们平时 `running: false`,不产生唤醒。
-        property <bool> pressing: false;
-        property <bool> menu-opened: false;
-
-        // 点一下这一行该干什么;手指点(clicked)与读屏/MCP 的默认动作
-        // (accessible-action-default)共用同一条逻辑,别各写一份。
-        function activate() {
-            if (row.header) {
-                root.toggle-pile(row.title);
-            } else if (!self.menu-opened) {
-                root.play(row.id);
+            Rectangle {
+                border-radius: Radius.sm;
+                background: line.track.header ? transparent
+                    : line.track.loading ? root.inks.accent-wash
+                    : line.hovered ? root.inks.hover : transparent;
+                animate background { duration: Motion.fast; easing: Motion.ease; }
             }
-        }
 
-        function open-menu() {
-            if (!row.header) {
-                self.menu-opened = true;
-                self.pressing = false;
-                root.long-press(row.id, row.title);
-            }
-        }
+            // 报封面需求的那条线。ListView 会把滚出去的行**复用**到新行上,
+            // 而复用不会重跑 init —— 只有这个 changed 才追得上第 500 行。
+            // 反过来 init 也少不了:首屏那几行是创建出来的,不经过 changed。
+            property <string> wanted: line.track.cover-url;
+            changed wanted => { root.needs-cover(self.wanted); }
+            init => { root.needs-cover(self.wanted); }
 
-        touch := TouchArea {
-            // 颜色读屏看不见 —— 正在播的那一行额外报一个可查的选中态。
-            accessible-role: button;
-            // 读屏要念出这一行是哪首;端到端脚本也按它认出列表里摆的是哪一批
-            accessible-label: row.header ? row.title + " " + row.duration : row.title;
-            accessible-checkable: true;
-            // 堆头报的是「展开着」,歌报的是「正在放」
-            accessible-checked: row.header ? !row.collapsed : line.is-current;
-            pointer-event(event) => {
-                if (event.kind == PointerEventKind.down) {
-                    parent.pressing = true;
-                    parent.menu-opened = false;
-                }
-                if (event.kind == PointerEventKind.up
-                    || event.kind == PointerEventKind.cancel) {
-                    parent.pressing = false;
+            // 按住不放 → 菜单。Slint 没有内置的长按:按下起表,松手或取消撤表,
+            // 表响了就把这一次点击算作"开菜单",于是松手时不会顺带把歌放出来。
+            //
+            // 表长在行里而不是列表上:列表只有一个的话,两行先后按下会共用同一个
+            // 计时,后按的那行接管前一行的进度。ListView 只实例化可见的十几行,
+            // 而它们平时 `running: false`,不产生唤醒。
+            property <bool> pressing: false;
+            property <bool> menu-opened: false;
+
+            // 点一下这一行该干什么;手指点(clicked)与读屏/MCP 的默认动作
+            // (accessible-action-default)共用同一条逻辑,别各写一份。
+            function activate() {
+                if (line.track.header) {
+                    root.toggle-pile(line.track.title);
+                } else if (!self.menu-opened) {
+                    root.play(line.track.id);
                 }
             }
-            // 读屏与 MCP 的默认动作走这里,和手指点是同一条逻辑(#168)。
-            accessible-action-default => { parent.activate(); }
-            accessible-action-expand => { line.open-menu(); }
-            clicked => { parent.activate(); }
-        }
 
-        Timer {
-            interval: 450ms;
-            running: parent.pressing && !row.header;
-            triggered => {
-                line.open-menu();
-            }
-        }
-
-        // 堆头(日推的推荐日、分组的一堆):粗体小字,右边一句几首,再一个折叠箭头。
-        if row.header: HorizontalLayout {
-            padding-left: Shell.compact ? Space.xs : Space.md;
-            padding-right: Shell.compact ? Space.xs : Space.md;
-            padding-top: Shell.compact ? 14px : 18px;
-            spacing: 10px;
-            Text {
-                text: row.title;
-                color: Theme.text;
-                font-size: TextSize.small;
-                font-weight: Weight.bold;
-                letter-spacing: 0.6px;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-            Rectangle { horizontal-stretch: 1; }
-            Text {
-                text: row.duration;
-                color: Theme.text-faint;
-                font-size: TextSize.caption;
-                vertical-alignment: center;
-            }
-            VerticalLayout {
-                alignment: center;
-                Icon {
-                    size: 14px;
-                    source: row.collapsed ? Icons.caret-right : Icons.caret-down;
-                    colorize: Theme.text-faint;
+            function open-menu() {
+                if (!line.track.header) {
+                    self.menu-opened = true;
+                    self.pressing = false;
+                    root.long-press(line.track.id, line.track.title);
                 }
             }
-        }
 
-        if !row.header: HorizontalLayout {
-            padding-left: Shell.compact ? Space.xs : Space.md;
-            padding-right: Shell.compact ? Space.xs : Space.md;
-            spacing: 14px;
+            touch := TouchArea {
+                // 颜色读屏看不见 —— 正在播的那一行额外报一个可查的选中态。
+                accessible-role: button;
+                // 读屏要念出这一行是哪首;端到端脚本也按它认出列表里摆的是哪一批
+                accessible-label: line.track.header ? line.track.title + " " + line.track.duration : line.track.title;
+                accessible-checkable: true;
+                // 堆头报的是「展开着」,歌报的是「正在放」
+                accessible-checked: line.track.header ? !line.track.collapsed : line.is-current;
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down) {
+                        parent.pressing = true;
+                        parent.menu-opened = false;
+                    }
+                    if (event.kind == PointerEventKind.up
+                        || event.kind == PointerEventKind.cancel) {
+                        parent.pressing = false;
+                    }
+                }
+                // 读屏与 MCP 的默认动作走这里,和手指点是同一条逻辑(#168)。
+                accessible-action-default => { parent.activate(); }
+                accessible-action-expand => { line.open-menu(); }
+                clicked => { parent.activate(); }
+            }
 
-            // 序号。悬停换成播放三角,正在放的那一行是强调色。
-            if !Shell.compact: Rectangle {
-                width: 32px;
-                if !line.hovered: Text {
-                    width: 100%;
-                    height: 100%;
-                    text: row.number > 0 ? "\{row.number}" : "";
-                    color: line.is-current ? Theme.accent-ink : Theme.text-faint;
+            Timer {
+                interval: 450ms;
+                running: parent.pressing && !line.track.header;
+                triggered => {
+                    line.open-menu();
+                }
+            }
+
+            // 堆头(日推的推荐日、分组的一堆):粗体小字,右边一句几首,再一个折叠箭头。
+            if line.track.header: HorizontalLayout {
+                padding-left: Shell.compact ? Space.xs : Space.md;
+                padding-right: Shell.compact ? Space.xs : Space.md;
+                padding-top: Shell.compact ? 14px : 18px;
+                spacing: 10px;
+                Text {
+                    text: line.track.title;
+                    color: root.inks.text;
                     font-size: TextSize.small;
-                    horizontal-alignment: right;
+                    font-weight: Weight.bold;
+                    letter-spacing: 0.6px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Text {
+                    text: line.track.duration;
+                    color: root.inks.faint;
+                    font-size: TextSize.caption;
                     vertical-alignment: center;
                 }
-                if line.hovered: Icon {
-                    x: parent.width - self.width;
-                    size: 16px;
-                    source: Icons.play-fill;
-                    colorize: Theme.text;
+                VerticalLayout {
+                    alignment: center;
+                    Icon {
+                        size: 14px;
+                        source: line.track.collapsed ? Icons.caret-right : Icons.caret-down;
+                        colorize: root.inks.faint;
+                    }
                 }
             }
 
-            // 封面。取不到就是一块占位色 —— 留个空洞会让整列参差不齐,
-            // 而封面取不到是常态(与歌单行同一条规矩,见 playlists.slint)。
-            VerticalLayout {
-                alignment: center;
-                cover-slot := Rectangle {
-                    width: Shell.compact ? 48px : 40px;
-                    height: self.width;
-                    border-radius: Radius.xs;
-                    background: Theme.line;
-                    clip: true;
+            if !line.track.header: HorizontalLayout {
+                padding-left: Shell.compact ? Space.xs : Space.md;
+                padding-right: Shell.compact ? Space.xs : Space.md;
+                spacing: 14px;
 
-                    if row.cover.width > 0: Image {
+                // 序号。悬停换成播放三角,正在放的那一行是强调色。
+                if !Shell.compact: Rectangle {
+                    width: 32px;
+                    if !line.hovered: Text {
                         width: 100%;
                         height: 100%;
-                        image-fit: cover;
-                        source: row.cover;
+                        text: line.track.number > 0 ? "\{line.track.number}" : "";
+                        color: line.is-current ? root.inks.accent-ink : root.inks.faint;
+                        font-size: TextSize.small;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
                     }
-                    // 正在放:封面压暗,上面三根电平条。电平条是静态的 ——
-                    // 循环动画会让空闲时也在出帧(docs/adr/0035)。暂停时三根都落到底。
-                    if line.is-current: Rectangle {
-                        background: #0000008c;
-                        HorizontalLayout {
-                            alignment: center;
-                            spacing: 2.5px;
-                            for bar in [8px, 14px, 10px]: VerticalLayout {
+                    if line.hovered: Icon {
+                        x: parent.width - self.width;
+                        size: 16px;
+                        source: Icons.play-fill;
+                        colorize: root.inks.text;
+                    }
+                }
+
+                // 封面。取不到就是一块占位色 —— 留个空洞会让整列参差不齐,
+                // 而封面取不到是常态(与歌单行同一条规矩,见 playlists.slint)。
+                VerticalLayout {
+                    alignment: center;
+                    cover-slot := Rectangle {
+                        width: Shell.compact ? 48px : 40px;
+                        height: self.width;
+                        border-radius: Radius.xs;
+                        background: root.inks.line;
+                        clip: true;
+
+                        if line.track.cover.width > 0: Image {
+                            width: 100%;
+                            height: 100%;
+                            image-fit: cover;
+                            source: line.track.cover;
+                        }
+                        // 正在放:封面压暗,上面三根电平条。电平条是静态的 ——
+                        // 循环动画会让空闲时也在出帧(docs/adr/0035)。暂停时三根都落到底。
+                        if line.is-current: Rectangle {
+                            background: #0000008c;
+                            HorizontalLayout {
                                 alignment: center;
-                                Rectangle {
-                                    width: 3px;
-                                    height: Player.is-playing ? bar : 3px;
-                                    border-radius: Radius.pill;
-                                    background: Theme.page.solid;
+                                spacing: 2.5px;
+                                for bar in [8px, 14px, 10px]: VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 3px;
+                                        height: Player.is-playing ? bar : 3px;
+                                        border-radius: Radius.pill;
+                                        background: Theme.page.solid;
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            // 歌名在上、歌手在下。宽版式右边多一列专辑(比例 1.5 : 1)。
-            title-cell := VerticalLayout {
-                horizontal-stretch: 3;
-                min-width: 0px;
-                preferred-width: 0px;
-                alignment: center;
-                spacing: 2px;
-
-                // 歌名与歌手来自平台,是任意 CJK/日文;Osmosis Sans 按标准字符集裁过,
-                // 漏的生僻字走系统字体回退。
-                Text {
-                    text: row.title;
-                    color: line.is-current ? Theme.accent-ink : Theme.text;
-                    font-size: TextSize.row;
-                    font-weight: line.is-current ? Weight.semibold : Weight.regular;
-                    overflow: elide;
-                }
-                if !root.artist-column: Text {
-                    text: row.artists;
-                    color: Theme.text-dim;
-                    font-size: TextSize.small;
-                    overflow: elide;
-                }
-            }
-            if Shell.wide && (Player.albums-known || root.artist-column): album-cell := Text {
-                horizontal-stretch: 2;
-                min-width: 0px;
-                preferred-width: 0px;
-                text: root.artist-column ? row.artists : row.album;
-                color: Theme.text-dim;
-                font-size: TextSize.small;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-
-            // 听过几次:一道小横条加次数,横条的长短是和这一批里听得最多的那首比。
-            if Shell.wide && Player.plays-known: HorizontalLayout {
-                width: Layout.plays-col;
-                spacing: 10px;
-                VerticalLayout {
+                // 歌名在上、歌手在下。宽版式右边多一列专辑(比例 1.5 : 1)。
+                title-cell := VerticalLayout {
+                    horizontal-stretch: 3;
+                    min-width: 0px;
+                    preferred-width: 0px;
                     alignment: center;
-                    Rectangle {
-                        width: 64px;
-                        height: 4px;
-                        border-radius: Radius.pill;
-                        background: Theme.line;
-                        Rectangle {
-                            x: 0px;
-                            width: row.plays > 0 ? max(4px, parent.width * row.heat) : 0px;
-                            border-radius: Radius.pill;
-                            background: Theme.accent;
-                        }
+                    spacing: 2px;
+
+                    // 歌名与歌手来自平台,是任意 CJK/日文;Osmosis Sans 按标准字符集裁过,
+                    // 漏的生僻字走系统字体回退。
+                    Text {
+                        text: line.track.title;
+                        color: line.is-current ? root.inks.accent-ink : root.inks.text;
+                        font-size: TextSize.row;
+                        font-weight: line.is-current ? Weight.semibold : Weight.regular;
+                        overflow: elide;
+                    }
+                    if !root.artist-column: Text {
+                        text: line.track.artists;
+                        color: root.inks.dim;
+                        font-size: TextSize.small;
+                        overflow: elide;
                     }
                 }
-                Text {
-                    text: row.plays > 0 ? row.plays : "";
-                    color: Theme.text-dim;
+                if Shell.wide && (Player.albums-known || root.artist-column): album-cell := Text {
+                    horizontal-stretch: 2;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    text: root.artist-column ? line.track.artists : line.track.album;
+                    color: root.inks.dim;
                     font-size: TextSize.small;
                     vertical-alignment: center;
-                }
-            }
-
-            // 红心。宽版式:红了常亮,没红只在悬停时出现;紧凑版式只摆红了的。
-            // 两态画得不一样 —— 都一样的话,点了也不知道成没成。
-            if !Shell.compact || row.liked: heart := TouchArea {
-                width: 32px;
-                mouse-cursor: pointer;
-                accessible-role: button;
-                accessible-label: row.liked ? "取消喜欢" : "喜欢";
-                accessible-action-default => { root.toggle-liked(row.id, !row.liked); }
-
-                Icon {
-                    size: 18px;
-                    source: row.liked ? Icons.heart-fill : Icons.heart;
-                    colorize: row.liked ? Theme.accent-ink : Theme.text-faint;
-                    opacity: row.liked || line.hovered ? 1 : 0;
+                    overflow: elide;
                 }
 
-                // 不冒泡到整行那个 TouchArea —— 否则点红心的同时会把这首歌
-                // 放出来。Slint 里子 TouchArea 先收到点击且不再往下传。
-                clicked => {
-                    root.toggle-liked(row.id, !row.liked);
+                // 听过几次:一道小横条加次数,横条的长短是和这一批里听得最多的那首比。
+                if Shell.wide && Player.plays-known: HorizontalLayout {
+                    width: Layout.plays-col;
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 64px;
+                            height: 4px;
+                            border-radius: Radius.pill;
+                            background: root.inks.line;
+                            Rectangle {
+                                x: 0px;
+                                width: line.track.plays > 0 ? max(4px, parent.width * line.track.heat) : 0px;
+                                border-radius: Radius.pill;
+                                background: root.inks.accent;
+                            }
+                        }
+                    }
+                    Text {
+                        text: line.track.plays > 0 ? line.track.plays : "";
+                        color: root.inks.dim;
+                        font-size: TextSize.small;
+                        vertical-alignment: center;
+                    }
                 }
-            }
 
-            // 移出歌单。只在本地歌单详情里出现。
-            if root.removable: remove-hit := TouchArea {
-                width: 28px;
-                mouse-cursor: pointer;
+                // 红心。宽版式:红了常亮,没红只在悬停时出现;紧凑版式只摆红了的。
+                // 两态画得不一样 —— 都一样的话,点了也不知道成没成。
+                if !Shell.compact || line.track.liked: heart := TouchArea {
+                    width: 32px;
+                    mouse-cursor: pointer;
+                    accessible-role: button;
+                    accessible-label: line.track.liked ? "取消喜欢" : "喜欢";
+                    accessible-action-default => { root.toggle-liked(line.track.id, !line.track.liked); }
 
-                Icon {
-                    size: 18px;
-                    source: Icons.minus;
-                    colorize: Theme.text-faint;
+                    Icon {
+                        size: 18px;
+                        source: line.track.liked ? Icons.heart-fill : Icons.heart;
+                        colorize: line.track.liked ? root.inks.accent-ink : root.inks.faint;
+                        opacity: line.track.liked || line.hovered ? 1 : 0;
+                    }
+
+                    // 不冒泡到整行那个 TouchArea —— 否则点红心的同时会把这首歌
+                    // 放出来。Slint 里子 TouchArea 先收到点击且不再往下传。
+                    clicked => {
+                        root.toggle-liked(line.track.id, !line.track.liked);
+                    }
                 }
 
-                // 同红心:不冒泡到整行,否则移除的同时会把这首放出来
-                clicked => { root.remove(row.id); }
-            }
+                // 移出歌单。只在本地歌单详情里出现。
+                if root.removable: remove-hit := TouchArea {
+                    width: 28px;
+                    mouse-cursor: pointer;
 
-            // 时长让位给「加载中」:正在加载时时长不是用户在等的信息。
-            // 紧凑版式不摆时长,只在加载时摆那一句。
-            if !Shell.compact || row.loading: Text {
-                text: row.loading ? "加载中…" : row.duration;
-                color: row.loading ? Theme.accent-ink : Theme.text-faint;
-                font-size: TextSize.small;
-                vertical-alignment: center;
-                width: Shell.compact ? self.preferred-width : Layout.duration-col;
-                horizontal-alignment: right;
-            }
+                    Icon {
+                        size: 18px;
+                        source: Icons.minus;
+                        colorize: root.inks.faint;
+                    }
 
-            // 更多:与长按是同一个菜单。宽版式悬停才出现,紧凑版式常驻。
-            more-hit := TouchArea {
-                width: Shell.compact ? 32px : 28px;
-                mouse-cursor: pointer;
-                accessible-role: button;
-                accessible-label: "更多操作";
-                accessible-action-default => { line.open-menu(); }
-                Icon {
-                    size: Shell.compact ? 18px : 20px;
-                    source: Icons.dots-three;
-                    colorize: Shell.compact ? Theme.text-faint : Theme.text-dim;
-                    opacity: Shell.compact || line.hovered ? 1 : 0;
+                    // 同红心:不冒泡到整行,否则移除的同时会把这首放出来
+                    clicked => { root.remove(line.track.id); }
                 }
-                clicked => { line.open-menu(); }
+
+                // 时长让位给「加载中」:正在加载时时长不是用户在等的信息。
+                // 紧凑版式不摆时长,只在加载时摆那一句。
+                if !Shell.compact || line.track.loading: Text {
+                    text: line.track.loading ? "加载中…" : line.track.duration;
+                    color: line.track.loading ? root.inks.accent-ink : root.inks.faint;
+                    font-size: TextSize.small;
+                    vertical-alignment: center;
+                    width: Shell.compact ? self.preferred-width : Layout.duration-col;
+                    horizontal-alignment: right;
+                }
+
+                // 更多:与长按是同一个菜单。宽版式悬停才出现,紧凑版式常驻。
+                more-hit := TouchArea {
+                    width: Shell.compact ? 32px : 28px;
+                    mouse-cursor: pointer;
+                    accessible-role: button;
+                    accessible-label: "更多操作";
+                    accessible-action-default => { line.open-menu(); }
+                    Icon {
+                        size: Shell.compact ? 18px : 20px;
+                        source: Icons.dots-three;
+                        colorize: Shell.compact ? root.inks.faint : root.inks.dim;
+                        opacity: Shell.compact || line.hovered ? 1 : 0;
+                    }
+                    clicked => { line.open-menu(); }
+                }
             }
         }
     }
@@ -461,7 +463,6 @@ export component TrackHeader inherits Rectangle {
 // 再是各个筛选 chip。分组是一颗选择型 chip,点开就地摆出几种分法。分堆、筛选、
 // 每个 chip 数几首都在 Rust(app_core::facets),这里只摆、只喊回调。
 
-// 横滑行右缘的渐隐:还有内容在右边。只是提示,不挡点击。
 // chips 之间的竖线分隔。
 component ChipSeparator inherits VerticalLayout {
     alignment: center;

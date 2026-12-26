@@ -15,7 +15,8 @@
 // 三面轮换随棱柱一起退场(#83 not planned):它是给棱柱当面的,棱柱撤回后
 // 只剩代价 —— 每面内容不一样多、宽度就不一样,翻一次面条变一次长。
 
-import { Theme, Type, Elevation, Radius, Motion, Space, TextSize, Layout, Weight } from "theme.slint";
+import { Theme, Type, Radius, Motion, Space, TextSize, Layout, Weight, Glass, GlassTone } from "theme.slint";
+import { GlassPane } from "glass.slint";
 import { IconButton } from "widgets.slint";
 import { Icon, Icons } from "icons.slint";
 import { PlayKey } from "controls.slint";
@@ -26,33 +27,34 @@ import { Shell } from "globals/shell.slint";
 import { Library } from "globals/library.slint";
 import { Viz } from "globals/viz.slint";
 
-// 控制条占掉页面底部多少 —— 给**页面**用,不给条自己用。
+// 条占着底部多少。会滚的页面按它在内容最后留空(列表的 `tail`、整页的 padding),
+// 内容本身一直铺到底、从玻璃底下过去。
 //
 // 条长在一个 `if` 里,而条件子元素在 slint 里既引用不到、也不给父元素贡献
-// preferred 尺寸(与 DrawerMetrics 同一个理由,ADR 0028 栽过一次)。页面要
-// 在底部留出这么多,否则最后一行内容就压在条底下 —— 看得见、点不着,而
-// Flickable 也滚不出来:能滚的余量少于条身高度时,那一段永远够不到(#108 AC-8)。
+// preferred 尺寸(与 DrawerMetrics 同一个理由,ADR 0028 栽过一次)。留少了,最后一行
+// 就永远压在条底下:看得见、点不着,滚也滚不出来(#108 AC-8)。
 export global BarMetrics {
     // 条身高度(Layout.bar-h / bar-h-compact)。**唯一的一份** —— PlayerBar 自己的
     // `bar-h` 也读这里,免得页面按一个数留空、条按另一个数画。
     out property <length> bar-h: Shell.compact ? Layout.bar-h-compact : Layout.bar-h;
     // 条底到面板底的间隙,与 app.slint 摆条那一行是同一个数。
     out property <length> bottom-gap: Shell.compact ? 8px : 20px;
-    // 页面底部该留的空:条身 + 上下两头的空气。
+    // 最后一行内容之后该留的空:条身 + 上下两头的空气。
     out property <length> page-reserve: self.bar-h + self.bottom-gap * 2;
 }
 
 // 上一首、播放、下一首。宽窄两种排法共用。
 component TransportKeys inherits HorizontalLayout {
     in property <length> key-size;
-    in property <bool> immersive;
+    in property <GlassTone> glass;
     spacing: Shell.compact ? 2px : 14px;
     VerticalLayout {
         alignment: center;
         IconButton {
+            inks: root.glass.inks;
             diameter: root.key-size;
             icon-size: 20px;
-            ink: root.immersive ? Theme.immersive-text : Theme.text;
+            ink: root.glass.inks.text;
             icon: Icons.skip-back-fill;
             label: "上一首";
             clicked => { Player.prev-track(); }
@@ -61,6 +63,7 @@ component TransportKeys inherits HorizontalLayout {
     VerticalLayout {
         alignment: center;
         play-key := PlayKey {
+            inks: root.glass.inks;
             is-playing: Player.is-playing;
             long: Shell.compact ? 44px : 64px;
             short: Shell.compact ? 44px : 36px;
@@ -70,9 +73,10 @@ component TransportKeys inherits HorizontalLayout {
     VerticalLayout {
         alignment: center;
         IconButton {
+            inks: root.glass.inks;
             diameter: root.key-size;
             icon-size: 20px;
-            ink: root.immersive ? Theme.immersive-text : Theme.text;
+            ink: root.glass.inks.text;
             icon: Icons.skip-forward-fill;
             label: "下一首";
             clicked => { Player.next-track(); }
@@ -87,15 +91,15 @@ component BarKey inherits VerticalLayout {
     in property <bool> lit;
     in property <bool> enabled: true;
     in property <bool> checkable: false;
-    in property <bool> immersive;
+    in property <GlassTone> glass;
     callback clicked;
     alignment: center;
     IconButton {
+        inks: root.glass.inks;
         diameter: 36px;
         icon-size: 20px;
         icon: root.icon;
-        ink: root.lit ? (root.immersive ? Theme.immersive-accent : Theme.playing.accent-ink)
-            : root.immersive ? Theme.immersive-dim : Theme.text-dim;
+        ink: root.lit ? root.glass.inks.accent-ink : root.glass.inks.dim;
         label: root.label;
         enabled: root.enabled;
         checkable: root.checkable;
@@ -109,6 +113,9 @@ export component PlayerBar inherits Rectangle {
     in property <bool> immersive: false;
     // 可用宽度的上限,由调用点按容器给。
     in property <length> width-cap: 100000px;
+
+    // 哪一种玻璃由摆条的地方按底下会滚过什么来给(theme.slint 的 `Glass`)。
+    in property <GlassTone> glass: root.immersive ? Glass.immersive : Glass.bar;
 
     // 抽屉开着没有。私有于界面:Rust 不关心用户把抽屉拉没拉开。
     property <bool> drawer-open: false;
@@ -163,6 +170,7 @@ export component PlayerBar inherits Rectangle {
         y: 0;
         width: 100%;
         height: root.drawer-h;
+        glass: root.immersive ? Glass.immersive-drawer : Glass.drawer;
         modes-shown: root.slim;
         volume-shown: !root.roomy;
         shuffle-on: Player.shuffle-on;
@@ -197,16 +205,15 @@ export component PlayerBar inherits Rectangle {
         y: parent.height - root.bar-h;
         width: 100%;
         height: root.bar-h;
-        border-radius: Shell.compact ? Radius.lg : Radius.xl;
-        background: root.immersive ? Theme.immersive-raised : Theme.raised;
-        border-width: Theme.dark || root.immersive ? 0px : 1px;
-        border-color: Theme.line;
-        inner-shadow-offset-y: Theme.dark || root.immersive ? 1px : 0px;
-        inner-shadow-color: root.immersive ? #ffffff14 : Theme.edge;
-        drop-shadow-offset-y: Elevation.float-y;
-        drop-shadow-blur: Elevation.float-blur;
-        drop-shadow-spread: Elevation.float-spread;
-        drop-shadow-color: Elevation.float-color;
+
+        GlassPane {
+            width: 100%;
+            height: 100%;
+            tone: root.glass;
+            corner: Shell.compact ? Radius.lg : Radius.xl;
+        }
+        // 底下就是列表的行:条上没有键的地方也得接住点击,否则点歌名会点歌。
+        TouchArea { }
 
         HorizontalLayout {
             padding-left: root.pad-left;
@@ -271,7 +278,7 @@ export component PlayerBar inherits Rectangle {
 
                 title := Text {
                     text: Viz.now-title;
-                    color: root.immersive ? Theme.immersive-text : Theme.text;
+                    color: root.glass.inks.text;
                     font-size: Shell.compact ? TextSize.body : TextSize.row;
                     font-weight: Weight.semibold;
                     overflow: elide;
@@ -279,7 +286,7 @@ export component PlayerBar inherits Rectangle {
                 Text {
                     text: Player.download-percent >= 0 && root.slim ? "已缓冲 " + Player.download-percent + "%"
                         : Player.buffering && root.slim ? "缓冲中…" : Viz.now-artists;
-                    color: root.immersive ? Theme.immersive-dim : Theme.text-dim;
+                    color: root.glass.inks.dim;
                     font-size: TextSize.small;
                     overflow: elide;
                 }
@@ -287,7 +294,7 @@ export component PlayerBar inherits Rectangle {
 
             if root.slim: TransportKeys {
                 key-size: root.key-size;
-                immersive: root.immersive;
+                glass: root.glass;
             }
             // 中间那一段另外居中摆,这里只把它的位置空出来。
             if !root.slim: Rectangle { width: root.middle-w; }
@@ -297,7 +304,7 @@ export component PlayerBar inherits Rectangle {
                 alignment: end;
                 spacing: 2px;
                 if !root.slim: BarKey {
-                    immersive: root.immersive;
+                    glass: root.glass;
                     icon: Player.now-liked ? Icons.heart-fill : Icons.heart;
                     lit: Player.now-liked;
                     label: Player.now-liked ? "取消喜欢" : "喜欢";
@@ -305,7 +312,7 @@ export component PlayerBar inherits Rectangle {
                     clicked => { Library.toggle-liked(Player.now-id, !Player.now-liked); }
                 }
                 if !root.slim: BarKey {
-                    immersive: root.immersive;
+                    glass: root.glass;
                     icon: Icons.shuffle;
                     lit: Player.shuffle-on;
                     checkable: true;
@@ -313,7 +320,7 @@ export component PlayerBar inherits Rectangle {
                     clicked => { Player.shuffle-toggled(); }
                 }
                 if !root.slim: BarKey {
-                    immersive: root.immersive;
+                    glass: root.glass;
                     icon: Player.loop-mode == 2 ? Icons.repeat-once : Icons.repeat;
                     lit: Player.loop-mode > 0;
                     checkable: true;
@@ -326,6 +333,7 @@ export component PlayerBar inherits Rectangle {
                     padding-left: Space.sm;
                     padding-right: Space.sm;
                     VolumeControl {
+                        inks: root.glass.inks;
                         expanded: true;
                         volume: Player.volume;
                         changed(v) => { Player.volume-changed(v); }
@@ -335,10 +343,11 @@ export component PlayerBar inherits Rectangle {
                 VerticalLayout {
                     alignment: center;
                     more := IconButton {
+                        inks: root.glass.inks;
                         diameter: 36px;
                         icon-size: 20px;
                         icon: root.drawer-open ? Icons.caret-down : Icons.caret-up;
-                        ink: root.immersive ? Theme.immersive-text : Theme.text-dim;
+                        ink: root.glass.inks.dim;
                         label: root.drawer-open ? "收起更多" : "更多";
                         checkable: true;
                         checked: root.drawer-open;
@@ -358,7 +367,7 @@ export component PlayerBar inherits Rectangle {
                 alignment: center;
                 TransportKeys {
                     key-size: root.key-size;
-                    immersive: root.immersive;
+                    glass: root.glass;
                 }
             }
             HorizontalLayout {
@@ -368,6 +377,7 @@ export component PlayerBar inherits Rectangle {
                     alignment: center;
                     horizontal-stretch: 1;
                     track := ProgressBar {
+                        inks: root.glass.inks;
                         slim: true;
                         pinned: true;
                         ratio: Player.progress-ratio;
@@ -378,8 +388,8 @@ export component PlayerBar inherits Rectangle {
                 clock := Text {
                     text: Player.download-percent >= 0 ? "已缓冲 " + Player.download-percent + "%"
                         : Player.buffering ? "缓冲中…" : Player.progress-text;
-                    color: Player.buffering || Player.download-percent >= 0 ? Theme.playing.accent-ink
-                        : root.immersive ? Theme.immersive-faint : Theme.text-faint;
+                    color: Player.buffering || Player.download-percent >= 0
+                        ? root.glass.inks.text : root.glass.inks.dim;
                     font-size: TextSize.caption;
                     vertical-alignment: center;
                 }
@@ -388,6 +398,7 @@ export component PlayerBar inherits Rectangle {
 
         // 只剩一段时的进度:贴着条身下缘的一道细轨。**恒常驻**:触屏没有悬停。
         if root.slim: ProgressBar {
+            inks: root.glass.inks;
             slim: true;
             pinned: true;
             x: root.pad-left + root.cover-size + 14px;

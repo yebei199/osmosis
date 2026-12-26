@@ -15,9 +15,11 @@ use crate::{MainWindow, PlaylistRow};
 
 mod edit;
 mod rules;
+mod shelf;
 
 pub(crate) use edit::bind_edit;
 pub(crate) use rules::*;
+pub(crate) use shelf::{Shelf, bind_shelf};
 
 /// 正在编辑什么。
 ///
@@ -97,33 +99,11 @@ fn refs_of(tracks: &[TrackDto]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// 给这一批歌单挨个把封面取上。
-///
-/// 已经在内存里的那些在这一帧就摆上,剩下的去后台问磁盘、再不行上网。
-pub fn fetch_covers(
-    ui: &MainWindow,
-    art: &crate::imagery::artwork::Artwork,
-    lists: &[PlaylistDto],
-) {
-    for list in lists {
-        let Some(url) = list.cover.as_deref() else {
-            continue;
-        };
-        crate::imagery::artwork::ensure(
-            ui, art, &list.id, url,
-        );
-    }
-    crate::imagery::artwork::apply(ui, art);
-}
-
 /// 拉一次歌单列表,填进界面。
 ///
 /// 先摆本地缓存里上次那份,新的回来且不同再换(#123)。
-pub fn refresh(
-    ui: &MainWindow,
-    art: &crate::imagery::artwork::Artwork,
-) {
-    let art = art.clone();
+pub fn refresh(ui: &MainWindow, shelf: &Shelf) {
+    let shelf = shelf.clone();
     let weak = ui.as_weak();
 
     let _ = slint::spawn_local(async move {
@@ -131,7 +111,7 @@ pub fn refresh(
         if let Some(stale) = &stale
             && let Some(ui) = weak.upgrade()
         {
-            fill(&ui, &art, &stale.playlists);
+            fill(&ui, &shelf, stale.playlists.clone());
         }
 
         let found = api::playlists().await;
@@ -139,7 +119,7 @@ pub fn refresh(
 
         match found {
             Ok(dto) if stale.as_ref() == Some(&dto) => {}
-            Ok(dto) => fill(&ui, &art, &dto.playlists),
+            Ok(dto) => fill(&ui, &shelf, dto.playlists),
             Err(err)
                 if crate::pages::account::handle_session_expiry(
                     &ui, &err,
@@ -149,11 +129,11 @@ pub fn refresh(
     });
 }
 
-/// 把一份歌单列表摆进界面。
+/// 把一份歌单列表摆进界面。封面等卡片滑进可见区再取(见 [`shelf`])。
 fn fill(
     ui: &MainWindow,
-    art: &crate::imagery::artwork::Artwork,
-    lists: &[PlaylistDto],
+    shelf: &Shelf,
+    lists: Vec<PlaylistDto>,
 ) {
     use slint::Model as _;
 
@@ -171,9 +151,7 @@ fn fill(
             )),
         ),
     }
-    // 行先摆上,封面随后回填 —— 等图到齐再摆的话,
-    // 网络慢时整张列表都是空的。
-    fetch_covers(ui, art, lists);
+    shelf.stock(ui, lists);
 }
 
 /// 原地改成 `rows` 那一份:只动有变化的行,多了截掉、少了补上(#137 ⑥)。
@@ -270,20 +248,19 @@ mod tests {
 
         i_slint_backend_testing::init_no_event_loop();
         let ui = MainWindow::new().expect("建不出主窗口");
-        let art =
-            crate::imagery::artwork::Artwork::default();
+        let shelf = Shelf::default();
 
         fill(
             &ui,
-            &art,
-            &[list("1", "甲"), list("2", "乙")],
+            &shelf,
+            vec![list("1", "甲"), list("2", "乙")],
         );
         let model = ui.global::<Library>().get_playlists();
 
         fill(
             &ui,
-            &art,
-            &[
+            &shelf,
+            vec![
                 list("1", "甲"),
                 list("2", "乙改"),
                 list("3", "丙"),
@@ -298,7 +275,7 @@ mod tests {
             .collect();
         assert_eq!(names, ["甲", "乙改", "丙"]);
 
-        fill(&ui, &art, &[list("3", "丙")]);
+        fill(&ui, &shelf, vec![list("3", "丙")]);
         let names: Vec<String> = ui
             .global::<Library>()
             .get_playlists()

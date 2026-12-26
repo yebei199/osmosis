@@ -11,7 +11,7 @@
 - `library/`:我的库 —— 红心与歌单。
 - `sync/`:信令连接、设备名册与遥控的界面状态。仅原生 target。
 - 根下:`music`(音乐页,最大的一块)、`media`(系统媒体控件的接缝)、
-  `viz`、`progress`、`notice`、`theme`、`motion`(动态效果与日夜开关)、
+  `viz`、`progress`、`numerals`、`notice`、`theme`、`motion`(动态效果与日夜开关)、
   `update`(设置页的档位行与应用内升级,安装器由平台入口注入)。
 
 不负责领域规则(那在 `app-core`)、不负责请求(那在 `api`)、不负责渲染

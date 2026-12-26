@@ -280,3 +280,38 @@ fn leaving_downloads_preserves_playback_and_browse_state() {
         0
     );
 }
+
+/// 海报上的两个数:单位随大小换,读得出来就好;目录是空的就不写「0 首」。
+#[test]
+fn the_poster_says_how_many_and_how_big() {
+    const MB: u64 = 1024 * 1024;
+    let said = |sizes: &[u64]| {
+        let state = State {
+            entries: sizes
+                .iter()
+                .enumerate()
+                .map(|(index, size)| {
+                    entry(&index.to_string(), *size)
+                })
+                .collect(),
+            ..State::default()
+        };
+        super::super::downloads::totals(&state)
+            .iter()
+            .map(|stat| {
+                format!("{} {}", stat.value, stat.unit)
+            })
+            .collect::<Vec<_>>()
+    };
+
+    assert!(said(&[]).is_empty());
+    assert_eq!(said(&[MB * 3 / 2]), ["1 首", "1.5 MB"]);
+    assert_eq!(
+        said(&[300 * MB, 56 * MB]),
+        ["2 首", "356 MB"]
+    );
+    assert_eq!(
+        said(&[1024 * MB, 512 * MB]),
+        ["2 首", "1.5 GB"]
+    );
+}

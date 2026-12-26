@@ -4,15 +4,14 @@ use i_slint_backend_testing as testing;
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use ui::{
-    Library, MainWindow, PlaylistRow, Session, Shell,
+    Library, LyricRow, MainWindow, PlaylistRow, Session,
+    Shell, Viz,
 };
 
 fn window(width: f32) -> MainWindow {
-    let ui = MainWindow::new().expect("建不出主窗口");
+    let ui = crate::another_signed_in(width < 600.0);
     ui.window()
         .set_size(slint::LogicalSize::new(width, 800.0));
-    ui.global::<Shell>().set_compact(width < 600.0);
-    ui.global::<Session>().set_logged_in(true);
     ui.global::<Shell>().set_destination(0);
     ui.global::<Shell>().set_destination(1);
     ui
@@ -79,6 +78,38 @@ fn click(
     );
 }
 
+fn centre(
+    h: &testing::ElementHandle,
+) -> slint::LogicalPosition {
+    let (at, size) = (h.absolute_position(), h.size());
+    slint::LogicalPosition::new(
+        at.x + size.width / 2.0,
+        at.y + size.height / 2.0,
+    )
+}
+
+/// 列表里只有一张歌单，点它就打开详情。
+fn one_playlist_that_opens(ui: &MainWindow) {
+    let library = ui.global::<Library>();
+    library.set_playlists(ModelRc::new(VecModel::from(
+        vec![PlaylistRow {
+            id: "first".into(),
+            name: "测试歌单".into(),
+            subtitle: "1 首".into(),
+            source: 2,
+            ..Default::default()
+        }],
+    )));
+    let weak = ui.as_weak();
+    library.on_open_playlist(move |id, _| {
+        similar_asserts::assert_eq!(id, "first");
+        weak.upgrade()
+            .expect("点击时窗口仍存在")
+            .global::<Library>()
+            .set_open_playlist_name("测试歌单".into());
+    });
+}
+
 /// F-002：在真实输入框填字，开关播放页后重新查框，防止旧句柄掩盖重建。
 #[test]
 fn search_text_survives_opening_and_closing_the_play_page()
@@ -124,38 +155,9 @@ fn the_play_page_blocks_pointer_input_to_the_retained_shell()
         for mask in [0, 7] {
             let ui = window(width);
             strips(&ui, mask);
-            ui.global::<Library>().set_playlists(
-                ModelRc::new(VecModel::from(vec![
-                    PlaylistRow {
-                        id: "first".into(),
-                        name: "测试歌单".into(),
-                        subtitle: "1 首".into(),
-                        source: 2,
-                        cover: Default::default(),
-                    },
-                ])),
-            );
-            let weak = ui.as_weak();
-            ui.global::<Library>().on_open_playlist(
-                move |id, _| {
-                    similar_asserts::assert_eq!(
-                        id, "first"
-                    );
-                    weak.upgrade()
-                        .expect("点击时窗口仍存在")
-                        .global::<Library>()
-                        .set_open_playlist_name(
-                            "测试歌单".into(),
-                        );
-                },
-            );
+            one_playlist_that_opens(&ui);
             let row = element(&ui, "PlaylistList::touch");
-            let position = slint::LogicalPosition::new(
-                row.absolute_position().x
-                    + row.size().width / 2.0,
-                row.absolute_position().y
-                    + row.size().height / 2.0,
-            );
+            let position = centre(&row);
             ui.global::<Shell>().set_play_page_open(true);
             click(&ui, position);
             assert!(
@@ -186,11 +188,7 @@ fn every_strip_combination_reserves_space_in_both_layouts()
     testing::init_no_event_loop();
     for width in [420.0, 1000.0] {
         let ui = window(width);
-        let page_id = if width < 600.0 {
-            "MusicPage::page-title"
-        } else {
-            "MusicPage::playlist-list"
-        };
+        let page_id = "MusicPage::hero";
         let initial_y =
             element(&ui, page_id).absolute_position().y;
         for mask in 1..8 {
@@ -241,6 +239,38 @@ fn every_strip_combination_reserves_space_in_both_layouts()
     }
 }
 
+/// 播放页的歌名摆在哪看这首有没有歌词:没有就居中,有就在歌词栏顶上。
+const PLAY_TITLES: [(bool, &str); 2] = [
+    (false, "PlayPage::solo-title"),
+    (true, "PlayPage::play-title"),
+];
+
+/// 摆上或撤下歌词，等换版式的过渡走完。
+fn put_lyrics(ui: &MainWindow, sung: bool) {
+    let rows = if sung {
+        vec![LyricRow {
+            text: "只有一句".into(),
+            ..Default::default()
+        }]
+    } else {
+        Vec::new()
+    };
+    ui.global::<Viz>()
+        .set_lyric_rows(ModelRc::new(VecModel::from(rows)));
+    // 动画从第一次被读到那一刻起算，查一遍元素就是读。
+    for _ in 0..2 {
+        testing::mock_elapsed_time(
+            std::time::Duration::ZERO,
+        );
+        for (_, title) in PLAY_TITLES {
+            let _ = crate::present(ui, title);
+        }
+        testing::mock_elapsed_time(
+            std::time::Duration::from_millis(700),
+        );
+    }
+}
+
 /// 背景铺满窗口时，登录表单和播放内容仍共用状态条的让位空间。
 #[test]
 fn login_and_play_pages_move_below_the_status_stack() {
@@ -258,12 +288,13 @@ fn login_and_play_pages_move_below_the_status_stack() {
     );
     ui.global::<Session>().set_logged_in(true);
     ui.global::<Shell>().set_play_page_open(true);
-    assert!(
-        element(&ui, "PlayPage::play-title")
-            .absolute_position()
-            .y
-            >= end
-    );
+    for (sung, title) in PLAY_TITLES {
+        put_lyrics(&ui, sung);
+        assert!(
+            element(&ui, title).absolute_position().y
+                >= end
+        );
+    }
 }
 
 /// 两种组状态的操作都达到触控下限，保留原来的加入与退出标签。
@@ -293,28 +324,7 @@ fn the_first_playlist_opens_through_a_real_pointer_click() {
     testing::init_no_event_loop();
     for width in [420.0, 1000.0] {
         let ui = window(width);
-        ui.global::<Library>().set_playlists(ModelRc::new(
-            VecModel::from(vec![PlaylistRow {
-                id: "first".into(),
-                name: "测试歌单".into(),
-                subtitle: "1 首".into(),
-                source: 2,
-                cover: Default::default(),
-            }]),
-        ));
-        let weak = ui.as_weak();
-        ui.global::<Library>().on_open_playlist(
-            move |id, _| {
-                let ui = weak
-                    .upgrade()
-                    .expect("点击时窗口仍存在");
-                assert_eq!(id, "first");
-                ui.global::<Library>()
-                    .set_open_playlist_name(
-                        "测试歌单".into(),
-                    );
-            },
-        );
+        one_playlist_that_opens(&ui);
         strips(&ui, 7);
         let row = element(&ui, "PlaylistList::touch");
         assert!(
@@ -324,27 +334,8 @@ fn the_first_playlist_opens_through_a_real_pointer_click() {
                     "MainWindow::download-strip"
                 ))
         );
-        let position = slint::LogicalPosition::new(
-            row.absolute_position().x
-                + row.size().width / 2.0,
-            row.absolute_position().y
-                + row.size().height / 2.0,
-        );
-        ui.window().dispatch_event(
-            WindowEvent::PointerMoved { position },
-        );
-        ui.window().dispatch_event(
-            WindowEvent::PointerPressed {
-                position,
-                button: PointerEventButton::Left,
-            },
-        );
-        ui.window().dispatch_event(
-            WindowEvent::PointerReleased {
-                position,
-                button: PointerEventButton::Left,
-            },
-        );
+        let position = centre(&row);
+        click(&ui, position);
         assert!(
             testing::ElementHandle::find_by_element_id(
                 &ui,
@@ -365,48 +356,50 @@ fn play_background_fills_the_window_without_covering_content()
     for width in [420.0, 1000.0] {
         let ui = window(width);
         ui.global::<Shell>().set_play_page_open(true);
-        for mask in 0..8 {
-            strips(&ui, mask);
-            let page = testing::ElementHandle::find_by_element_type_name(&ui, "PlayPage")
-                .next().expect("播放页该展开");
-            let background = page
-                .query_descendants()
-                .match_type_name("Rectangle")
-                .find_first()
-                .expect("播放页该有背景");
-            assert_eq!(
-                background.absolute_position().y,
-                0.0,
-                "背景被状态条截断，width={width} mask={mask}"
-            );
-            assert_eq!(
-                background.size().height,
-                800.0,
-                "播放背景未铺满窗口，width={width} mask={mask}"
-            );
-            let end = [
-                "MainWindow::banner",
-                "MainWindow::group-strip",
-                "MainWindow::download-strip",
-            ]
-            .into_iter()
-            .filter_map(|id| {
-                testing::ElementHandle::find_by_element_id(
-                    &ui, id,
-                )
-                .next()
-            })
-            .map(|h| bottom(&h))
-            .fold(0.0_f32, f32::max);
-            for id in [
-                "PlayPage::play-title",
-                "PlayPage::player-bar",
-            ] {
-                assert!(
-                    element(&ui, id).absolute_position().y
-                        >= end,
-                    "播放内容被状态条覆盖，{id} width={width} mask={mask}"
+        for (sung, title) in PLAY_TITLES {
+            put_lyrics(&ui, sung);
+            for mask in 0..8 {
+                strips(&ui, mask);
+                let page = testing::ElementHandle::find_by_element_type_name(&ui, "PlayPage")
+                    .next().expect("播放页该展开");
+                let background = page
+                    .query_descendants()
+                    .match_type_name("Rectangle")
+                    .find_first()
+                    .expect("播放页该有背景");
+                assert_eq!(
+                    background.absolute_position().y,
+                    0.0,
+                    "背景被状态条截断，width={width} mask={mask}"
                 );
+                assert_eq!(
+                    background.size().height,
+                    800.0,
+                    "播放背景未铺满窗口，width={width} mask={mask}"
+                );
+                let end = [
+                    "MainWindow::banner",
+                    "MainWindow::group-strip",
+                    "MainWindow::download-strip",
+                ]
+                .into_iter()
+                .filter_map(|id| {
+                    testing::ElementHandle::find_by_element_id(
+                        &ui, id,
+                    )
+                    .next()
+                })
+                .map(|h| bottom(&h))
+                .fold(0.0_f32, f32::max);
+                for id in [title, "PlayPage::player-bar"] {
+                    assert!(
+                        element(&ui, id)
+                            .absolute_position()
+                            .y
+                            >= end,
+                        "播放内容被状态条覆盖，{id} width={width} mask={mask}"
+                    );
+                }
             }
         }
     }

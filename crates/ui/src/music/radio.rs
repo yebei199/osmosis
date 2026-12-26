@@ -240,16 +240,13 @@ pub(super) fn start(
 /// 电台区被点开:只在手上没有歌时开私人 FM(用户 2026-11-10:点开电台不打断正在
 /// 放的歌)。队列里有当前这首(在放、暂停着、重启后恢复的),就只把共享歌单摆出来。
 pub(super) fn open(ui: &MainWindow, deck: &Deck) {
-    let fm_playing = owns_batch(deck)
-        && deck.radio.inner.borrow().mode
-            == Some(api::RadioMode::Fm);
-    // 手上有一首(在放、暂停着、重启后恢复的)就不换掉它;组里看全局状态
-    let player = ui.global::<Player>();
-    let holding = deck.queue.borrow().current().is_some()
-        || deck.group.now().is_some()
-        || player.get_is_playing()
-        || player.get_now_loading();
-    if fm_playing || holding {
+    if starts_fresh(ui, deck) {
+        start(ui, deck, api::RadioMode::Fm);
+        return;
+    }
+    if deck.views.holds(&ViewSource::Radio)
+        || heart_owns(deck)
+    {
         show_section(
             ui,
             deck,
@@ -259,7 +256,44 @@ pub(super) fn open(ui: &MainWindow, deck: &Deck) {
         refresh(ui, deck);
         return;
     }
-    start(ui, deck, api::RadioMode::Fm);
+    // 手上还没有这份歌单:走一次正经的取数,页面才说得出「正在取」,而不是「没有」
+    let fetching = deck.clone();
+    fetch_into(
+        &ui.as_weak(),
+        deck,
+        Action::begin("radio"),
+        ViewSource::Radio,
+        async move {
+            let list = api::radio_list().await?;
+            remember(&fetching, list);
+            Ok(shown(&fetching))
+        },
+    );
+}
+
+/// 点开电台要不要当场开私人 FM。手上有一首(在放、暂停着、重启后恢复的)就不换掉它;
+/// 组里看全局状态。
+pub(super) fn starts_fresh(
+    ui: &MainWindow,
+    deck: &Deck,
+) -> bool {
+    let fm_playing = owns_batch(deck)
+        && deck.radio.inner.borrow().mode
+            == Some(api::RadioMode::Fm);
+    let player = ui.global::<Player>();
+    let holding = deck.queue.borrow().current().is_some()
+        || deck.group.now().is_some()
+        || player.get_is_playing()
+        || player.get_now_loading();
+    !fm_playing && !holding
+}
+
+/// 心动模式在放:电台区摆的是它那一批,不是共享歌单。
+fn heart_owns(deck: &Deck) -> bool {
+    matches!(
+        deck.radio.inner.borrow().mode,
+        Some(api::RadioMode::Heart { .. })
+    ) && owns_batch(deck)
 }
 
 /// 拿到的这一批起播,并记下它是电台的。
@@ -805,11 +839,7 @@ fn shown(deck: &Deck) -> TracksDto {
 /// 把共享歌单摆进电台区那份视图;正看着电台区就当场换上。
 /// 心动模式在放时电台区归它,不动。
 fn show_list(ui: &MainWindow, deck: &Deck) {
-    if matches!(
-        deck.radio.inner.borrow().mode,
-        Some(api::RadioMode::Heart { .. })
-    ) && owns_batch(deck)
-    {
+    if heart_owns(deck) {
         return;
     }
     let ticket =

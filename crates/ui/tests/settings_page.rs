@@ -3,7 +3,7 @@
 //! 主题三档与退出登录都是「喊一声,值由 Rust 写回」:控件自己不置位,
 //! 这里钉的就是喊没喊、喊的是哪一档。
 
-use crate::{element, tally};
+use crate::{element, present, signed_in, tally};
 use i_slint_backend_testing as testing;
 use slint::ComponentHandle;
 use ui::MainWindow;
@@ -12,13 +12,83 @@ use ui::Session;
 use ui::Shell;
 
 fn settings_page() -> MainWindow {
-    testing::init_no_event_loop();
-    let ui = MainWindow::new().expect("建不出主窗口");
-    ui.global::<Session>().set_logged_in(true);
-    // 设置页是 tab 3(个人主页插在 2)。
+    let ui = signed_in(false);
     ui.global::<Shell>().set_destination(8);
-    ui.global::<Shell>().set_compact(false);
+    // 宽版式:左边一列分类。拉高到整页都在视口里 —— 被裁掉的元素遍历不到。
+    ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 1600.0));
     ui
+}
+
+/// 左列里的某一类。
+fn category(
+    ui: &MainWindow,
+    label: &str,
+) -> testing::ElementHandle {
+    testing::ElementHandle::find_by_element_id(
+        ui,
+        "CategoryRow::touch",
+    )
+    .find(|row| {
+        row.accessible_label().is_some_and(|l| l == label)
+    })
+    .unwrap_or_else(|| panic!("左列找不到「{label}」"))
+}
+
+fn open(ui: &MainWindow, label: &str) {
+    category(ui, label).invoke_accessible_default_action();
+}
+
+/// 每一类里认得出它的一个元素。
+const LANDMARKS: [(&str, &str); 4] = [
+    ("外观", "SettingsPage::follow-toggle"),
+    ("动态效果", "SettingsPage::motion-toggle"),
+    ("账号", "SettingsPage::logout-button"),
+    ("关于", "SettingsPage::update-button"),
+];
+
+/// 宽版式一次只摆一类,左列报得出选中的是哪一类。
+#[test]
+fn wide_settings_show_one_category_at_a_time() {
+    let ui = settings_page();
+    ui.global::<ui::Profile>()
+        .set_update_action("检查更新".into());
+
+    assert_eq!(
+        category(&ui, "外观").accessible_checked(),
+        Some(true),
+        "进来先看外观"
+    );
+    for (label, _) in LANDMARKS {
+        open(&ui, label);
+        for (other, id) in LANDMARKS {
+            assert_eq!(
+                present(&ui, id),
+                other == label,
+                "选了「{label}」时的 {id}"
+            );
+            assert_eq!(
+                category(&ui, other).accessible_checked(),
+                Some(other == label)
+            );
+        }
+    }
+}
+
+/// 窄版式没有左列,每一类都在页面上。
+#[test]
+fn narrow_settings_list_every_category() {
+    let ui = settings_page();
+    ui.window()
+        .set_size(slint::LogicalSize::new(420.0, 2400.0));
+    ui.global::<Shell>().set_compact(true);
+    ui.global::<ui::Profile>()
+        .set_update_action("检查更新".into());
+
+    assert!(!present(&ui, "CategoryRow::touch"));
+    for (label, id) in LANDMARKS {
+        assert!(present(&ui, id), "「{label}」不在页面上");
+    }
 }
 
 fn invoke(ui: &MainWindow, id: &str) {
@@ -87,6 +157,7 @@ fn the_follow_system_toggle_reports_mode_two() {
 #[test]
 fn the_motion_toggle_asks_without_flipping() {
     let ui = settings_page();
+    open(&ui, "动态效果");
     ui.global::<Shell>().set_motion_on(true);
 
     let (asked, count) = tally();
@@ -105,6 +176,7 @@ fn the_motion_toggle_asks_without_flipping() {
 #[test]
 fn logging_out_asks_without_flipping_the_state() {
     let ui = settings_page();
+    open(&ui, "账号");
 
     let (asked, count) = tally();
     ui.global::<Session>().on_logout(count);
@@ -123,9 +195,7 @@ fn logging_out_asks_without_flipping_the_state() {
 #[test]
 fn the_update_button_shows_only_with_an_action() {
     let ui = settings_page();
-    // 「关于」在页底。视口外被裁掉的元素遍历不到,窗口拉高让整页都在视口里。
-    ui.window()
-        .set_size(slint::LogicalSize::new(704.0, 2000.0));
+    open(&ui, "关于");
     let profile = ui.global::<ui::Profile>();
     let button = |ui: &MainWindow| {
         testing::ElementHandle::find_by_element_id(
@@ -152,14 +222,13 @@ fn the_update_button_shows_only_with_an_action() {
 
 // ── 动效停止时间 ──
 
-/// 页面拉高到整页都在视口里;记下界面喊出来的分钟数,并像 Rust 那样夹住写回。
+/// 停在「动态效果」那一类;记下界面喊出来的分钟数,并像 Rust 那样夹住写回。
 fn stop_page(
     minutes: i32,
 ) -> (MainWindow, std::rc::Rc<std::cell::RefCell<Vec<i32>>>)
 {
     let ui = settings_page();
-    ui.window()
-        .set_size(slint::LogicalSize::new(704.0, 2000.0));
+    open(&ui, "动态效果");
     ui.global::<Shell>().set_ambient_stop_minutes(minutes);
     let asked = std::rc::Rc::new(std::cell::RefCell::new(
         Vec::new(),

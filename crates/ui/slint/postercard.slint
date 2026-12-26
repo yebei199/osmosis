@@ -1,0 +1,101 @@
+// 入口卡:一张小海报,点了去它讲的那一页。每日推荐旁边通向电台的就是它。
+//
+// 和大海报是同一种东西 —— 自己的底色、印出来的图形、压在上面的字;它不动,用的是印好的网点。
+// 竖着的一张还是横着的一条,看它自己的高宽。里面一律按坐标摆,不用布局:布局会把内容的尺寸
+// 反推给卡片,而内容又跟着卡片的高宽变,成了环。
+
+import { Theme, Tone, ToneSet, Motion, Radius, TextSize, Weight, Tracking } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+
+export component PosterCard inherits Rectangle {
+    in property <ToneSet> tones;
+    in property <image> print;
+    in property <string> title;
+    in property <string> line;
+    in property <string> label: root.title;
+    callback clicked;
+
+    property <Tone> tone: !root.tones.tinted ? Theme.page
+        : Theme.dark ? root.tones.dark : root.tones.light;
+    property <bool> upright: root.height > root.width * 0.6;
+    property <length> pad: root.upright ? 20px : 18px;
+    // 网点那张纸 2:1,贴着右缘:图形的中心落在离右缘约四分之一张纸的地方。
+    property <length> sheet-w: root.upright ? root.width * 2 : root.height * 4.4;
+
+    border-radius: Radius.lg;
+    clip: true;
+    background: root.tone.field;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    Image {
+        x: root.width - self.width;
+        y: (root.upright ? root.height * 0.36 : root.height / 2) - self.height / 2;
+        width: root.sheet-w;
+        height: root.sheet-w / 2;
+        source: root.print;
+        colorize: root.tone.print;
+    }
+    // 竖版的字在图形下面:网点往下淡进底色,字压在干净的底上。
+    if root.upright: Rectangle {
+        y: root.height * 0.42;
+        width: 100%;
+        height: root.height - self.y;
+        background: @linear-gradient(180deg, root.tone.field.with-alpha(0) 0%, root.tone.field 52%, root.tone.field 100%);
+    }
+    Rectangle {
+        background: touch.has-hover ? #ffffff14 : transparent;
+        animate background { duration: Motion.fast; easing: Motion.ease; }
+    }
+
+    title := Text {
+        x: root.pad;
+        y: root.upright ? root.height - 82px
+            : root.line-shown ? root.height / 2 - self.height - 1px : (root.height - self.height) / 2;
+        width: root.text-w;
+        text: root.title;
+        color: root.tone.field-text;
+        font-size: root.upright ? TextSize.display-compact : TextSize.title;
+        font-weight: Weight.bold;
+        letter-spacing: root.upright ? Tracking.display-compact : Tracking.title;
+        overflow: elide;
+        accessible-role: none;
+    }
+    Text {
+        visible: root.line-shown;
+        x: root.pad;
+        y: root.upright ? root.height - 40px : root.height / 2 + 3px;
+        width: root.text-w;
+        text: root.line;
+        color: root.tone.field-dim;
+        font-size: TextSize.small;
+        overflow: elide;
+        accessible-role: none;
+    }
+    // 横条里字让到图形左边;窄得摆不下那一句就只留标题。
+    property <length> text-w: root.upright ? root.width - 2 * root.pad - 44px
+        : root.width - root.pad - root.sheet-w * 0.42;
+    property <bool> line-shown: root.upright || root.text-w > 150px;
+
+    if root.upright: Rectangle {
+        x: root.width - self.width - 16px;
+        y: root.height - self.height - 18px;
+        width: 40px;
+        height: 40px;
+        border-radius: Radius.pill;
+        background: root.tone.solid;
+        transform-scale: touch.pressed ? 0.9 : 1.0;
+        animate transform-scale { duration: Motion.press; easing: Motion.press-ease; }
+        Icon {
+            size: 18px;
+            source: Icons.caret-right;
+            colorize: root.tone.solid-text;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}

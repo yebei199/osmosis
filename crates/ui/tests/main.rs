@@ -60,8 +60,13 @@ fn tally()
 
 /// 登录后的主窗口，版式由 `compact` 直接给定：无头后端里宽度推不出它。
 fn signed_in(compact: bool) -> ui::MainWindow {
-    use slint::ComponentHandle;
     i_slint_backend_testing::init_no_event_loop();
+    another_signed_in(compact)
+}
+
+/// 同上,后端已经装好:一条测试里要开几个窗口时用它,后端一个线程只装得了一次。
+fn another_signed_in(compact: bool) -> ui::MainWindow {
+    use slint::ComponentHandle;
     let ui = ui::MainWindow::new().expect("建不出主窗口");
     ui.global::<ui::Session>().set_logged_in(true);
     ui.global::<ui::Shell>().set_compact(compact);

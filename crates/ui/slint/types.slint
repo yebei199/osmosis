@@ -67,9 +67,15 @@ export struct PlaylistRow {
     // 「12 首」或「暂无曲目」,已在 Rust 侧格式化好。
     subtitle: string,
     source: int,
-    // 封面。取不到就是空图(width == 0),那时画一块占位色 ——
-    // CDN 会过期,取不到是常态不是故障(见 ui/src/artwork.rs)。
+    // 平台给的封面地址。我们自己的歌单没有,是空串:那时借它第一首歌的封面,
+    // 由 Rust 去找(见 ui/src/library/playlist/shelf.rs)。
+    cover-url: string,
+    // 封面。取不到就是空图(width == 0),那时画占位色与名字的头一个字 ——
+    // CDN 会过期,取不到是常态不是故障(见 ui/src/imagery/artwork.rs)。
     cover: image,
+    initial: string,
+    // 占位色取 Theme.hues-* 的第几对。
+    hue: int,
 }
 
 // 一个自定义标签,连同「这首歌打没打」这一位一起(#158)。
@@ -81,8 +87,10 @@ export struct BlockRow {
 }
 
 // 「已屏蔽」页的一组:同一个屏蔽原因下的规则。`reason` 带条数,由 Rust 拼好。
+// `subject` 是屏蔽的是什么,图标按它选:0 歌手、1 歌、2 标签。
 export struct BlockGroup {
     reason: string,
+    subject: int,
     rows: [BlockRow],
 }
 
@@ -112,12 +120,10 @@ export struct DeviceRow {
     has-volume: bool,
 }
 
-// 歌词页当前该画的那一段里的一行。窗口由 `app_core::window` 选好,
-// 界面只按 offset 画衰减(0 是焦点行,负数在它上面)。
+// 歌词的一行。界面拿到的是整首,唱到第几行另由 Viz.lyric-current 说。
 //
 // 译文空串表示这一行没有翻译,不是「翻译是空的」—— 上游给 None 时就是没有。
 export struct LyricRow {
     text: string,
     translation: string,
-    offset: int,
 }

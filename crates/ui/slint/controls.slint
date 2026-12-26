@@ -4,10 +4,9 @@
 // 跨形态复用的零件:环形键迷你条与完整条都用,输出设备区在抽屉与个人页里。
 
 import { DeviceRow } from "types.slint";
-import { Theme, Radius, Motion, TextSize, Space, Type, Weight } from "theme.slint";
+import { Theme, Inks, Radius, Motion, TextSize, Space, Type, Weight } from "theme.slint";
 import { Shell } from "globals/shell.slint";
 import { Icon, Icons } from "icons.slint";
-import { Button, OutlinedText } from "widgets.slint";
 
 import { ProgressBar, VolumeControl } from "progress.slint";
 export { ProgressBar, VolumeControl }
@@ -17,6 +16,7 @@ export component PlayKey inherits Rectangle {
     in property <bool> is-playing;
     in property <length> long: 64px;
     in property <length> short: 38px;
+    in property <Inks> inks: Theme.playing-inks;
     callback toggle();
 
     width: root.long;
@@ -27,14 +27,14 @@ export component PlayKey inherits Rectangle {
 
     Rectangle {
         border-radius: Radius.pill;
-        background: Theme.playing.accent;
+        background: root.inks.accent;
         transform-scale: touch.pressed ? 0.92 : touch.has-hover ? 1.04 : 1.0;
         animate transform-scale { duration: Motion.press; easing: Motion.press-ease; }
         animate background { duration: Motion.medium; easing: Motion.ease; }
         Icon {
             size: 20px;
             source: root.is-playing ? Icons.pause-fill : Icons.play-fill;
-            colorize: Theme.playing.accent-text;
+            colorize: root.inks.accent-text;
         }
     }
     touch := TouchArea {
@@ -44,20 +44,26 @@ export component PlayKey inherits Rectangle {
 }
 
 // 一颗输出设备芯片(docs/design.md「chip」):选中那颗是强调色的淡底加一个勾 ——
-// 状态由填充说,不由文字明暗说。
+// 状态由填充说,不由文字明暗说。画出来 32px 高,热区 44px。
 component OutputChip inherits Rectangle {
     in property <string> label;
     in property <bool> selected;
+    in property <Inks> inks;
     callback clicked();
 
-    width: chip-row.preferred-width;
-    height: 32px;
-    border-radius: Radius.pill;
-    background: root.selected ? Theme.playing.accent-wash
-        : touch.has-hover ? Theme.hover : transparent;
-    border-width: 1px;
-    border-color: root.selected ? Theme.playing.accent-line : Theme.line-strong;
-    animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
+    // 名字由对端自报,再长也不撑出卡片。
+    width: min(chip-row.preferred-width, 220px);
+    height: 44px;
+
+    Rectangle {
+        height: 32px;
+        border-radius: Radius.pill;
+        background: root.selected ? root.inks.accent-wash
+            : touch.has-hover ? root.inks.hover : transparent;
+        border-width: 1px;
+        border-color: root.selected ? root.inks.accent-line : root.inks.line-strong;
+        animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
+    }
 
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -80,16 +86,18 @@ component OutputChip inherits Rectangle {
             Icon {
                 size: 15px;
                 source: Icons.check;
-                colorize: Theme.playing.accent-ink;
+                colorize: root.inks.accent-ink;
             }
         }
-        // 设备名由对端自报,可能是任意 CJK —— 与歌名同理,生僻字走系统字体回退。
+        // 设备名可能是任意 CJK —— 与歌名同理,生僻字走系统字体回退。强调色只给勾:
+        // 淡底上同色的小字不够清楚。
         chip-label := Text {
             text: root.label;
-            color: root.selected ? Theme.playing.accent-ink : Theme.text-dim;
+            color: root.selected ? root.inks.text : root.inks.dim;
             font-size: TextSize.small;
             font-weight: root.selected ? Weight.semibold : Weight.regular;
             vertical-alignment: center;
+            overflow: elide;
             accessible-role: none;
         }
     }
@@ -97,21 +105,28 @@ component OutputChip inherits Rectangle {
 
 // 芯片旁那颗小键:加入一起播放 / 移出(#137 ⑤)。在组里的显示「−」,不在的显示「+」。
 // 点芯片本身仍是「改在这台播放」—— 两个动作分开，不靠长按之类的隐藏手势。
+// 画出来 24px,热区 44px。
 component MemberToggle inherits Rectangle {
     in property <string> label;
     in property <bool> member;
+    in property <Inks> inks;
     callback clicked();
 
-    width: 24px;
-    height: 24px;
-    border-radius: Radius.pill;
-    background: touch.has-hover ? Theme.press : Theme.hover;
-    animate background { duration: Motion.fast; easing: Motion.ease; }
+    width: 44px;
+    height: 44px;
 
-    Icon {
-        size: 16px;
-        source: root.member ? Icons.minus : Icons.plus;
-        colorize: root.member ? Theme.playing.accent-ink : Theme.text-faint;
+    Rectangle {
+        width: 24px;
+        height: 24px;
+        border-radius: Radius.pill;
+        background: touch.has-hover ? root.inks.press : root.inks.hover;
+        animate background { duration: Motion.fast; easing: Motion.ease; }
+
+        Icon {
+            size: 16px;
+            source: root.member ? Icons.minus : Icons.plus;
+            colorize: root.member ? root.inks.accent-ink : root.inks.dim;
+        }
     }
 
     touch := TouchArea {
@@ -124,6 +139,33 @@ component MemberToggle inherits Rectangle {
     }
 }
 
+// 一台设备:芯片、加入 / 移出,与它自己的音量(#151,远程调,落在那台上)。换行时整组一起走。
+component OutputSlot inherits HorizontalLayout {
+    in property <DeviceRow> device;
+    in property <bool> selected;
+    in property <Inks> inks;
+    callback picked();
+
+    OutputChip {
+        label: root.device.name;
+        selected: root.selected;
+        inks: root.inks;
+        clicked => { root.picked(); }
+    }
+    MemberToggle {
+        label: root.device.name;
+        member: root.device.member;
+        inks: root.inks;
+        clicked => { Shell.toggle-member(root.device.id); }
+    }
+    if root.device.has-volume: VolumeControl {
+        label: "音量 " + root.device.name;
+        volume: root.device.volume;
+        inks: root.inks;
+        changed(v) => { Shell.set-device-volume(root.device.id, v); }
+    }
+}
+
 // 输出设备区:声音从哪台设备出来。第一颗永远是「本机」—— 选本机就是现在的
 // 行为,遥控器模式没有第二个模式开关(docs/adr/0030)。每颗芯片旁那颗小键把它加进 /
 // 移出播放组，组那一行在芯片下面(#137 ⑤)。
@@ -131,72 +173,36 @@ export component OutputStrip inherits VerticalLayout {
     in property <[DeviceRow]> devices;
     // 当前选中的设备 id。空串 = 本机。
     in property <string> current;
-    // 前面那个「输出」小字。抽屉那一行自己有标签,不再重复。
-    in property <bool> caption: true;
+    // 放不下时换行;摆在一条能横滑的行里就不换(抽屉)。
+    in property <FlexboxLayoutWrap> wrap: FlexboxLayoutWrap.wrap;
+    in property <Inks> inks: Theme.playing-inks;
     callback set-output(string);
 
     spacing: Space.xs;
 
-    HorizontalLayout {
-        // 芯片靠左排:拉伸分配的话,一台设备也会被摆到行的正中间。
-        alignment: start;
-        spacing: Space.sm;
+    FlexboxLayout {
+        flex-wrap: root.wrap;
+        spacing-horizontal: Space.xs;
+        spacing-vertical: 0px;
 
-        if root.caption: VerticalLayout {
-            alignment: center;
-            Text {
-                text: "输出";
-                color: Theme.text-faint;
-                font-size: TextSize.small;
-            }
+        // 本机的音量不在这里:条上或抽屉里有它自己的一行。
+        OutputSlot {
+            device: { id: "", name: "本机", member: Shell.local-member };
+            selected: root.current == "";
+            inks: root.inks;
+            picked => { root.set-output(""); }
         }
-
-        HorizontalLayout {
-            alignment: center;
-            spacing: Space.xs;
-            OutputChip {
-                label: "本机";
-                selected: root.current == "";
-                clicked => { root.set-output(""); }
-            }
-            VerticalLayout {
-                alignment: center;
-                MemberToggle {
-                    label: "本机";
-                    member: Shell.local-member;
-                    clicked => { Shell.toggle-member(""); }
-                }
-            }
-        }
-
-        for device in root.devices: HorizontalLayout {
-            alignment: center;
-            spacing: Space.xs;
-            OutputChip {
-                label: device.name;
-                selected: root.current == device.id;
-                clicked => { root.set-output(device.id); }
-            }
-            VerticalLayout {
-                alignment: center;
-                MemberToggle {
-                    label: device.name;
-                    member: device.member;
-                    clicked => { Shell.toggle-member(device.id); }
-                }
-            }
-            // 它自己的音量(#151):远程调,落在那台上。本机的音量在上面那一行。
-            if device.has-volume: VolumeControl {
-                label: "音量 " + device.name;
-                volume: device.volume;
-                changed(v) => { Shell.set-device-volume(device.id, v); }
-            }
+        for entry in root.devices: OutputSlot {
+            device: entry;
+            selected: root.current == entry.id;
+            inks: root.inks;
+            picked => { root.set-output(entry.id); }
         }
     }
 
     if Shell.group-text != "": group-label := Text {
         text: Shell.group-text;
-        color: Theme.text-faint;
+        color: root.inks.dim;
         font-size: TextSize.small;
         wrap: word-wrap;
     }

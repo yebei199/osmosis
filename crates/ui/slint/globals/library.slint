@@ -12,15 +12,15 @@ export global Library {
     // 当前打开的歌单名。空串 = 停在列表那一层,没有打开任何歌单。
     // 用名字而不是另设一个布尔:详情页要显示它,两个值会有对不上的一天。
     in-out property <string> open-playlist-name;
-    // 当前打开的歌单标识与封面。标识由 Rust 在打开时填 —— 封面表按它索引,
-    // 而名字会重复(两个歌单可以同名)。
-    in-out property <string> open-playlist-id;
-    in property <image> open-playlist-cover;
     // 打开某个歌单。参数是 PlaylistRow 的 id 与 source ——
     // 两种歌单的 id 不在同一个空间,少了 source 就不知道该问谁要曲目。
     callback open-playlist(string, int);
     // 从详情退回列表。
     callback close-playlist();
+    // 一张歌单卡滑进了可见区,它要封面。参数是 PlaylistRow 的 id、source 与 cover-url。
+    callback needs-cover(string, int, string);
+    // 「我的歌单」那份列表、或者它们该用的封面变了。由 Rust 自己 invoke,界面不碰它。
+    callback playlists-changed();
 
     // ── 本地歌单的写操作 ──
     // 当前打开的这个歌单是不是本地的。只有本地歌单能改名、删除、增删曲目 ——

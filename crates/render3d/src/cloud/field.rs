@@ -1,8 +1,8 @@
 //! 点云的「场」:视口在点云平面上框住哪一块,封面那 96×96 格之外要往四边再铺多少格
 //! 才铺得满,以及什么时候值得为此重烘一次网格。
 //!
-//! 封面那一块是固定的(同一份格点、同一份 uv),只有外面那一圈随视口长宽比与版式伸缩:
-//! 宽版式主轴在窗宽 0.3 处,右边要补的远多于左边;紧凑版式主轴偏上,下面要补的多。
+//! 封面那一块是固定的(同一份格点、同一份 uv),只有外面那一圈随视口长宽比与主轴的位置伸缩:
+//! 主轴偏左,右边要补的就远多于左边;偏上,下面要补的多。
 //! 格距与立方体大小一律不变 —— 场大了是方块多了,不是方块被拉宽。
 
 use bevy::prelude::*;
@@ -10,7 +10,7 @@ use bevy::prelude::*;
 use super::{
     CELL_WORLD, CLOUD_GRID, CLOUD_ORIGIN, PLANE_SIZE,
 };
-use crate::camera::{BASE_CAMERA_POS, BASE_FOV, shifts};
+use crate::camera::{BASE_CAMERA_POS, BASE_FOV};
 
 /// 相机到点云平面的距离。
 fn plane_distance() -> f32 {
@@ -20,7 +20,7 @@ fn plane_distance() -> f32 {
 /// 视口在点云平面上框住的那一块,点云的本地坐标(原点是封面中心,y 朝上),世界单位。
 ///
 /// 镜头移轴只平移不缩放(见 `camera::lens`),所以框的高恒为 2·d·tan(视野/2),
-/// 宽是它乘长宽比;主轴在框里的位置由版式的偏移量定(`camera::shifts`)。
+/// 宽是它乘长宽比;主轴落在窗口的哪儿由界面给(`seam::Placement`)。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Framing {
     pub left: f32,
@@ -30,11 +30,11 @@ pub(crate) struct Framing {
 }
 
 impl Framing {
-    /// 这个视口框住哪一块。0 尺寸(首帧、刚重建)没有可框的,给 `None`。
+    /// 主轴落在窗口 `axis` 处时框住哪一块。0 尺寸(首帧、刚重建)没有可框的,给 `None`。
     pub(crate) fn of_viewport(
         width: u32,
         height: u32,
-        compact: bool,
+        axis: Vec2,
     ) -> Option<Self> {
         if width == 0 || height == 0 {
             return None;
@@ -42,12 +42,11 @@ impl Framing {
         let tall =
             2.0 * plane_distance() * (BASE_FOV * 0.5).tan();
         let wide = tall * width as f32 / height as f32;
-        let shift = shifts(compact);
         Some(Self {
-            left: -(0.5 - shift.x) * wide,
-            right: (0.5 + shift.x) * wide,
-            bottom: -(0.5 + shift.y) * tall,
-            top: (0.5 - shift.y) * tall,
+            left: -axis.x * wide,
+            right: (1.0 - axis.x) * wide,
+            bottom: -(1.0 - axis.y) * tall,
+            top: axis.y * tall,
         })
     }
 
@@ -128,9 +127,9 @@ impl Field {
     pub(crate) fn for_viewport(
         width: u32,
         height: u32,
-        compact: bool,
+        axis: Vec2,
     ) -> Self {
-        Framing::of_viewport(width, height, compact)
+        Framing::of_viewport(width, height, axis)
             .map_or_else(Self::default, |window| {
                 Self::covering(&window)
             })

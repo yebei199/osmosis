@@ -1,8 +1,11 @@
 // 海报:一页顶上那一整块颜色(docs/adr/0044)。左边是标题、几个数和主按钮;右边叠着这一批里的
-// 三张封面,底下那片网点是最前面那张封面印出来的,从右往左散开。有显卡的端,底色会流动、网点
-// 跟着音乐动(render3d 的 press.wgsl):这里把几何与指针报给 Poster,画好的整张图从 Poster.painted 回来。
+// 三张封面,底下是一片从右往左散开的网点,印的是最前面那张封面。不叠封面的页(`sleeved` 为假),
+// 右边只有网点印出来的图形:日期或标志。
 //
-// 颜色全部来自 Theme.page,封面与数来自 Poster。组件自己不认识「我喜欢」还是「歌单」,
+// 有显卡的端,底色会流动、网点跟着音乐动(render3d 的 press.wgsl):这里把几何与指针报给 Poster,
+// 画好的整张图从 Poster.painted 回来。
+//
+// 颜色全部来自 Theme.page,封面、网点与数来自 Poster。组件自己不认识「我喜欢」还是「歌单」,
 // 差别由外面给的标题、角标和按钮说清。
 //
 // 两种高度:停在列表顶上时完整展开;往下滚就收成一条,把地方让给列表,标题和播放键留着。
@@ -15,12 +18,15 @@ import { Shell } from "globals/shell.slint";
 import { TextField } from "widgets.slint";
 
 // 海报上的药丸按钮:主按钮是浅色实底,其余是比海报底亮一档的实底。字给空串就只剩图标,
-// 那时读屏念的 label 必须给。
+// 那时读屏念的 label 必须给。有「开没开」的(checkable),开着时描一圈主按钮的颜色。
 export component HeroButton inherits Rectangle {
     in property <string> text;
     in property <image> icon;
     in property <bool> primary: false;
     in property <string> label: root.text;
+    in property <bool> enabled: true;
+    in property <bool> checkable: false;
+    in property <bool> checked: false;
     callback clicked;
 
     property <color> ink: root.primary ? Theme.page.solid-text : Theme.page.field-text;
@@ -29,10 +35,16 @@ export component HeroButton inherits Rectangle {
     preferred-width: row.preferred-width;
     border-radius: Radius.pill;
     background: root.primary ? Theme.page.solid : Theme.page.field-soft;
+    border-width: root.checked ? 2px : 0px;
+    border-color: Theme.page.solid;
     animate background { duration: Motion.medium; easing: Motion.ease; }
+    // 角色恒为 button,即使它有状态:slint 要求 `accessible-role` 是常量表达式。
     accessible-role: button;
     accessible-label: root.label;
-    accessible-action-default => { root.clicked(); }
+    accessible-enabled: root.enabled;
+    accessible-checkable: root.checkable;
+    accessible-checked: root.checked;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
 
     // 悬停提亮一层,两种底共用。
     Rectangle {
@@ -66,6 +78,7 @@ export component HeroButton inherits Rectangle {
         }
     }
     touch := TouchArea {
+        enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
@@ -132,6 +145,8 @@ export component PageHero inherits Rectangle {
     in property <bool> badged: false;
     in property <bool> compact: false;
     in property <bool> back-shown: false;
+    // 右边叠不叠封面。为假时那里只有印出来的图形,字让到它左边。
+    in property <bool> sleeved: true;
     in property <bool> playable: false;
     // 正在改名:标题就地变成输入框。
     in property <bool> renaming: false;
@@ -148,22 +163,53 @@ export component PageHero inherits Rectangle {
     // 后面两张各往右错开多少。
     property <length> fan: root.compact ? 15px : 46px;
     property <length> art-w: root.cover-side + 2 * root.fan;
-    // 封面左边那一段。宽版式再往左收一截:网点从那里开始变密,大字不压在上面。
-    property <length> free-w: root.width - root.pad * 2 - root.art-w - (root.compact ? 14px : 48px);
-    property <length> art-x: root.width - root.pad - root.art-w;
-    // 网点那张纸:2:1,贴着右缘。窄了往右挪一截:左半边是字,网点只在封面这一侧。
+    // 网点那张纸:2:1,贴着右缘。窄了往右挪一截:左半边是字,网点只在封面这一侧;
+    // 印的是图形就只挪一点,不然图形被右缘切掉。
     property <length> sheet-w: root.full-height * 2;
-    property <length> sheet-x: root.width - root.sheet-w + (root.compact ? 90px : 0px);
+    property <length> sheet-x: root.width - root.sheet-w
+        + (!root.compact ? 0px : root.sleeved ? 90px : 10px);
+    // 图形在那张纸上的中心与半宽,按纸宽计。与 imagery/figure.rs 的 CENTRE 手工对齐(49 / 64)。
+    property <float> figure-centre: 0.765625;
+    property <float> figure-reach: 0.1875;
+    // 右边那样东西(封面或图形)的左缘。
+    property <length> art-x: root.sleeved ? root.width - root.pad - root.art-w
+        : root.sheet-x + root.sheet-w * (root.figure-centre - root.figure-reach);
+    // 它左边那一段。宽版式再往左收一截:网点从那里开始变密,大字不压在上面。
+    property <length> free-w: root.art-x - root.pad - (root.compact ? 14px : 48px);
     property <length> text-w: root.compact ? root.free-w : max(min(root.free-w, 420px), root.free-w * 0.78);
 
+    // 按钮那一行。窄版式里封面比它高,底下整行都空着;宽版式排到封面跟前。
+    property <length> buttons-w: root.compact ? root.width - 2 * root.pad
+        : max(root.text-w, root.art-x - root.pad - 16px);
+
+    // 左边那一组:小字、标题、数、一句说明,一行挨一行,从顶上往下排;富余的空都留在按钮上面。
+    // 除了标题,每一行多高都定死,标题分到的才算得出来,整组也就压不到按钮上。
+    property <length> kicker-h: 20px;
+    property <length> kicker-gap: root.compact ? 2px : 6px;
+    property <length> title-gap: root.compact ? 4px : 10px;
+    property <length> stats-h: Poster.stats.length == 0 ? 0px : root.compact ? 24px : 44px;
+    // 数下面那一句:一句说明,或者听得最多的那首。窄版式没地方写后一样。
+    property <bool> favourite-shown: !root.compact && Poster.note == "" && Poster.favourite.plays != "";
+    property <length> line-gap: root.compact ? 4px : 8px;
+    property <length> line-h: Poster.note != "" || root.favourite-shown ? root.line-gap + 18px : 0px;
+    // 这一组最矮也离按钮这么远。
+    property <length> buttons-gap: 14px;
+    property <length> buttons-h: 44px;
+    property <length> group-h: root.full-height - 2 * root.pad - root.buttons-h - root.buttons-gap;
+
     // 标题按一行放得下的大小收,收到底还放不下就折成两行。
-    // 标题那一格多高:其余几行都定死,剩下的归它;字号再按这一格收,折成两行也放得下。
-    property <length> title-box: root.compact ? 40px : min(98px, root.full-height - 2 * root.pad - 157px);
-    property <length> title-most: root.compact ? TextSize.poster-compact : min(TextSize.poster, root.title-box / 1.25);
-    property <length> title-least: root.compact ? TextSize.poster-compact-min : min(TextSize.poster-min, root.title-box / 2.45);
+    // 标题最多占多高:其余几行挑剩下的归它;字号再按这一格收,折成两行也放得下。
+    property <length> title-box: min(root.compact ? 52px : 98px,
+        root.group-h - root.kicker-h - root.kicker-gap - root.title-gap - root.stats-h - root.line-h);
+    property <length> title-most: min(root.compact ? TextSize.poster-compact : TextSize.poster, root.title-box / 1.25);
+    property <length> title-least: min(root.compact ? TextSize.poster-compact-min : TextSize.poster-min, root.title-box / 2.45);
     property <length> title-size: clamp(
         root.title-most * 0.98 * (root.text-w / max(1px, measure.preferred-width)),
         root.title-least, root.title-most);
+    // 一行放得下就只占一行的高,底下的数和说明跟上来。
+    property <bool> one-line: measure.preferred-width / max(1px, root.text-w)
+        <= 0.98 * root.title-most / max(1px, root.title-least);
+    property <length> title-h: root.one-line ? min(root.title-box, root.title-size * 1.25) : root.title-box;
     measure := Text {
         visible: false;
         accessible-role: none;
@@ -181,9 +227,10 @@ export component PageHero inherits Rectangle {
         sheet-y: 0px,
         sheet-width: root.sheet-w,
         sheet-height: root.full-height,
-        art-x: root.art-x + root.cover-side / 2,
-        art-y: root.art-pad + root.cover-side / 2,
-        art-half: root.cover-side / 2,
+        art-x: root.sleeved ? root.art-x + root.cover-side / 2
+            : root.sheet-x + root.sheet-w * root.figure-centre,
+        art-y: root.sleeved ? root.art-pad + root.cover-side / 2 : root.full-height / 2,
+        art-half: root.sleeved ? root.cover-side / 2 : root.sheet-w * root.figure-reach,
         text-edge: root.pad + root.text-w,
     };
     function report-geometry() {
@@ -192,9 +239,14 @@ export component PageHero inherits Rectangle {
         Shell.wake();
     }
     changed geometry => { root.report-geometry(); }
+    // 跟着页面整个滚出了窗口顶:看不见就不画。
+    property <bool> scrolled-away: root.absolute-position.y + root.height <= 0px;
+    changed scrolled-away => { Poster.scrolled-away = self.scrolled-away; }
     init => {
-        // 上一张海报连同它的指针一起没了,没人来报「离开」。
+        // 上一张海报连同它的指针一起没了,没人来报「离开」;它收着、滚走了,也与这一张无关。
         Poster.pointer-in = false;
+        Poster.folded = false;
+        Poster.scrolled-away = false;
         root.report-geometry();
     }
 
@@ -216,7 +268,7 @@ export component PageHero inherits Rectangle {
         }
     }
 
-    // ── 底:显卡画的整块;没有就用封面印成的网点蒙版,铺满右边,被海报的边切断 ──
+    // ── 底:显卡画的整块;没有就用印好的网点蒙版,铺满右边,被海报的边切断 ──
     if !Poster.folded && Poster.painted.width > 0: Image {
         width: 100%;
         height: root.full-height;
@@ -236,7 +288,7 @@ export component PageHero inherits Rectangle {
     }
 
     // ── 右边:叠着的三张封面,后面的往右错开、多转几度、小一点 ──
-    if !Poster.folded: art := Rectangle {
+    if root.sleeved && !Poster.folded: art := Rectangle {
         x: root.art-x;
         y: root.art-pad;
         width: root.art-w;
@@ -284,18 +336,18 @@ export component PageHero inherits Rectangle {
         }
     }
 
-    // ── 左边:标题、数、按钮 ──
-    // @children 不能放在条件元素里,所以收起时藏而不删;高度按展开算,收放途中只被裁掉。
+    // ── 左边:标题、数 ──
     VerticalLayout {
         visible: !Poster.folded;
         x: root.pad;
         y: root.pad;
         width: root.text-w;
-        height: root.full-height - self.y - root.pad;
+        height: root.group-h;
+        alignment: start;
         spacing: 0px;
 
         HorizontalLayout {
-            height: 20px;
+            height: root.kicker-h;
             alignment: start;
             spacing: Space.sm;
             // 热区 44px,比这一行高:往四周探出去,箭头仍与标题左缘、小字中线对齐。
@@ -318,13 +370,13 @@ export component PageHero inherits Rectangle {
                 vertical-alignment: center;
             }
         }
-        Rectangle { height: root.compact ? 2px : 6px; }
+        Rectangle { height: root.kicker-gap; }
         if !root.renaming: title := Text {
             text: root.title;
             accessible-role: text;
             accessible-label: self.text;
             color: Theme.page.field-text;
-            height: root.title-box;
+            height: root.title-h;
             font-size: root.title-size;
             font-weight: Weight.bold;
             letter-spacing: root.compact ? Tracking.display-compact : Tracking.hero;
@@ -337,33 +389,50 @@ export component PageHero inherits Rectangle {
             text: root.title;
             accepted => { root.renamed(self.text); }
         }
-        Rectangle { height: root.compact ? 4px : 10px; }
-        HorizontalLayout {
+        Rectangle { height: root.title-gap; }
+        if Poster.stats.length > 0: VerticalLayout {
+            height: root.stats-h;
             alignment: start;
-            spacing: root.compact ? Space.md : Space.xl;
-            for stat in Poster.stats: HorizontalLayout {
-                spacing: 6px;
-                Text {
-                    text: stat.value;
-                    color: Theme.page.field-text;
-                    font-size: root.compact ? TextSize.title : TextSize.display;
-                    font-weight: Weight.bold;
-                }
-                // 单位与数字同一条基线:两种字号的下伸部差这么多。
-                VerticalLayout {
-                    padding-bottom: root.compact ? 2px : 6px;
-                    alignment: end;
+            HorizontalLayout {
+                alignment: start;
+                spacing: root.compact ? Space.md : Space.xl;
+                for stat in Poster.stats: HorizontalLayout {
+                    spacing: 6px;
                     Text {
-                        text: stat.unit;
-                        color: Theme.page.field-dim;
-                        font-size: TextSize.small;
+                        text: stat.value;
+                        color: Theme.page.field-text;
+                        font-size: root.compact ? TextSize.title : TextSize.display;
+                        font-weight: Weight.bold;
+                    }
+                    // 单位与数字同一条基线:两种字号的下伸部差这么多。
+                    VerticalLayout {
+                        padding-bottom: root.compact ? 2px : 6px;
+                        alignment: end;
+                        Text {
+                            text: stat.unit;
+                            color: Theme.page.field-dim;
+                            font-size: TextSize.small;
+                        }
                     }
                 }
             }
         }
-        // 这一批里听得最多的那首。窄版式没地方,不写。
-        if !root.compact && Poster.favourite.plays != "": HorizontalLayout {
-            padding-top: 12px;
+        if Poster.note != "": VerticalLayout {
+            height: root.line-h;
+            padding-top: root.line-gap;
+            note := Text {
+                accessible-role: text;
+                accessible-label: self.text;
+                text: Poster.note;
+                color: Theme.page.field-dim;
+                font-size: TextSize.small;
+                overflow: elide;
+            }
+        }
+        // 这一批里听得最多的那首。
+        if root.favourite-shown: HorizontalLayout {
+            height: root.line-h;
+            padding-top: root.line-gap;
             spacing: Space.sm;
             Text {
                 text: "听得最多";
@@ -386,23 +455,31 @@ export component PageHero inherits Rectangle {
             }
             Rectangle { horizontal-stretch: 1; }
         }
-        Rectangle { vertical-stretch: 1; }
-        HorizontalLayout {
-            alignment: start;
-            spacing: Space.sm;
-            if root.playable: play-all := HeroButton {
-                primary: true;
-                icon: Icons.play-fill;
-                text: "播放";
-                clicked => { root.play(); }
-            }
-            if root.playable && !root.compact: shuffle-all := HeroButton {
-                icon: Icons.shuffle;
-                text: "随机播放";
-                clicked => { root.shuffle(); }
-            }
-            @children
+    }
+
+    // ── 左下:按钮 ──
+    // @children 不能放在条件元素里,所以收起时藏而不删;位置按展开算,收放途中只被裁掉。
+    buttons := HorizontalLayout {
+        visible: !Poster.folded;
+        x: root.pad;
+        y: root.full-height - root.pad - self.height;
+        width: root.buttons-w;
+        height: root.buttons-h;
+        alignment: start;
+        spacing: Space.sm;
+        if root.playable: play-all := HeroButton {
+            primary: true;
+            icon: Icons.play-fill;
+            text: "播放";
+            clicked => { root.play(); }
         }
+        if root.playable && !root.compact: shuffle-all := HeroButton {
+            icon: Icons.shuffle;
+            text: root.buttons-w < 360px ? "" : "随机播放";
+            label: "随机播放";
+            clicked => { root.shuffle(); }
+        }
+        @children
     }
 
     // ── 收起:一条 ──
@@ -418,7 +495,7 @@ export component PageHero inherits Rectangle {
                 clicked => { root.back(); }
             }
         }
-        VerticalLayout {
+        if root.sleeved: VerticalLayout {
             alignment: center;
             Rectangle {
                 width: 48px;
@@ -453,5 +530,7 @@ export component PageHero inherits Rectangle {
                 clicked => { root.play(); }
             }
         }
+        // 窄版式里播放组胶囊浮在页面右上角,正压着这一条的右端(app.slint):让出它那一块。
+        if Shell.compact && Shell.group-banner != "": Rectangle { width: 32px; }
     }
 }

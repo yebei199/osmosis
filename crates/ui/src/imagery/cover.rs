@@ -256,23 +256,26 @@ pub const THUMBNAIL_SIZE: u32 = 96;
 /// 解码在后台做,UI 线程只剩 [`slint::Image::from_rgba8`] 那一下包装。
 pub type ThumbnailPixels = SharedPixelBuffer<Rgba8Pixel>;
 
-/// 把封面字节解成列表行用的缩略图。
+/// 把封面字节解成一张小图,长边至多 `side`:列表行用 [`THUMBNAIL_SIZE`],
+/// 歌单卡大得多,由那一侧自己定。
 ///
 /// 与 [`decode`] 的差别只在尺寸和不出点云:那一个供播放页那张大图,要原分辨率;
 /// 这一个一次要出几十上百张,只能出小的。失败路径同样是常态路径 ——
 /// CDN 过期后回的是 HTML 错误页。
-pub fn decode_thumbnail(bytes: &[u8]) -> Option<Thumbnail> {
+pub fn decode_thumbnail(
+    bytes: &[u8],
+    side: u32,
+) -> Option<Thumbnail> {
     let decoded = image::load_from_memory(bytes).ok()?;
     let (w, h) = (decoded.width(), decoded.height());
 
     let long_side = w.max(h);
-    let small = if long_side > THUMBNAIL_SIZE {
+    let small = if long_side > side {
         // 与点云那一路同一个理由用 `thumbnail`:盒式降采样,快一个量级,
-        // 而 96px 上看不出重采样质量的差别。
-        let scale = f64::from(THUMBNAIL_SIZE)
-            / f64::from(long_side);
-        let target = |side: u32| {
-            (f64::from(side) * scale).round().max(1.0)
+        // 而这么小的图上看不出重采样质量的差别。
+        let scale = f64::from(side) / f64::from(long_side);
+        let target = |length: u32| {
+            (f64::from(length) * scale).round().max(1.0)
                 as u32
         };
         decoded.thumbnail(target(w), target(h)).to_rgba8()
@@ -288,7 +291,7 @@ pub fn decode_thumbnail(bytes: &[u8]) -> Option<Thumbnail> {
             tw,
             th,
         ),
-        shrunk: long_side > THUMBNAIL_SIZE,
+        shrunk: long_side > side,
     })
 }
 
@@ -327,8 +330,9 @@ pub fn encode_png(
 /// 这一组都在后台线程上跑,所以只碰字节与像素。
 pub fn from_disk(
     bytes: &[u8],
+    side: u32,
 ) -> Option<(ThumbnailPixels, Option<Vec<u8>>)> {
-    let thumb = decode_thumbnail(bytes)?;
+    let thumb = decode_thumbnail(bytes, side)?;
     let rewrite = thumb
         .shrunk
         .then(|| encode_png(&thumb.pixels))
@@ -339,8 +343,9 @@ pub fn from_disk(
 /// 网上取回来的原图解成缩略图,外加该落盘的那一份(第二项)—— 缩好的,不是原图。
 pub fn from_network(
     bytes: &[u8],
+    side: u32,
 ) -> Option<(ThumbnailPixels, Option<Vec<u8>>)> {
-    let thumb = decode_thumbnail(bytes)?;
+    let thumb = decode_thumbnail(bytes, side)?;
     let store = encode_png(&thumb.pixels);
     Some((thumb.pixels, store))
 }
@@ -465,7 +470,7 @@ mod tests {
     /// 不压的话歌单详情近千行会把原图整批搬进内存 —— 那是 GB 级。
     #[test]
     fn decode_thumbnail_fits_the_thumbnail_budget() {
-        let img = decode_thumbnail(&png(1200, 800))
+        let img = decode_thumbnail(&png(1200, 800), 96)
             .expect("合法 PNG 应能解码")
             .pixels;
         assert_eq!(img.width(), THUMBNAIL_SIZE);
@@ -476,7 +481,7 @@ mod tests {
     /// 小于预算的封面原样留着,不放大 —— 与 `decode` 同一条规矩。
     #[test]
     fn decode_thumbnail_keeps_small_covers_untouched() {
-        let img = decode_thumbnail(&png(48, 48))
+        let img = decode_thumbnail(&png(48, 48), 96)
             .expect("合法 PNG 应能解码")
             .pixels;
         assert_eq!((img.width(), img.height()), (48, 48));
@@ -487,7 +492,7 @@ mod tests {
     fn decode_thumbnail_rejects_a_html_error_page() {
         let html =
             b"<html><body>403 Forbidden</body></html>";
-        assert!(decode_thumbnail(html).is_none());
+        assert!(decode_thumbnail(html, 96).is_none());
     }
 
     // ── 磁盘缓存里的那一份([`from_network`] 与 [`from_disk`])──
@@ -505,8 +510,9 @@ mod tests {
     /// 进每日推荐那一下的卡就是这么来的。
     #[test]
     fn a_fetched_cover_is_stored_as_a_thumbnail() {
-        let (pixels, store) = from_network(&png(1200, 800))
-            .expect("合法 PNG 该解得出来");
+        let (pixels, store) =
+            from_network(&png(1200, 800), 96)
+                .expect("合法 PNG 该解得出来");
 
         let stored = store.expect("解得出来就该有一份落盘");
         assert_eq!(dimensions(&stored), (96, 64));
@@ -520,7 +526,7 @@ mod tests {
     #[test]
     fn a_fetched_error_page_is_not_stored() {
         assert!(
-            from_network(b"<html>403</html>").is_none()
+            from_network(b"<html>403</html>", 96).is_none()
         );
     }
 
@@ -531,8 +537,9 @@ mod tests {
     #[test]
     fn a_legacy_original_on_disk_is_rewritten_as_a_thumbnail()
      {
-        let (pixels, rewrite) = from_disk(&png(1200, 800))
-            .expect("合法 PNG 该解得出来");
+        let (pixels, rewrite) =
+            from_disk(&png(1200, 800), 96)
+                .expect("合法 PNG 该解得出来");
 
         let rewrite = rewrite.expect("旧的原图该被换掉");
         assert_eq!(dimensions(&rewrite), (96, 64));
@@ -548,11 +555,11 @@ mod tests {
     /// 淘汰顺序失真。
     #[test]
     fn a_stored_thumbnail_is_not_rewritten() {
-        let (_, store) = from_network(&png(1200, 800))
+        let (_, store) = from_network(&png(1200, 800), 96)
             .expect("合法 PNG 该解得出来");
         let stored = store.expect("解得出来就该有一份落盘");
 
-        let (pixels, rewrite) = from_disk(&stored)
+        let (pixels, rewrite) = from_disk(&stored, 96)
             .expect("存下的那份该解得出来");
 
         assert!(

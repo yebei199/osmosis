@@ -8,16 +8,20 @@ use bevy::camera::CameraProjection;
 const WIDE: (u32, u32) = (1920, 1080);
 const PHONE: (u32, u32) = (1080, 2400);
 
+/// 点云在两种版式里的落点:宽版式让出右边一栏,紧凑版式让出下半截。
+const LEFT: Vec2 = Vec2::new(0.3, 0.5);
+const UP: Vec2 = Vec2::new(0.5, 0.36);
+
 /// 点云平面上一个点落到视口的哪儿:归一到 0..1,**左上**原点。复刻 bevy 的投影链,
 /// 与 `camera/tests.rs` 里那份同构。
 fn viewport_of(
     width: u32,
     height: u32,
-    compact: bool,
+    axis: Vec2,
     x: f32,
     y: f32,
 ) -> Vec2 {
-    let lens = lens(width, height, compact);
+    let lens = lens(width, height, axis);
     let projection = PerspectiveProjection {
         fov: lens.fov,
         aspect_ratio: width as f32 / height as f32,
@@ -47,31 +51,30 @@ fn viewport_of(
 /// 这条守的是「场铺满视口」的前提 —— 框算小了,右边那条空带就回来了。
 #[test]
 fn the_window_is_exactly_what_the_lens_sees() {
-    for (compact, (w, h)) in [(false, WIDE), (true, PHONE)]
-    {
+    for (axis, (w, h)) in [(LEFT, WIDE), (UP, PHONE)] {
         let window =
-            Framing::of_viewport(w, h, compact).unwrap();
+            Framing::of_viewport(w, h, axis).unwrap();
         let top_left = viewport_of(
             w,
             h,
-            compact,
+            axis,
             window.left,
             window.top,
         );
         let bottom_right = viewport_of(
             w,
             h,
-            compact,
+            axis,
             window.right,
             window.bottom,
         );
         assert!(
             top_left.length() < 1e-3,
-            "compact = {compact}:左上角落在 {top_left}"
+            "主轴在 {axis}:左上角落在 {top_left}"
         );
         assert!(
             (bottom_right - Vec2::ONE).length() < 1e-3,
-            "compact = {compact}:右下角落在 {bottom_right}"
+            "主轴在 {axis}:右下角落在 {bottom_right}"
         );
     }
 }
@@ -80,8 +83,7 @@ fn the_window_is_exactly_what_the_lens_sees() {
 #[test]
 fn the_wide_layout_needs_far_more_on_the_right() {
     let window =
-        Framing::of_viewport(WIDE.0, WIDE.1, false)
-            .unwrap();
+        Framing::of_viewport(WIDE.0, WIDE.1, LEFT).unwrap();
     assert!(window.right > PLANE_SIZE * 0.5 * 2.0);
     let field = Field::covering(&window);
     assert!(
@@ -95,7 +97,7 @@ fn the_wide_layout_needs_far_more_on_the_right() {
 /// 竖屏紧凑版式:封面已经撑出左右与上边,只补下面。
 #[test]
 fn the_phone_layout_only_extends_downwards() {
-    let field = Field::for_viewport(PHONE.0, PHONE.1, true);
+    let field = Field::for_viewport(PHONE.0, PHONE.1, UP);
     assert_eq!(
         (field.left, field.right, field.top),
         (0, 0, 0)
@@ -110,14 +112,15 @@ fn the_phone_layout_only_extends_downwards() {
 /// 场的外沿盖住视口的每一边(按格心算,再留一格给立方体的半边)。
 #[test]
 fn the_field_covers_the_window_on_every_side() {
-    for (compact, (w, h)) in [
-        (false, WIDE),
-        (true, PHONE),
-        (false, (1600, 1200)),
-        (true, (900, 1000)),
+    for (axis, (w, h)) in [
+        (LEFT, WIDE),
+        (UP, PHONE),
+        (LEFT, (1600, 1200)),
+        (UP, (900, 1000)),
+        (Vec2::splat(0.5), WIDE),
     ] {
         let window =
-            Framing::of_viewport(w, h, compact).unwrap();
+            Framing::of_viewport(w, h, axis).unwrap();
         let field = Field::covering(&window);
         let half = PLANE_SIZE * 0.5;
         let reach =
@@ -127,7 +130,7 @@ fn the_field_covers_the_window_on_every_side() {
                 && reach(field.right) >= window.right
                 && reach(field.bottom) >= -window.bottom
                 && reach(field.top) >= window.top,
-            "{w}x{h} compact = {compact}:{field:?} 盖不住 {window:?}"
+            "{w}x{h} 主轴在 {axis}:{field:?} 盖不住 {window:?}"
         );
     }
 }
@@ -137,7 +140,7 @@ fn the_field_covers_the_window_on_every_side() {
 fn a_zero_sized_viewport_is_just_the_cover() {
     for (w, h) in [(0, 900), (1600, 0), (0, 0)] {
         assert_eq!(
-            Field::for_viewport(w, h, false),
+            Field::for_viewport(w, h, LEFT),
             Field::default()
         );
     }
@@ -147,7 +150,7 @@ fn a_zero_sized_viewport_is_just_the_cover() {
 /// 超宽的窗也有上限。
 #[test]
 fn an_absurdly_wide_window_is_capped() {
-    let field = Field::for_viewport(20_000, 300, false);
+    let field = Field::for_viewport(20_000, 300, LEFT);
     assert!(field.right <= MAX_CELLS);
 }
 

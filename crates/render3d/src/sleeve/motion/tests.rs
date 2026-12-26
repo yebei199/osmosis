@@ -224,38 +224,30 @@ fn a_reveal_fades_in_and_stops_at_the_target() {
 
 // ── 台面 ──────────────────────────────────────────────────────────
 
-/// 宽屏按高度放:封套边长占可视高度的 FIT_HEIGHT。
+/// 界面要多大就是多大:封套上下两条边在画面里正好隔着 `side` 个窗高。
+///
+/// 期望值从透视投影的定义来:深度 d 处,画面半高是 d·tan(视野/2)。
 #[test]
-fn a_wide_window_fits_the_sleeve_by_height() {
-    let scale = stage_scale(1920, 1080, false);
-    assert!(
-        (scale - FIT_HEIGHT * visible_height()).abs()
-            < 1e-4
-    );
+fn the_sleeve_is_as_tall_as_the_ui_asked() {
+    let half_view = 8.0 * (PI / 8.0).tan();
+    for side in [0.08, 0.36, 0.5] {
+        let edge = stage_scale(side) * 0.5;
+        assert!(
+            (edge / half_view - side).abs() < 1e-5,
+            "要 {side},画出来是 {}",
+            edge / half_view
+        );
+    }
 }
 
-/// 竖屏按宽度收:小米13 竖屏左右都不出画,还留着边。
+/// 坏的边长不让封套没了,也不让变换矩阵坏掉。
 #[test]
-fn a_phone_fits_the_sleeve_by_width() {
-    let (w, h) = (1080u32, 2400u32);
-    let scale = stage_scale(w, h, true);
-    let wide = visible_height() * w as f32 / h as f32;
-    assert!(
-        scale < FIT_HEIGHT * visible_height(),
-        "竖屏没收"
-    );
-    assert!(
-        scale <= 0.75 * wide,
-        "封套占了 {} 的宽",
-        scale / wide
-    );
-}
-
-/// 0 尺寸不除零。
-#[test]
-fn a_zero_sized_window_falls_back_to_the_height_fit() {
-    for (w, h) in [(0, 1080), (1920, 0), (0, 0)] {
-        let scale = stage_scale(w, h, false);
-        assert!(scale.is_finite() && scale > 0.0);
+fn a_broken_side_still_gives_a_usable_scale() {
+    for side in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+        let scale = stage_scale(side);
+        assert!(
+            scale.is_finite() && scale > 0.0,
+            "{side} → {scale}"
+        );
     }
 }

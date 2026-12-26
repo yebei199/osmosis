@@ -1,0 +1,51 @@
+// 只建看得见的行的列表,滚动条画在右边的页边距里。各个从播放条底下滚过去的列表都从它来。
+//
+// 不用标准库那个:它的视口右边与底下各短 12px 让给自带的滚动条,关掉也不还,
+// 行的底色因此在右边被切掉一截,列表也铺不到底。
+//
+// 名字必须是 ListView:编译器按这个名字与下面这几个属性,把里面的 `for` 编成按需创建的。
+
+import { Theme, Inks } from "theme.slint";
+import { ScrollThumb } from "widgets.slint";
+import { Shell } from "globals/shell.slint";
+
+export component ListView inherits Rectangle {
+    // 最后一行之后留多少空。空行由各列表按自己的行高补(tail.slint)。
+    in property <length> tail;
+    in property <Inks> inks: Theme.page-inks;
+    // 滚动条离列表右缘多远,看外面的页边距有多宽。
+    in property <length> thumb-gap: Shell.compact ? 1px : 9px;
+
+    out property <length> visible-width <=> view.width;
+    out property <length> visible-height <=> view.height;
+    in-out property <length> content-width <=> view.content-width;
+    in-out property <length> content-height <=> view.content-height;
+    in-out property <length> content-x <=> view.content-x;
+    in-out property <length> content-y <=> view.content-y;
+
+    min-width: 50px;
+    min-height: 50px;
+    preferred-width: 100%;
+    preferred-height: 100%;
+    horizontal-stretch: 1;
+    vertical-stretch: 1;
+    accessible-role: list;
+
+    view := Flickable {
+        mouse-drag-pan-enabled: false;
+        width: 100%;
+        height: 100%;
+        @children
+    }
+
+    // 只量条以上的那一截:两头都减去留的空,滚动的余量不变,滑块不钻到条底下。
+    ScrollThumb {
+        x: parent.width + root.thumb-gap;
+        y: 0px;
+        height: parent.height - root.tail;
+        content-height: view.content-height - root.tail;
+        visible-height: view.height - root.tail;
+        content-y <=> view.content-y;
+        inks: root.inks;
+    }
+}

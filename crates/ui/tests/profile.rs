@@ -11,8 +11,12 @@ use ui::Player;
 use ui::Profile;
 use ui::Shell;
 
+/// 拉高到整页都在视口里:被裁掉的元素遍历不到。
 fn window() -> MainWindow {
-    signed_in(false)
+    let ui = signed_in(false);
+    ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 2000.0));
+    ui
 }
 
 /// 进个人主页就喊 profile-shown:取不取、取几次的判断在 Rust 侧。
@@ -42,6 +46,106 @@ fn stat_cards_wait_for_the_data() {
 
     ui.global::<Profile>().set_loaded(true);
     assert!(present(&ui, "ProfilePage::stats-row"));
+}
+
+/// 还在取、没取到、一首都没听过,三种样子互不混;没取到时给得出重试。
+#[test]
+fn the_ranking_says_why_it_is_empty() {
+    let ui = window();
+    ui.global::<Shell>().set_destination(7);
+    let profile = ui.global::<Profile>();
+    let shown = |ui: &MainWindow| {
+        ["stats-pending", "stats-failed", "no-plays"].map(
+            |id| present(ui, &format!("ProfilePage::{id}")),
+        )
+    };
+    let retry = |ui: &MainWindow| {
+        testing::ElementHandle::find_by_accessible_label(
+            ui, "重试",
+        )
+        .next()
+    };
+
+    assert_eq!(shown(&ui), [true, false, false]);
+    assert!(retry(&ui).is_none());
+
+    profile.set_error("查询失败".into());
+    assert_eq!(shown(&ui), [false, true, false]);
+    let (asked, count) = tally();
+    profile.on_shown(count);
+    retry(&ui)
+        .expect("没取到该能重试")
+        .invoke_accessible_default_action();
+    assert_eq!(asked.get(), 1, "重试就是重新取一次");
+
+    profile.set_error("".into());
+    profile.set_loaded(true);
+    assert_eq!(shown(&ui), [false, false, true]);
+
+    profile.set_artists(slint::ModelRc::new(
+        slint::VecModel::from(vec![ui::ArtistRankRow {
+            name: "某人".into(),
+            plays_text: "3 次".into(),
+            ratio: 1.0,
+        }]),
+    ));
+    assert_eq!(shown(&ui), [false; 3]);
+}
+
+/// 三张数字卡对读屏念得出说明、数字与单位。
+#[test]
+fn stat_cards_read_out_number_and_unit() {
+    let ui = window();
+    ui.global::<Shell>().set_destination(7);
+    let profile = ui.global::<Profile>();
+    profile.set_month_plays("128".into());
+    profile.set_distinct_tracks("977".into());
+    profile.set_streak_days("6".into());
+    profile.set_loaded(true);
+
+    for label in
+        ["本月播放 128 次", "听过 977 首", "连续在听 6 天"]
+    {
+        assert!(
+            testing::ElementHandle::find_by_accessible_label(
+                &ui, label
+            )
+            .next()
+            .is_some(),
+            "找不到「{label}」"
+        );
+    }
+}
+
+/// 够宽时绑定与设备排在歌手榜右边,不够宽就排在下面。
+#[test]
+fn the_ranking_sits_beside_the_rest_only_when_wide() {
+    let ui = window();
+    ui.global::<Shell>().set_destination(7);
+    let place = |ui: &MainWindow, id: &str| {
+        let _ = present(ui, "ProfilePage::output-strip");
+        testing::ElementHandle::find_by_element_id(ui, id)
+            .next()
+            .unwrap_or_else(|| panic!("找不到 {id}"))
+            .absolute_position()
+    };
+    let pair = |ui: &MainWindow| {
+        (
+            place(ui, "ProfilePage::ranking"),
+            place(ui, "ProfilePage::services"),
+        )
+    };
+
+    let (ranking, services) = pair(&ui);
+    assert!(services.x > ranking.x);
+    assert_eq!(services.y, ranking.y);
+
+    ui.window()
+        .set_size(slint::LogicalSize::new(420.0, 2400.0));
+    ui.global::<Shell>().set_compact(true);
+    let (ranking, services) = pair(&ui);
+    assert_eq!(services.x, ranking.x);
+    assert!(services.y > ranking.y);
 }
 
 /// 网易云一节:没绑摆码,绑了摆昵称。
@@ -159,11 +263,61 @@ fn the_output_device_can_be_picked_without_a_track() {
     );
 }
 
+/// 设备多了换行,不画出卡外;芯片与旁边那颗小键的热区都有 44px。
+#[test]
+fn many_output_devices_wrap_inside_the_card() {
+    let ui = window();
+    ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 800.0));
+    ui.global::<Shell>().set_destination(7);
+    let devices: Vec<ui::DeviceRow> = (0..6)
+        .map(|i| ui::DeviceRow {
+            id: i.to_string().into(),
+            name: format!("客厅的播放器 {i}").into(),
+            has_volume: i % 2 == 0,
+            ..Default::default()
+        })
+        .collect();
+    ui.global::<Shell>().set_devices(slint::ModelRc::new(
+        slint::VecModel::from(devices),
+    ));
+    testing::mock_elapsed_time(std::time::Duration::ZERO);
+
+    let strip =
+        crate::element(&ui, "ProfilePage::output-strip");
+    let edge =
+        strip.absolute_position().x + strip.size().width;
+    let mut tops = std::collections::BTreeSet::new();
+    for id in ["OutputChip::touch", "MemberToggle::touch"] {
+        let found: Vec<_> =
+            testing::ElementHandle::find_by_element_id(
+                &ui, id,
+            )
+            .collect();
+        assert_eq!(found.len(), 7, "本机加六台:{id}");
+        for hit in found {
+            let (at, size) =
+                (hit.absolute_position(), hit.size());
+            assert!(
+                at.x + size.width <= edge + 0.5,
+                "{id} 右缘 {} 画出了 {edge}",
+                at.x + size.width
+            );
+            assert!(
+                size.width >= 44.0 && size.height >= 44.0,
+                "{id} 的热区只有 {size:?}"
+            );
+            tops.insert(at.y as i32);
+        }
+    }
+    assert!(tops.len() > 1, "六台该排不进一行");
+}
+
 // ── AC-8:输出芯片不许被控制条压住 ──
 
 /// 控制条一出现,个人页底部就为它多留出一块。
 ///
-/// 「输出设备」是这一页的最后一行,而那两颗芯片是**进遥控器模式的唯一入口**。
+/// 一列排时「输出设备」是这一页的最后一行,而那两颗芯片是**进遥控器模式的唯一入口**。
 /// 不留空的话它们压在条底下:看得见、点不着,而 Flickable 也救不回来 ——
 /// 可滚的余量比条身还矮时,那一段永远滚不出来。真机上为此只能绕道控制条的
 /// 抽屉,而一首歌都没放过的时候连抽屉都不存在(#108 F-002)。

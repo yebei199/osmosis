@@ -1,12 +1,15 @@
 // 海报的数据面(docs/adr/0044):这一页展示的那张封面、算得出来的几个数,以及显卡画那块底
 // 要知道的几何与指针。颜色另在 Theme.page。
 //
+// 网点印什么由 Rust 按目的地定:最前面那张封面、今天的日期,或者这一页的标志
+// (不讲某张封面的页,和这一批里一张封面都没有的页)。
 // 封面、网点与数只有 Rust 写(music/poster.rs);`painted` 由渲染循环写(runtime/render_loop.rs);
 // 几何、指针与收没收起由界面写,渲染循环每帧来读。
 
 import { Library } from "library.slint";
 import { Session } from "session.slint";
 import { Shell } from "shell.slint";
+import { ToneSet } from "../theme.slint";
 
 // 海报上的一个数:「1,019」「首」。两段分开,数字画大、单位画小。
 export struct PosterStat {
@@ -30,7 +33,7 @@ export struct PosterLayout {
     sheet-y: length,
     sheet-width: length,
     sheet-height: length,
-    // 最前面那张封面的中心与半边长。
+    // 最前面那张封面(没有封面就是印出来的图形)的中心与半边长。
     art-x: length,
     art-y: length,
     art-half: length,
@@ -39,14 +42,16 @@ export struct PosterLayout {
 }
 
 export global Poster {
-    // 这一页的页头是不是海报:我喜欢、某个歌单、某位歌手。
-    out property <bool> postered: Shell.destination < 7
-        && (Library.open-playlist-name != "" || Shell.destination == 6);
+    // 这一页的页头是不是海报。只有搜索页不是,它的页头是搜索框。
+    out property <bool> postered: Shell.destination != 2
+        || Library.open-playlist-name != "";
+    // 整页滚动的那几页(个人、设置、已屏蔽),海报跟着滚出了窗口。由 hero.slint 量。
+    in-out property <bool> scrolled-away: false;
     // 收成一条没有。往下滚就收,回到顶上才展开(musicpage.slint)。
     in-out property <bool> folded: false;
     // 展开的海报此刻看得见。渲染循环只在它为真时画。
     out property <bool> on-screen: Session.logged-in && root.postered
-        && !root.folded && !Shell.play-page-open;
+        && !root.folded && !root.scrolled-away && !Shell.play-page-open;
 
     // 显卡画好的整块底:流动的底色加跟着音乐动的网点,铺满展开的海报。
     // 没有显卡的端恒为空图,退回下面那张静止的网点蒙版。
@@ -57,13 +62,23 @@ export global Poster {
     in-out property <length> pointer-y;
     in-out property <bool> pointer-in: false;
 
+    // 右边叠不叠封面。为假时那里只有网点印出来的图形。
+    in property <bool> sleeved: true;
     // 叠在一起的三张封面,第一张在最前面,页面的颜色由它定。没有、还没到、解不出都是空图
     // (width == 0):第一张空着画占位,后两张空着就不画。
     in property <image> cover;
     in property <image> second;
     in property <image> third;
-    // 第一张封面印成的网点:白点的蒙版,2:1,左边散尽。颜色由界面上。没有 `painted` 时用它。
+    // 印好的网点:白点的蒙版,2:1,左边散尽。颜色由界面上。没有 `painted` 时用它。
     in property <image> halftone;
     in property <[PosterStat]> stats: [];
     in property <PosterFavourite> favourite;
+    // 数下面那句说明:「早上 6 点换一批」。空串不摆。
+    in property <string> note;
+    // 今天这批推荐是哪一天的:「12 月 26 日 星期六」。每日推荐拿它当标题。
+    in property <string> day;
+
+    // 每日推荐页上那张电台入口卡:它自己的颜色与印好的网点。启动时推一次,不再变。
+    in property <ToneSet> radio-tones;
+    in property <image> radio-print;
 }

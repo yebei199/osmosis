@@ -78,11 +78,9 @@ pub(in crate::music) fn play_current(
     );
     crate::imagery::cover::clear_playing(ui);
 
-    // 歌词也随歌换:先清空(旧歌词配新歌比空着更误导),取到再整批换上。
-    // 取不到不影响播放 —— 没歌词是正常状态,不是故障(见 crates/contract)。
-    clear_lyrics(ui, deck);
+    // 歌词也随歌换。取不到不影响播放 —— 没歌词是正常状态,不是故障(见 crates/contract)。
     let id = track.id.clone();
-    fetch_lyrics(deck, track.id.clone(), async move {
+    fetch_lyrics(ui, deck, track.id.clone(), async move {
         api::lyric(&id).await
     });
 
@@ -239,35 +237,48 @@ pub(in crate::music) fn play_current(
     .expect("event loop must be running");
 }
 
-/// 撤下手上的歌词,连同已经推给界面的那一行。
+/// 撤下手上的歌词,连同已经推给界面的那一份。
 #[cfg(not(target_arch = "wasm32"))]
 fn clear_lyrics(ui: &MainWindow, deck: &Deck) {
-    deck.lyrics.replace(Vec::new());
-    ui.global::<Viz>()
-        .set_lyric_line(slint::SharedString::new());
-    ui.global::<Viz>()
-        .set_lyric_translation(slint::SharedString::new());
+    deck.lyrics.settle(Vec::new());
+    crate::runtime::lyric_push::blank(ui, false);
 }
 
-/// 等 `id` 这首的歌词回来再换上。回来时当前曲目已经不是它就整份丢掉:
-/// 连按下一首时,先发的请求可能后回来。
+/// 撤下上一首的歌词(旧歌词配新歌比空着更误导),等 `id` 这首的回来再整批换上。
+/// 回来时当前曲目已经不是它就整份丢掉:连按下一首时,先发的请求可能后回来。
+///
+/// 取不到也要给个定论:播放页在等它决定封面摆中间还是让出一栏。
 #[cfg(not(target_arch = "wasm32"))]
 pub(in crate::music) fn fetch_lyrics(
+    ui: &MainWindow,
     deck: &Deck,
     id: String,
     request: impl core::future::Future<
         Output = Result<app_core::LyricDto, api::ApiError>,
     > + 'static,
 ) {
+    deck.lyrics.expect();
+    crate::runtime::lyric_push::blank(ui, true);
     let lyrics = deck.lyrics.clone();
     let playback = deck.playback.clone();
+    let weak = ui.as_weak();
     slint::spawn_local(async move {
-        if let Ok(dto) = request.await
-            && current_id(playback.borrow().state())
-                == Some(id.as_str())
+        let reply = request.await;
+        if current_id(playback.borrow().state())
+            != Some(id.as_str())
         {
-            lyrics
-                .replace(app_core::shown_lyric(dto.lines));
+            return;
+        }
+        lyrics.settle(match reply {
+            Ok(dto) => app_core::shown_lyric(dto.lines),
+            Err(error) => {
+                log::warn!("取歌词失败: {error}");
+                Vec::new()
+            }
+        });
+        // 歌词由渲染循环取走:暂停着、定格着都没有下一帧,得叫醒它。
+        if let Some(ui) = weak.upgrade() {
+            crate::runtime::pace::wake(&ui);
         }
     })
     .expect("event loop must be running");

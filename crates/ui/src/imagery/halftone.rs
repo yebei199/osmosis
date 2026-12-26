@@ -1,4 +1,5 @@
-//! 封面印成的网点:海报右边那一大片圆点,从右往左散开(docs/adr/0044)。
+//! 印在海报上的网点:右边那一大片圆点,从右往左散开(docs/adr/0044)。
+//! 照着印的图有两种:一张封面([`Halftone::of`]),或者画出来的图形([`Halftone::drawn`])。
 //!
 //! 交出两样:各处该印多浓([`Halftone::ink`]),显卡照它实时印出跟着音乐动的点;
 //! 以及一张印好的白点蒙版([`Halftone::print`]),给没有显卡画面的端与首帧。
@@ -21,10 +22,15 @@ const FULL: f32 = 0.47;
 const DUST: f32 = 0.05;
 /// 再空的地方也铺这么浓的一层底网:大片留白的封面照样印得满一张纸,波纹也有点可推。
 const BASE: f32 = 0.24;
+/// 画出来的图形底下的底网淡得多:形状全靠它和印实处的反差认出来。
+const GROUND: f32 = 0.08;
 /// 从左缘起多宽的一段是散开的:左边一颗都没有,过了这一段才印实。
 const SCATTER: f32 = 0.62;
+/// 那张纸是横的,只印网格中间偏上的一条:人脸多在那里。从哪开始、多高,按边长计。
+const BAND_TOP: f32 = 0.16;
+const BAND: f32 = 0.5;
 
-/// 一张封面上各处该印多浓,`0..=1`。
+/// 一张图上各处该印多浓,`0..=1`。
 #[derive(Clone)]
 pub struct Halftone(Vec<f32>);
 
@@ -61,6 +67,31 @@ impl Halftone {
         Some(Self(levelled(light)))
     }
 
+    /// 印一个画出来的图形。`ink(x, y)` 说网格上那一点该印多浓(`0..=1`),
+    /// 坐标以格计,左上角是原点;每格取 4×4 个点平均,斜边才不成锯齿。
+    pub fn drawn(ink: impl Fn(f32, f32) -> f32) -> Self {
+        const FINE: usize = 4;
+        let cells = (0..GRID * GRID).map(|cell| {
+            let sum: f32 = (0..FINE * FINE)
+                .map(|spot| {
+                    let place =
+                        |cell: usize, spot: usize| {
+                            cell as f32
+                                + (spot as f32 + 0.5)
+                                    / FINE as f32
+                        };
+                    ink(
+                        place(cell % GRID, spot % FINE),
+                        place(cell / GRID, spot / FINE),
+                    )
+                })
+                .sum();
+            let mean = sum / (FINE * FINE) as f32;
+            GROUND + (1.0 - GROUND) * mean
+        });
+        Self(cells.collect())
+    }
+
     /// 浓度贴图:64×64,逐行,一格一字节。与 render3d 的 `INK_SIDE` 手工对齐。
     pub fn ink(&self) -> Vec<u8> {
         self.0
@@ -69,10 +100,8 @@ impl Halftone {
             .collect()
     }
 
-    /// 印成蒙版。取封面中间偏上的一条:人脸多在那里,而蒙版是横的。
+    /// 印成蒙版。
     pub fn print(&self) -> SharedPixelBuffer<Rgba8Pixel> {
-        const TOP: f32 = 0.16;
-        const BAND: f32 = 0.5;
         let width = COLUMNS * CELL;
         let mut mask = SharedPixelBuffer::new(
             width as u32,
@@ -83,7 +112,7 @@ impl Halftone {
             for column in 0..COLUMNS {
                 let along =
                     (column as f32 + 0.5) / COLUMNS as f32;
-                let down = TOP
+                let down = BAND_TOP
                     + BAND * (row as f32 + 0.5)
                         / ROWS as f32;
                 let ink =
@@ -103,7 +132,7 @@ impl Halftone {
         mask
     }
 
-    /// 封面上 `u`、`v`(`0..1`)处的浓度,双线性。
+    /// 图上 `u`、`v`(`0..1`)处的浓度,双线性。
     fn at(&self, u: f32, v: f32) -> f32 {
         let last = (GRID - 1) as f32;
         let place = |t: f32| {
@@ -292,6 +321,21 @@ mod tests {
                 .iter()
                 .all(|v| (1..80).contains(v))
         );
+    }
+
+    /// 画出来的图形:有墨的格印满,没墨的只有淡底网,跨在边上的一格取它占的那几成。
+    #[test]
+    fn a_drawn_figure_is_ink_on_a_faint_ground() {
+        let ink = Halftone::drawn(|x, _| {
+            if x < 10.5 { 1.0 } else { 0.0 }
+        })
+        .ink();
+        assert_eq!(ink.len(), 64 * 64);
+        assert_eq!(ink[9], 255);
+        assert_eq!(ink[11], 20);
+        assert!((130..145).contains(&ink[10]));
+        // 逐行都一样:坐标没有横竖弄反
+        assert_eq!(ink[..64], ink[64 * 63..]);
     }
 
     #[test]

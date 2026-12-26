@@ -1,21 +1,23 @@
-import { ListView } from "std-widgets.slint";
+import { ListView } from "listview.slint";
 import { Palette } from "std-widgets.slint";
 
-import { Theme, Type, Space, TextSize, Radius, Layout, Weight, Tracking } from "theme.slint";
+import { Theme, Type, Space, TextSize, Radius, Layout, Motion, Weight } from "theme.slint";
 import { TrackRow, PlaylistRow, ArtistRow } from "types.slint";
-import { Button, ButtonKind, Chip, ChipKind, IconButton, Sheet, TextField, FactsLine, EmptyState, ScrollThumb } from "widgets.slint";
+import { Button, ButtonKind, Sheet, TextField, EmptyState } from "widgets.slint";
 import { Destinations, SearchTabBar } from "musicnav.slint";
 import { FacetBar, FilteredEmpty, TrackList, TrackHeader } from "tracklist.slint";
 import { PlaylistList } from "playlists.slint";
 import { ArtistList } from "artists.slint";
 import { PageHero, HeroButton } from "hero.slint";
+import { PosterCard } from "postercard.slint";
 import { Library } from "globals/library.slint";
 import { Player } from "globals/player.slint";
-import { Poster } from "globals/poster.slint";
+import { Poster, PosterStat } from "globals/poster.slint";
 import { Shell } from "globals/shell.slint";
 import { Icon, Icons } from "icons.slint";
 import { Viz } from "globals/viz.slint";
 import { BarMetrics } from "playerbar.slint";
+import { ListTail } from "tail.slint";
 
 // 本地下载管理独有的投影，不向壳添加属性或回调。
 export struct DownloadRow {
@@ -35,7 +37,9 @@ export global Downloads {
     // 离开这一页就收起删除确认,回来不该还挂着上次那个框。
     changed active => { self.confirming = false; }
     in property <[DownloadRow]> rows;
-    in property <string> total;
+    // 几首、共多大:海报上的两个数。变了喊一声,都由 Rust 做,界面不碰。
+    in property <[PosterStat]> totals;
+    callback totals-changed();
     in property <string> note;
     in property <int> selected-count;
     in property <bool> busy;
@@ -48,6 +52,16 @@ export global Downloads {
 
 // 管理器只显示本机文件；每行点击切换选择，不发起播放。
 export component DownloadManager inherits Rectangle {
+    // 最后一行之后留多少空(tail.slint)。
+    in property <length> tail;
+    // 列表滚到了哪(往下为负),以及总共能滚多远。
+    callback scrolled(length, length);
+    property <length> row-height: 64px;
+    // 本机一首都没有,与搜索没搜到是两回事:总数不随搜索变,看它分得出来。
+    property <bool> none-kept: Downloads.rows.length == 0 && Downloads.totals.length == 0;
+    // 文件的行,后面跟着凑成 `tail` 的空行。
+    property <int> slots: Downloads.rows.length + ListTail.rows(root.tail, root.row-height);
+
     VerticalLayout {
         spacing: Space.sm;
         HorizontalLayout {
@@ -67,7 +81,7 @@ export component DownloadManager inherits Rectangle {
                 clicked => { Downloads.refresh(); }
             }
         }
-        // 总数在页头那行事实里(`facts`),这里不再重复一行。
+        // 总数在海报上,这里不再重复一行。
         if Downloads.note != "": Text {
             text: Downloads.note;
             accessible-label: self.text;
@@ -75,7 +89,7 @@ export component DownloadManager inherits Rectangle {
             wrap: word-wrap;
             font-size: TextSize.small;
         }
-        HorizontalLayout {
+        if !root.none-kept: selection-row := HorizontalLayout {
             Text {
                 text: Downloads.busy ? "等待系统删除确认" : "已选择 " + Downloads.selected-count + " 首";
                 color: Theme.text-dim;
@@ -92,49 +106,78 @@ export component DownloadManager inherits Rectangle {
                 clicked => { Downloads.confirming = true; }
             }
         }
-        if Downloads.rows.length == 0: Text {
-            text: "没有符合的已下载歌曲";
-            color: Theme.text-dim;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+        if root.none-kept: VerticalLayout {
             vertical-stretch: 1;
+            padding-bottom: root.tail;
+            alignment: center;
+            // 有一句说明时是没读到(没授权、目录打不开),不说成没下载过。
+            no-downloads := EmptyState {
+                compact: Shell.compact;
+                icon: Icons.download-simple;
+                title: Downloads.note == "" ? "还没有下载过歌" : "没有读到已下载的歌";
+                body: Downloads.note == "" ? "在歌的「更多」菜单里点「下载」，存到本机的会列在这里。"
+                    : "原因写在上面,处理好之后点「刷新」。";
+                action: Downloads.note == "" ? "去每日推荐挑歌" : "";
+                action-icon: Icons.calendar-blank;
+                act => { Destinations.go(0); }
+            }
         }
-        // ListView 而不是 ScrollView + 布局:后者的内容按整宽排,竖向滚动条一出现
-        // 右缘那一列(文件大小)就被它压住,还多出一条横向滚动条。
-        if Downloads.rows.length > 0: ListView {
+        if Downloads.rows.length == 0 && !root.none-kept: VerticalLayout {
             vertical-stretch: 1;
+            padding-bottom: root.tail;
+            no-match := Text {
+                text: "已下载的歌里没有匹配的,换个关键词试试";
+                accessible-role: text;
+                accessible-label: self.text;
+                font-size: TextSize.small;
+                color: Theme.text-dim;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        if Downloads.rows.length > 0: files := ListView {
+            tail: root.tail;
+            changed content-y => {
+                root.scrolled(self.content-y, self.content-height - self.visible-height);
+            }
             // 与曲目行同一套:行不画框,选中垫 accent-wash,宽版式悬停垫 hover。
-            for row in Downloads.rows: Rectangle {
-                height: 64px;
-                background: row.selected ? Theme.accent-wash
-                    : entry-touch.has-hover && !Shell.compact ? Theme.hover : transparent;
-                border-radius: Radius.sm;
-                HorizontalLayout {
-                    padding: Space.sm;
-                    spacing: Space.sm;
-                    VerticalLayout {
-                        alignment: center;
-                        Icon {
-                            source: row.selected ? Icons.check-circle-fill : Icons.circle;
-                            colorize: row.selected ? Theme.accent-ink : Theme.text-faint;
+            for i in root.slots: Rectangle {
+                width: files.width;
+                height: i < Downloads.rows.length ? root.row-height : ListTail.height(root.tail, root.row-height);
+
+                if i < Downloads.rows.length: entry := Rectangle {
+                    property <DownloadRow> file: Downloads.rows[i];
+                    background: entry.file.selected ? Theme.accent-wash
+                        : entry-touch.has-hover && !Shell.compact ? Theme.hover : transparent;
+                    border-radius: Radius.sm;
+                    HorizontalLayout {
+                        padding: Space.sm;
+                        spacing: Space.sm;
+                        VerticalLayout {
+                            alignment: center;
+                            Icon {
+                                source: entry.file.selected ? Icons.check-circle-fill : Icons.circle;
+                                colorize: entry.file.selected ? Theme.accent-ink : Theme.text-faint;
+                            }
                         }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 3px;
+                            Text { text: entry.file.title; color: Theme.text; font-size: TextSize.row; overflow: elide; }
+                            Text { text: entry.file.artist == "" ? entry.file.file-name : entry.file.artist; color: Theme.text-dim; font-size: TextSize.small; overflow: elide; }
+                        }
+                        Text { text: entry.file.size; color: Theme.text-faint; font-size: TextSize.small; vertical-alignment: center; }
                     }
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        alignment: center;
-                        spacing: 3px;
-                        Text { text: row.title; color: Theme.text; font-size: TextSize.row; overflow: elide; }
-                        Text { text: row.artist == "" ? row.file-name : row.artist; color: Theme.text-dim; font-size: TextSize.small; overflow: elide; }
+                    entry-touch := TouchArea {
+                        enabled: !Downloads.busy;
+                        accessible-role: checkbox;
+                        accessible-label: entry.file.file-name;
+                        accessible-checked: entry.file.selected;
+                        accessible-action-default => { Downloads.toggle(entry.file.id); }
+                        clicked => { Downloads.toggle(entry.file.id); }
                     }
-                    Text { text: row.size; color: Theme.text-faint; font-size: TextSize.small; vertical-alignment: center; }
-                }
-                entry-touch := TouchArea {
-                    enabled: !Downloads.busy;
-                    accessible-role: checkbox;
-                    accessible-label: row.file-name;
-                    accessible-checked: row.selected;
-                    accessible-action-default => { Downloads.toggle(row.id); }
-                    clicked => { Downloads.toggle(row.id); }
                 }
             }
         }
@@ -147,7 +190,8 @@ export component DownloadManager inherits Rectangle {
             width: min(parent.width - 32px, 380px);
             height: confirm-body.preferred-height;
             x: (parent.width - self.width) / 2;
-            y: max(0px, (parent.height - self.height) / 2);
+            // 播放条压在底下那一截上,确认框对着条以上的部分居中。
+            y: max(0px, (parent.height - root.tail - self.height) / 2);
             confirm-body := VerticalLayout {
                 padding: Space.xl;
                 spacing: Space.sm;
@@ -181,20 +225,20 @@ export component DownloadManager inherits Rectangle {
 // 属性面全在 global 里,这一页因此不从窗口根接一个字段 —— 拆出来时
 // 一处转发都不必写(见 docs/adr/0027)。
 //
-// 版式(docs/design.md「页面」):页头是大标题 + 一行事实 + 右边的动作(播放),
+// 版式(docs/design.md「音乐页」):页头是一张海报(搜索页是搜索框),
 // 下面一排 chips,再下面是列表;宽版式多一行表头。
 export component MusicPage inherits VerticalLayout {
     padding-left: Shell.compact ? Layout.page-x-compact : Layout.page-x;
     padding-right: self.padding-left;
     padding-top: Shell.compact ? Layout.page-top-compact : Layout.page-top;
-    // 控制条不在这一页里 —— 它是窗口持有的那一根,一个实例管所有目的地
-    // (app.slint,docs/adr/0029)。条在时页底让出它那一块,免得列表最后
-    // 几行藏在条底下;条不在就一分不留,凭空的空白看起来就是渲染坏了
-    // (#116)。条件与 app.slint 摆条那一行是同一个。
-    padding-bottom: Player.has-track && !Shell.play-page-open
-        ? BarMetrics.page-reserve
-        : 16px;
+    // 控制条是窗口持有的那一根(app.slint,docs/adr/0029),悬在这一页上面。有条时内容
+    // 一直铺到底、从玻璃底下过去;没条时留常规的页边距(#116)。
+    padding-bottom: Player.has-track ? 0px : Space.lg;
     spacing: 0px;
+
+    // 各个列表最后一行之后留的空:滚到底时最后一行停在条的上方。不看播放页开没开 ——
+    // 那时这一页藏着,留空一变,停在末尾的列表回来就挪了位置。
+    property <length> tail: Player.has-track ? BarMetrics.page-reserve : 0px;
 
     // 每次进这一页都触发(切页时整块重建)。当天还没拉过推荐就
     // 替用户拉一次 —— 空着一页只有一行「点一首歌开始」不是个好开局。
@@ -205,7 +249,7 @@ export component MusicPage inherits VerticalLayout {
         if (!Downloads.active) { Player.music-shown(); }
     }
 
-    // 这一页摆不摆一列歌。页头的「播放」、表头、chips 都看它。
+    // 这一页摆不摆一列歌。海报上的「播放」、表头、chips 都看它。
     property <bool> detail: Library.open-playlist-name != "";
     property <bool> song-view: root.detail
         || Shell.destination == 0
@@ -214,132 +258,169 @@ export component MusicPage inherits VerticalLayout {
         || Shell.destination == 6
         || (Shell.destination == 2 && Library.search-tab == 0);
     property <bool> list-shown: Player.tracks.length > 0 && root.song-view;
+    // 「我的歌单」停在歌单架那一层。
+    property <bool> shelf-shown: Shell.destination == 1 && !root.detail;
     // 两个名字对得上才算歌手页 —— 点开歌单时标题就换了。
     property <bool> artist-page: Library.open-artist-name != ""
         && Library.open-artist-name == Library.open-playlist-name;
     property <bool> poster-compact: Shell.compact || root.width < 640px;
-    // 四颗带字的按钮排不下时,改名与删除只留图标。
+    // 四颗带字的按钮排不下时,播放之外的那几颗只留图标。
     property <bool> tight: root.width < 960px;
     // 海报往下滚就收成一条,回到顶上才展开。收起之后列表多出来的那一截也滚得动才收:
     // 刚好装得下的列表,收起后会被夹回顶上,又展开,来回跳。
+    property <length> fold-gain: root.hero-h - 76px + (root.radio-below ? root.radio-strip-h : 0px);
+    // 替人滚到在放的那首不算往下滚:打开每日推荐,先看见的是展开的海报。
+    property <length> scrolled-to: 0px;
     function follow-scroll(y: length, spare: length) {
-        if (y < -48px && spare > 280px) {
+        if (y < root.scrolled-to && y < -48px && spare > root.fold-gain + 24px) {
             Poster.folded = true;
         } else if (y > -4px) {
             Poster.folded = false;
         }
+        root.scrolled-to = y;
     }
-    // 页头那一行事实:几首、日推几点换批、此刻在放什么。
-    property <bool> counted: root.song-view && Player.track-count > 0;
-    property <string> count-fact: Player.track-count + " 首";
     property <bool> daily-page: Shell.destination == 0 && !root.detail;
-    property <[string]> facts: Downloads.active ? [Downloads.total]
-        : root.daily-page
-            ? (root.counted ? [root.count-fact, "早上 6 点换一批"] : ["早上 6 点换一批"])
-            : root.counted ? [root.count-fact]
-            : [];
+    property <bool> radio-page: Shell.destination == 4 && !root.detail;
+    // 这一页的歌在路上。电台「加载新歌」也算,只有「已听过」那一面不等它。
+    property <bool> fetching: Player.tracks-loading
+        || (root.radio-page && Player.radio-loading && !Player.radio-heard);
+    // 海报展开时多高。窗口矮就矮一些,列表至少露出几行。
+    property <length> hero-h: root.poster-compact ? 208px : clamp(root.height * 0.38, 272px, 332px);
+    // 通向电台的那张卡:宽版式摆在海报右边,窄了排到海报下面,矮一些。
+    property <bool> radio-beside: root.daily-page && !root.poster-compact && root.width >= 1000px;
+    property <bool> radio-below: root.daily-page && !root.radio-beside;
+    property <length> radio-strip-h: 72px + Space.md;
+    // 页面摆的是哪一批。换了一批,海报重新展开:旧列表收起它的那一下与新的这批无关。
+    property <string> place: Shell.destination + "/" + Library.open-playlist-name;
+    changed place => { Poster.folded = false; }
+    // 有没有一列能往下滚的东西。没了(筛空、删光)就展开:收着的话再没有东西能叫它回来。
+    property <bool> scrollable: root.list-shown || root.shelf-shown
+        || (Downloads.active && Downloads.rows.length > 0);
+    changed scrollable => { if (!self.scrollable) { Poster.folded = false; } }
 
     // ── 页头 ──
-    // 讲一份具体内容的页(我喜欢、某个歌单、某位歌手)是一张海报。
-    if Poster.postered: hero := PageHero {
-        // 看海报自己有多宽:窗口刚过紧凑线时,侧栏又占掉一截,摆不下宽的那种。
-        compact: root.poster-compact;
-        // 窗口矮就矮一些,列表至少露出几行。
-        full-height: root.poster-compact ? 208px : clamp(root.height * 0.38, 272px, 332px);
-        title: root.detail ? Library.open-playlist-name : Destinations.label-of(Shell.destination);
-        kicker: !root.detail ? "收藏" : root.artist-page ? "歌手 · 热门曲目" : "歌单";
-        badge: Icons.heart-fill;
-        badged: !root.detail;
-        back-shown: root.detail;
-        back => { Library.close-playlist(); }
-        playable: Player.tracks.length > 0;
-        play => { Player.play-all(); }
-        shuffle => { Player.shuffle-all(); }
-        // 改名时标题就地变成输入框。另开一层对话框的话,
-        // 那一层要盖住的正是「原来叫什么」。
-        renaming: Library.renaming;
-        renamed(name) => {
-            Library.rename-playlist(name);
-            Library.renaming-for = "";
-        }
-
-        // 改名与删除只给本地歌单 —— 平台那两种的真相
-        // 不在这边,摆上去只会让人点了才知道。
-        if Library.open-playlist-local: rename-button := HeroButton {
-            text: Library.renaming ? "取消" : root.tight ? "" : "改名";
-            label: Library.renaming ? "取消" : "改名";
-            icon: Icons.pencil-simple;
-            clicked => {
-                Library.renaming-for =
-                    Library.renaming ? "" : Library.open-playlist-name;
-                Library.confirming-for = "";
+    // 除了搜索,每一页顶上都是一张海报:骨架相同,网点印的东西不同(docs/adr/0044)。
+    if Poster.postered: HorizontalLayout {
+        spacing: Space.lg;
+        hero := PageHero {
+            // 旁边有卡时余下的宽都归它;它里面的字排不下会自己收,不许反过来把这一行撑宽。
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            // 看海报自己有多宽:窗口刚过紧凑线时,侧栏又占掉一截,摆不下宽的那种。
+            compact: root.poster-compact;
+            full-height: root.hero-h;
+            // 每日推荐的标题是今天的日子。日子由 Rust 给,还没给到时先叫页名。
+            title: root.detail ? Library.open-playlist-name
+                : root.daily-page && Poster.day != "" ? Poster.day
+                : Destinations.label-of(Shell.destination);
+            kicker: root.artist-page ? "歌手 · 热门曲目"
+                : root.detail ? "歌单"
+                : root.daily-page ? Destinations.label-of(0)
+                : root.radio-page ? "私人 FM"
+                : root.shelf-shown ? "音乐库"
+                : Shell.destination == 3 ? "播放记录"
+                : Shell.destination == 5 ? "本机"
+                : "收藏";
+            badge: Icons.heart-fill;
+            badged: Shell.destination == 6 && !root.detail;
+            sleeved: Poster.sleeved;
+            back-shown: root.detail;
+            back => { Library.close-playlist(); }
+            playable: root.list-shown;
+            play => { Player.play-all(); }
+            shuffle => { Player.shuffle-all(); }
+            // 改名时标题就地变成输入框。另开一层对话框的话,
+            // 那一层要盖住的正是「原来叫什么」。
+            renaming: Library.renaming;
+            renamed(name) => {
+                Library.rename-playlist(name);
+                Library.renaming-for = "";
             }
-        }
-        if Library.open-playlist-local: delete-button := HeroButton {
-            // 点两下才真删:一下就删的话,手指滑一下
-            // 就没了一个歌单,而歌单没有回收站。
-            text: Library.confirming-delete ? "确认删除?" : root.tight ? "" : "删除";
-            label: Library.confirming-delete ? "确认删除?" : "删除";
-            icon: Icons.trash;
-            clicked => {
-                if (Library.confirming-delete) {
-                    Library.delete-playlist();
+
+            // 改名与删除只给本地歌单 —— 平台那两种的真相
+            // 不在这边,摆上去只会让人点了才知道。
+            if Library.open-playlist-local: rename-button := HeroButton {
+                text: Library.renaming ? "取消" : root.tight ? "" : "改名";
+                label: Library.renaming ? "取消" : "改名";
+                icon: Icons.pencil-simple;
+                clicked => {
+                    Library.renaming-for =
+                        Library.renaming ? "" : Library.open-playlist-name;
                     Library.confirming-for = "";
-                } else {
-                    Library.confirming-for =
-                        Library.open-playlist-name;
-                    Library.renaming-for = "";
                 }
             }
+            if Library.open-playlist-local: delete-button := HeroButton {
+                // 点两下才真删:一下就删的话,手指滑一下
+                // 就没了一个歌单,而歌单没有回收站。
+                text: Library.confirming-delete ? "确认删除?" : root.tight ? "" : "删除";
+                label: Library.confirming-delete ? "确认删除?" : "删除";
+                icon: Icons.trash;
+                clicked => {
+                    if (Library.confirming-delete) {
+                        Library.delete-playlist();
+                        Library.confirming-for = "";
+                    } else {
+                        Library.confirming-for =
+                            Library.open-playlist-name;
+                        Library.renaming-for = "";
+                    }
+                }
+            }
+            // 按名字屏蔽(#161):曲目上只带歌手名,不带 id。
+            if root.artist-page: block-artist-button := HeroButton {
+                text: "屏蔽该歌手";
+                icon: Icons.prohibit;
+                clicked => { Library.block-artist(Library.open-artist-name); }
+            }
+            // 电台(#186):账号一份的共享歌单。「加载新歌」让服务端追加一批,哪台加的所有设备
+            // 都刷新;「已听过」切去摆听过的那些。一首都没有时这两颗也在,不然没有别的路回来。
+            if root.radio-page: radio-load-more := HeroButton {
+                text: Player.radio-loading ? "加载中"
+                    : root.tight && !root.poster-compact ? "" : "加载新歌";
+                label: Player.radio-loading ? "加载中" : "加载新歌";
+                icon: Icons.plus;
+                enabled: !Player.radio-loading;
+                clicked => { Player.radio-load-more(); }
+            }
+            if root.radio-page: radio-heard := HeroButton {
+                text: root.tight ? "" : "已听过";
+                label: "已听过";
+                icon: Icons.headphones;
+                checkable: true;
+                checked: Player.radio-heard;
+                clicked => { Player.radio-toggle-heard(); }
+            }
         }
-        // 按名字屏蔽(#161):曲目上只带歌手名,不带 id。
-        if root.artist-page: block-artist-button := HeroButton {
-            text: "屏蔽该歌手";
-            icon: Icons.prohibit;
-            clicked => { Library.block-artist(Library.open-artist-name); }
+        // 跟着海报一起收矮,收起时是一条。
+        if root.radio-beside: radio-card := PosterCard {
+            width: 240px;
+            height: Poster.folded ? 76px : root.hero-h;
+            animate height { duration: Motion.medium; easing: Motion.ease; }
+            tones: Poster.radio-tones;
+            print: Poster.radio-print;
+            title: Destinations.label-of(4);
+            line: "没听过的歌，一首接一首";
+            label: "去电台";
+            clicked => { Destinations.go(4); }
         }
     }
-
-    // 其余的页还是大标题加一行事实。搜索页没有大标题,搜索框就是它的页头。
-    if !Poster.postered && Shell.destination != 2: page-header := HorizontalLayout {
-        spacing: Space.xl;
-
-        VerticalLayout {
-            horizontal-stretch: 1;
-            alignment: center;
-            spacing: Shell.compact ? 6px : Space.sm;
-
-            page-title := Text {
-                text: Destinations.label-of(Shell.destination);
-                accessible-role: text;
-                accessible-label: self.text;
-                font-size: Shell.compact ? TextSize.display-compact : TextSize.display;
-                font-weight: Weight.bold;
-                letter-spacing: Shell.compact ? Tracking.display-compact : Tracking.display;
-                color: Theme.text;
-                overflow: elide;
-            }
-            if root.facts.length > 0: FactsLine { facts: root.facts; }
+    if root.radio-below: Rectangle {
+        height: Poster.folded ? 0px : root.radio-strip-h;
+        animate height { duration: Motion.medium; easing: Motion.ease; }
+        clip: true;
+        radio-strip := PosterCard {
+            visible: !Poster.folded;
+            y: Space.md;
+            width: parent.width;
+            height: root.radio-strip-h - Space.md;
+            tones: Poster.radio-tones;
+            print: Poster.radio-print;
+            title: Destinations.label-of(4);
+            line: "没听过的歌，一首接一首";
+            label: "去电台";
+            clicked => { Destinations.go(4); }
         }
-
-        if Player.tracks.length > 0 && root.song-view: VerticalLayout {
-            alignment: end;
-            if !Shell.compact: play-all := Button {
-                kind: ButtonKind.primary;
-                text: "播放";
-                icon: Icons.play-fill;
-                clicked => { Player.play-all(); }
-            }
-            if Shell.compact: play-all-compact := IconButton {
-                solid: true;
-                icon: Icons.play-fill;
-                label: "播放";
-                clicked => { Player.play-all(); }
-            }
-        }
-        // 紧凑版式里播放组胶囊收起后落在这一行的右端,有组时让出它那一块
-        // (56px,其中一截是这一行的间距)。
-        if Shell.compact && Shell.group-banner != "": Rectangle { width: 56px - Space.xl; }
     }
 
     // ── 搜索页的页头:大号搜索框 + 结果页签 ──
@@ -381,6 +462,8 @@ export component MusicPage inherits VerticalLayout {
 
         if Downloads.active: downloads-manager := DownloadManager {
             horizontal-stretch: 1;
+            tail: root.tail;
+            scrolled(y, spare) => { root.follow-scroll(y, spare); }
         }
 
         if !Downloads.active: VerticalLayout {
@@ -414,7 +497,7 @@ export component MusicPage inherits VerticalLayout {
             // 新建歌单。摆在列表那一层的顶上 ——
             // 名字由回调带出来,因为这个输入框在 `if` 里,
             // Rust 引用不到它。
-            if Shell.destination == 1 && !root.detail:
+            if root.shelf-shown:
             new-playlist-row := HorizontalLayout {
                 spacing: Space.sm;
 
@@ -442,13 +525,18 @@ export component MusicPage inherits VerticalLayout {
                 Rectangle { horizontal-stretch: 1; }
             }
 
-            // 歌单分区的列表那一层。
-            if Shell.destination == 1 && !root.detail:
-            playlist-list := PlaylistList {
-                vertical-stretch: 1;
+            // 歌单架那一层。
+            if root.shelf-shown: playlist-list := PlaylistList {
                 playlists: Library.playlists;
+                tail: root.tail;
                 open(id, source) => {
                     Library.open-playlist(id, source);
+                }
+                needs-cover(id, source, url) => {
+                    Library.needs-cover(id, source, url);
+                }
+                changed content-y => {
+                    root.follow-scroll(self.content-y, self.content-height - self.visible-height);
                 }
             }
 
@@ -457,6 +545,7 @@ export component MusicPage inherits VerticalLayout {
                 && Library.search-tab == 1:
             artist-list := ArtistList {
                 artists: Library.found-artists;
+                tail: root.tail;
                 open(id, name) => {
                     Library.open-artist(id, name);
                 }
@@ -467,35 +556,13 @@ export component MusicPage inherits VerticalLayout {
             if Shell.destination == 2 && !root.detail
                 && Library.search-tab == 2:
             found-playlist-list := PlaylistList {
-                vertical-stretch: 1;
                 playlists: Library.found-playlists;
+                tail: root.tail;
                 open(id, source) => {
                     Library.open-playlist(id, source);
                 }
-            }
-
-            // 电台区(#186):账号一份的共享歌单。「加载新歌」让服务端追加一批,
-            // 哪台加的所有设备都刷新;「已听过」切去摆听过的那些,还能点。
-            // 摆在空状态之上:「已听过」里一首都没有时,切回去的键不能跟着消失。
-            if Shell.destination == 4 && !root.detail:
-            radio-row := HorizontalLayout {
-                spacing: Space.sm;
-                alignment: start;
-
-                radio-load-more := Button {
-                    kind: ButtonKind.secondary;
-                    small: true;
-                    icon: Icons.plus;
-                    text: Player.radio-loading ? "加载中" : "加载新歌";
-                    enabled: !Player.radio-loading;
-                    clicked => { Player.radio-load-more(); }
-                }
-                radio-heard := Chip {
-                    kind: ChipKind.toggle;
-                    icon: Icons.headphones;
-                    text: "已听过";
-                    selected: Player.radio-heard;
-                    clicked => { Player.radio-toggle-heard(); }
+                needs-cover(id, source, url) => {
+                    Library.needs-cover(id, source, url);
                 }
             }
 
@@ -512,7 +579,7 @@ export component MusicPage inherits VerticalLayout {
             facet-bar := FacetBar {
                 show-groups: Player.facets-enabled;
                 show-sort: Player.facets-enabled && Player.sort-enabled;
-                daily-heard-toggle: Shell.destination == 0 && !root.detail;
+                daily-heard-toggle: root.daily-page;
             }
 
             if Player.chosen-count > 0 && Player.tracks.length == 0: filtered-empty := FilteredEmpty { }
@@ -523,12 +590,13 @@ export component MusicPage inherits VerticalLayout {
             if Shell.music-empty:
             empty-state := VerticalLayout {
                 vertical-stretch: 1;
+                padding-bottom: root.tail;
                 alignment: center;
 
                 // 这个视图还一份都没有、正在取:说「在路上」,不说「一首都没有」,
                 // 也不摆换一批推荐 —— 那会把人从正在进的视图拽走(#137 ④)。
-                if Player.tracks-loading: empty-loading := Text {
-                    text: "正在取这一页的歌…";
+                if root.fetching: empty-loading := Text {
+                    text: root.radio-page ? "正在取新歌…" : "正在取这一页的歌…";
                     accessible-role: text;
                     accessible-label: self.text;
                     font-size: TextSize.body;
@@ -536,30 +604,41 @@ export component MusicPage inherits VerticalLayout {
                     horizontal-alignment: center;
                 }
 
-                if !Player.tracks-loading: EmptyState {
+                if !root.fetching: no-tracks := EmptyState {
                     compact: Shell.compact;
                     icon: root.detail ? Icons.playlist
+                        : root.radio-page ? (Player.radio-heard ? Icons.headphones : Icons.radio)
                         : Shell.destination == 6 ? Icons.heart
                         : Shell.destination == 3 ? Icons.clock-counter-clockwise
                         : Shell.destination == 2 ? Icons.magnifying-glass
                         : Icons.calendar-blank;
                     title: root.detail ? "这里还没有歌"
+                        : root.radio-page ? (Player.radio-heard ? "还没有听过的歌" : "电台里还没有新歌")
                         : Shell.destination == 6 ? "还没有喜欢的歌"
                         : Shell.destination == 3 ? "还没有播放记录"
                         : Shell.destination == 2 ? "没有找到歌"
                         : "点一首歌开始";
                     body: root.detail ? "在别的列表里长按一首歌,可以把它加进来。"
+                        : root.radio-page ? (Player.radio-heard ? "电台里的歌听过之后会挪到这里。"
+                            : "加载一批你没听过的,听过的会挪到「已听过」。")
                         : Shell.destination == 6 ? "在列表里点红心,歌会收进这里。"
                         : Shell.destination == 3 ? "放过的歌会按时间排在这里。"
                         : Shell.destination == 2 ? "换个关键词,或者搜歌手和歌单。"
                         : "点云在待机,选一首它就活过来。";
-                    action: Shell.destination == 0 && !root.detail ? "换一批推荐"
+                    action: root.daily-page ? "换一批推荐"
+                        : root.radio-page ? (Player.radio-heard ? "回到新歌" : "加载新歌")
                         : Shell.destination == 6 || Shell.destination == 3 ? "去每日推荐挑歌"
                         : "";
-                    action-icon: Shell.destination == 0 ? Icons.arrow-clockwise : Icons.calendar-blank;
+                    action-icon: Shell.destination == 0 ? Icons.arrow-clockwise
+                        : root.radio-page ? (Player.radio-heard ? Icons.arrow-left : Icons.plus)
+                        : Icons.calendar-blank;
                     act => {
                         if (Shell.destination == 0) {
                             Player.daily();
+                        } else if (root.radio-page && Player.radio-heard) {
+                            Player.radio-toggle-heard();
+                        } else if (root.radio-page) {
+                            Player.radio-load-more();
                         } else {
                             Destinations.go(0);
                         }
@@ -574,48 +653,41 @@ export component MusicPage inherits VerticalLayout {
 
             // 一首都没有时让位给上面的
             // 空状态:两个都在的话各分一截,下半页是一张空列表(#116)。
-            if root.list-shown: Rectangle {
-                vertical-stretch: 1;
-                track-list := TrackList {
-                    width: 100%;
-                    height: 100%;
-                    tracks: Player.tracks;
-                    current: Player.now-id;
-                    // 换模型时钉住眼前那一行、打开日推时滚到在放那一行(见 ui/src/music/list.rs)
-                    scroll-to-y: Player.list-scroll-to;
-                    scroll-seq: Player.list-scroll-seq;
-                    scroll-done <=> Player.list-scroll-done;
-                    changed content-y => {
-                        Player.list-scroll-y = self.content-y;
+            if root.list-shown: track-list := TrackList {
+                tracks: Player.tracks;
+                tail: root.tail;
+                current: Player.now-id;
+                // 换模型时钉住眼前那一行、打开日推时滚到在放那一行(见 ui/src/music/list.rs)
+                scroll-to-y: Player.list-scroll-to;
+                scroll-seq: Player.list-scroll-seq;
+                scroll-done <=> Player.list-scroll-done;
+                changed content-y => {
+                    Player.list-scroll-y = self.content-y;
+                    if (self.content-y == self.placed-at) {
+                        root.scrolled-to = self.content-y;
+                    } else {
                         root.follow-scroll(self.content-y, self.content-height - self.visible-height);
                     }
-                    init => {
-                        Player.list-scroll-y = self.content-y;
-                        Poster.folded = false;
-                    }
-                    // 只有本地歌单的内容能移出去
-                    removable: Library.open-playlist-local;
-                    play(id) => { Player.play(id); }
-                    toggle-liked(id, liked) => {
-                        Library.toggle-liked(id, liked);
-                    }
-                    remove(id) => { Library.remove-track(id); }
-                    long-press(id, title) => {
-                        Library.track-menu-id = id;
-                        Library.track-menu-title = title;
-                    }
-                    needs-cover(url) => {
-                        Player.needs-cover(url);
-                    }
-                    toggle-pile(label) => { Player.toggle-pile(label); }
                 }
-                ScrollThumb {
-                    x: parent.width + (Shell.compact ? 1px : 9px);
-                    height: 100%;
-                    content-height: track-list.content-height;
-                    visible-height: track-list.visible-height;
-                    content-y <=> track-list.content-y;
+                init => {
+                    Player.list-scroll-y = self.content-y;
+                    Poster.folded = false;
                 }
+                // 只有本地歌单的内容能移出去
+                removable: Library.open-playlist-local;
+                play(id) => { Player.play(id); }
+                toggle-liked(id, liked) => {
+                    Library.toggle-liked(id, liked);
+                }
+                remove(id) => { Library.remove-track(id); }
+                long-press(id, title) => {
+                    Library.track-menu-id = id;
+                    Library.track-menu-title = title;
+                }
+                needs-cover(url) => {
+                    Player.needs-cover(url);
+                }
+                toggle-pile(label) => { Player.toggle-pile(label); }
             }
         }
     }

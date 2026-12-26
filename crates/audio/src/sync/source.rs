@@ -101,7 +101,7 @@ pub struct SyncShared {
     block_seq: AtomicU64,
     block_present_ns: AtomicI64,
     block_frames: AtomicU64,
-    /// 最近吐出去的那一帧是媒体的第几纳秒。
+    /// 放到媒体的第几纳秒：最近吐出去的那一帧，或者刚跳到、还没吐的那一帧。
     position_ns: AtomicI64,
     /// 不跟时间线时的暂停：不出声、不消耗媒体。
     paused: AtomicBool,
@@ -288,7 +288,7 @@ impl SyncShared {
         self.block_seq.fetch_add(1, Ordering::Release);
     }
 
-    /// 最近出声的那一帧在媒体的哪里。
+    /// 放到媒体的哪里：最近出声的那一帧;跳转之后立刻是跳到的那一刻，暂停着也一样。
     pub fn position(&self) -> Duration {
         let ns = self.position_ns.load(Ordering::Relaxed);
         Duration::from_nanos(ns.max(0) as u64)
@@ -776,7 +776,17 @@ impl<F: Feed> SyncSource<F> {
         self.front = frame as i64;
         self.pos = to;
         self.ended = false;
+        // 暂停着跳的(重开应用接着上次、停着拖进度)一帧都不吐，等吐帧再记就一直是旧位置
+        self.publish_position();
         Ok(())
+    }
+
+    /// 把读指针此刻的位置报出去。
+    fn publish_position(&self) {
+        self.shared.position_ns.store(
+            (self.pos * 1e9 / self.rate) as i64,
+            Ordering::Relaxed,
+        );
     }
 
     /// 从媒体拉一整帧放到手上。
@@ -924,10 +934,7 @@ impl<F: Feed> SyncSource<F> {
                 None => a[c],
             };
         }
-        self.shared.position_ns.store(
-            (self.pos * 1e9 / self.rate) as i64,
-            Ordering::Relaxed,
-        );
+        self.publish_position();
         self.pos += self.step;
         let sounding = !self.muted;
         if self.muted {

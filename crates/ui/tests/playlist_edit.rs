@@ -4,19 +4,16 @@
 //! 决定的是**用户看得见哪个键** —— 后者写松了,平台歌单上会出现一个删除键,
 //! 点下去才知道改不动。
 
-use crate::{present, show_tracks, track_row};
+use crate::{present, show_tracks, signed_in, track_row};
 use i_slint_backend_testing as testing;
 use slint::ComponentHandle as _;
 use ui::Library;
 use ui::MainWindow;
-use ui::Session;
 use ui::Shell;
 
 /// 停在「我的歌单」那一层。
 fn playlist_page() -> MainWindow {
-    testing::init_no_event_loop();
-    let ui = MainWindow::new().expect("建不出主窗口");
-    ui.global::<Session>().set_logged_in(true);
+    let ui = signed_in(false);
     ui.global::<Shell>().set_destination(0);
     ui.global::<Shell>().set_destination(1);
     ui

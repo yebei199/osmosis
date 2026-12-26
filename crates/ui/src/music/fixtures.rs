@@ -185,13 +185,10 @@ fn deck_window_with(
 /// 后端由调用者装好;其余 Deck 与曲目夹具保持一致。
 #[cfg(not(target_arch = "wasm32"))]
 fn make_deck_window() -> (super::MainWindow, super::Deck) {
-    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
     use std::sync::Arc;
 
     use slint::ComponentHandle as _;
-
-    use super::Deck;
 
     isolate_state_dir();
     let ui =
@@ -201,60 +198,13 @@ fn make_deck_window() -> (super::MainWindow, super::Deck) {
     let player = Arc::new(Err(audio::AudioError::Device(
         "测试里没有声卡".to_owned(),
     )));
-    let lyrics = super::LyricFeed {
-        lines: Rc::new(RefCell::new(Vec::new())),
-        generation: Rc::new(Cell::new(0)),
-        player: player.clone(),
-    };
     let media = Rc::new(crate::media::Bridge::new(
         Box::new(crate::media::NoControls),
         Arc::default(),
     ));
 
-    let deck = Deck {
-        playback: Rc::new(RefCell::new(
-            app_core::Playback::default(),
-        )),
-        queue: Rc::new(RefCell::new(
-            app_core::Queue::default(),
-        )),
-        group: crate::sync::group::detached(&ui),
-        media,
-        player,
-        lyrics,
-        cover: super::CoverFeed::default(),
-        tracks: Rc::new(RefCell::new(Vec::new())),
-        views: super::Views::default(),
-        facets: Default::default(),
-        liked: crate::library::liked::LikedSet::default(),
-        blocks: crate::library::block::BlockSet::default(),
-        editing: crate::library::playlist::Editing::default(
-        ),
-        artwork: crate::imagery::artwork::Artwork::default(
-        ),
-        thumbnails:
-            crate::imagery::thumbnail::Thumbnails::default(),
-        last_daily: Rc::new(Cell::new(None)),
-        stream: Rc::new(RefCell::new(None)),
-        prefetched: Rc::new(RefCell::new(None)),
-        prefetching: Rc::new(Cell::new(false)),
-        prefetch_failed: Rc::new(RefCell::new(None)),
-        seeking: Rc::new(RefCell::new(None)),
-        execution: crate::music::Execution::default(),
-        queue_mirror: Default::default(),
-        frames: Default::default(),
-        start_at: Rc::new(Cell::new(None)),
-        alignment: Default::default(),
-        volume_save: Default::default(),
-        cover_turn: Default::default(),
-        current_play: Rc::new(RefCell::new(None)),
-        listen_clock: Rc::default(),
-        reveal_now: Rc::default(),
-        heard: Default::default(),
-        restored: Rc::default(),
-        radio: Default::default(),
-        poster: Default::default(),
-    };
+    let group = crate::sync::group::detached(&ui);
+    let deck = super::Deck::new(group, media, player);
 
     (ui, deck)
 }

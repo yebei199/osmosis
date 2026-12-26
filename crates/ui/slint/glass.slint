@@ -1,0 +1,69 @@
+// 一块悬着的厚玻璃:糊开的背后、半透明的底、上缘的一道光、下面的影子。播放条与抽屉共用。
+//
+// 画不出背景模糊的端,`Glass` 给的底不透明,其余一样。
+
+import { Glass, GlassTone, Elevation } from "theme.slint";
+
+export component GlassPane inherits Rectangle {
+    in property <GlassTone> tone;
+    in property <length> corner;
+    in property <length> shadow-y: Elevation.float-y;
+    in property <length> shadow-blur: Elevation.float-blur;
+    in property <length> shadow-spread: Elevation.float-spread;
+    in property <color> shadow-color: Elevation.float-color;
+
+    plate := Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: root.corner;
+        background: root.tone.fill;
+        border-width: 1px;
+        border-color: root.tone.line;
+        backdrop-blur: Glass.blur;
+    }
+    // 光从上面来:上半截微微亮,越往下越透。
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: root.corner;
+        background: @linear-gradient(180deg, root.tone.sheen 0%, root.tone.sheen.with-alpha(0) 45%);
+    }
+    // 棱上的高光:迎光的上缘最亮,背光的下缘有一道弱的;都是中间亮、两头暗。
+    Rectangle {
+        x: root.corner;
+        y: 0px;
+        width: parent.width - 2 * root.corner;
+        height: 1px;
+        background: @linear-gradient(90deg, root.tone.rim.with-alpha(0) 0%, root.tone.rim 50%, root.tone.rim.with-alpha(0) 100%);
+    }
+    Rectangle {
+        x: root.corner;
+        y: parent.height - 1px;
+        width: parent.width - 2 * root.corner;
+        height: 1px;
+        opacity: 0.35;
+        background: @linear-gradient(90deg, root.tone.rim.with-alpha(0) 0%, root.tone.rim 50%, root.tone.rim.with-alpha(0) 100%);
+    }
+
+    // 影子只画在下缘以外。直接给玻璃加 drop-shadow 的话,影子画在糊开的背后之上、底之下,
+    // 透过玻璃看见的就是自己的影子。投影的那块整个在裁剪框外,自己不露面。
+    Rectangle {
+        x: 0px;
+        y: parent.height;
+        width: 100%;
+        height: root.shadow-y + root.shadow-blur;
+        clip: true;
+        Rectangle {
+            x: root.corner;
+            y: -root.height;
+            width: parent.width - 2 * root.corner;
+            height: root.height - 1px;
+            border-radius: root.corner;
+            background: root.shadow-color.with-alpha(1);
+            drop-shadow-offset-y: root.shadow-y;
+            drop-shadow-blur: root.shadow-blur;
+            drop-shadow-spread: root.shadow-spread;
+            drop-shadow-color: root.shadow-color;
+        }
+    }
+}

@@ -8,7 +8,7 @@ use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use ui::{
     DeviceRow, Library, MainWindow, Player, PlaylistRow,
-    Session, Shell, Theme, TrackRow,
+    Poster, Session, Shell, Theme, TrackRow,
 };
 
 /// 填入真实页面的数据，使几何断言能碰到列表行和设备信息。
@@ -398,24 +398,39 @@ fn the_wide_capsule_avoids_navigation_even_in_a_short_window()
     }
 }
 
-/// 独奏时页头标题占满原宽，有组时仅头部横向让出56px。
+/// 独奏时搜索框占满原宽，有组时仅头部横向让出56px。
 #[test]
 fn the_compact_header_reserves_a_slot_only_while_a_group_exists()
  {
     testing::init_no_event_loop();
     let ui = window(420.0, 800.0);
-    let full_width =
-        element(&ui, "MusicPage::page-title").size().width;
+    ui.global::<Shell>().set_destination(2);
+    let width =
+        || element(&ui, "MusicPage::keyword").size().width;
+    let full_width = width();
     collapse(&ui);
-    assert_eq!(
-        element(&ui, "MusicPage::page-title").size().width,
-        full_width - 56.0
-    );
+    // 右边那块空白也按比例分走一点,差不到一像素。
+    assert!((full_width - 56.0 - width()).abs() < 1.0);
     ui.global::<Shell>().set_group_banner("".into());
-    assert_eq!(
-        element(&ui, "MusicPage::page-title").size().width,
-        full_width
-    );
+    assert_eq!(width(), full_width);
+}
+
+/// 海报收成一条时播放键在右端，胶囊正浮在那个角上：有组时那一条让出它那一块。
+#[test]
+fn the_folded_poster_keeps_its_play_key_clear_of_the_capsule()
+ {
+    testing::init_no_event_loop();
+    let ui = window(420.0, 800.0);
+    ui.global::<Shell>().set_destination(6);
+    collapse(&ui);
+    ui.global::<Poster>().set_folded(true);
+    advance(1000);
+
+    assert!(present(&ui, "PageHero::fold-play"));
+    assert_clear(&ui);
+    let capsule = element(&ui, "MainWindow::group-capsule");
+    let play = element(&ui, "PageHero::fold-play");
+    assert!(!overlaps(&capsule, &play));
 }
 
 /// 原错误和下载条保持流布局；胶囊让位消失只回到这两条下面。

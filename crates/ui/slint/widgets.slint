@@ -1,15 +1,13 @@
 // 界面的通用零件:按钮的三个层级、图标键、chip、分段控件、输入框、开关、卡片、
-// 分组标题、页头、空状态、键帽、小标签。
+// 页头、空状态、键帽、小标签。
 //
 // 这些组件不认识本应用的任何状态 —— 全靠 in 属性与回调说话,所以既能被主窗口
 // 用,也能被播放页覆层用。与页面分开,是为了让「页面在摆什么」与「零件长什么样」
 // 不必在同一屏里读。规格见 docs/design.md「零件」。
 
-import { Theme, Radius, Space, TextSize, Weight, Tracking, Motion, Elevation } from "theme.slint";
+import { Theme, Inks, Radius, Space, TextSize, Weight, Tracking, Motion, Elevation } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 export { Icon, Icons }
-import { OutlinedText } from "textfx.slint";
-export { OutlinedText }
 
 // 按钮的层级。一屏最多一颗 primary;其余动作用 secondary,不抢眼的用 ghost。
 export enum ButtonKind { primary, secondary, ghost }
@@ -109,7 +107,9 @@ export component IconButton inherits Rectangle {
     in property <length> diameter: root.solid ? 44px : 36px;
     in property <length> icon-size: root.solid ? 22px : 20px;
     in property <bool> solid: false;
-    in property <color> ink: root.solid ? Theme.accent-text : Theme.text-dim;
+    // 所在那块表面的一套颜色。
+    in property <Inks> inks: Theme.page-inks;
+    in property <color> ink: root.solid ? root.inks.accent-text : root.inks.dim;
     // 有「拨没拨」的状态(抽屉键开着没有)。
     in property <bool> checkable: false;
     in property <bool> checked: false;
@@ -120,13 +120,13 @@ export component IconButton inherits Rectangle {
     height: root.diameter;
     border-radius: Radius.pill;
     opacity: root.enabled ? 1.0 : 0.4;
-    background: root.solid ? Theme.accent
-        : root.checked ? Theme.press
-        : touch.has-hover ? Theme.hover : transparent;
+    background: root.solid ? root.inks.accent
+        : root.checked ? root.inks.press
+        : touch.has-hover ? root.inks.hover : transparent;
     drop-shadow-offset-y: root.solid ? 8px : 0px;
     drop-shadow-blur: root.solid ? 18px : 0px;
     drop-shadow-spread: root.solid ? -8px : 0px;
-    drop-shadow-color: root.solid ? Theme.accent : transparent;
+    drop-shadow-color: root.solid ? root.inks.accent : transparent;
     animate background { duration: Motion.fast; easing: Motion.ease; }
 
     Icon {
@@ -262,14 +262,15 @@ export struct Segment {
 export component Segmented inherits Rectangle {
     in property <[Segment]> items;
     in property <int> current;
+    in property <Inks> inks: Theme.page-inks;
     callback selected(int);
 
     height: 38px;
     width: row.preferred-width;
     border-radius: Radius.pill;
-    background: Theme.sunken;
+    background: root.inks.sunken;
     border-width: 1px;
-    border-color: Theme.line;
+    border-color: root.inks.line;
 
     row := HorizontalLayout {
         padding: 3px;
@@ -278,13 +279,13 @@ export component Segmented inherits Rectangle {
             property <bool> on: i == root.current;
             height: 32px;
             border-radius: Radius.pill;
-            background: self.on ? Theme.raised : transparent;
-            inner-shadow-offset-y: self.on && Theme.dark ? 1px : 0px;
-            inner-shadow-color: self.on && Theme.dark ? Theme.edge : transparent;
-            drop-shadow-offset-y: self.on ? (Theme.dark ? 2px : 1px) : 0px;
-            drop-shadow-blur: self.on ? (Theme.dark ? 6px : 3px) : 0px;
-            drop-shadow-spread: self.on && Theme.dark ? -2px : 0px;
-            drop-shadow-color: self.on ? (Theme.dark ? #00000073 : #1428162e) : transparent;
+            background: self.on ? root.inks.raised : transparent;
+            inner-shadow-offset-y: self.on && root.inks.on-dark ? 1px : 0px;
+            inner-shadow-color: self.on && root.inks.on-dark ? root.inks.edge : transparent;
+            drop-shadow-offset-y: self.on ? (root.inks.on-dark ? 2px : 1px) : 0px;
+            drop-shadow-blur: self.on ? (root.inks.on-dark ? 6px : 3px) : 0px;
+            drop-shadow-spread: self.on && root.inks.on-dark ? -2px : 0px;
+            drop-shadow-color: self.on ? (root.inks.on-dark ? #00000073 : #1428162e) : transparent;
             animate background { duration: Motion.fast; easing: Motion.ease; }
             accessible-role: tab;
             accessible-label: item.label;
@@ -302,12 +303,12 @@ export component Segmented inherits Rectangle {
                     Icon {
                         source: item.icon;
                         size: 16px;
-                        colorize: segment.on ? Theme.text : Theme.text-faint;
+                        colorize: segment.on ? root.inks.text : root.inks.faint;
                     }
                 }
                 Text {
                     text: item.label;
-                    color: segment.on ? Theme.text : Theme.text-faint;
+                    color: segment.on ? root.inks.text : root.inks.faint;
                     font-size: TextSize.small;
                     font-weight: Weight.semibold;
                     vertical-alignment: center;
@@ -490,6 +491,7 @@ export component Tag inherits Rectangle {
 // 钮走 spring。a11y 在组件根上:无头测试按元素 id 找到的是这一层。
 export component Switch inherits Rectangle {
     in property <bool> on;
+    in property <Inks> inks: Theme.page-inks;
     in property <string> label;
     in property <bool> enabled: true;
     callback toggled();
@@ -497,9 +499,9 @@ export component Switch inherits Rectangle {
     width: 44px;
     height: 26px;
     border-radius: Radius.pill;
-    background: root.on ? Theme.accent : Theme.press;
+    background: root.on ? root.inks.accent : root.inks.press;
     border-width: root.on ? 0px : 1px;
-    border-color: Theme.line-strong;
+    border-color: root.inks.line-strong;
     opacity: root.enabled ? 1 : 0.5;
     animate background { duration: Motion.fast; easing: Motion.ease; }
     accessible-role: switch;
@@ -515,7 +517,7 @@ export component Switch inherits Rectangle {
         width: 20px;
         height: 20px;
         border-radius: Radius.pill;
-        background: Theme.dark ? (root.on ? Theme.accent-text : Theme.text-faint) : #ffffff;
+        background: root.inks.on-dark ? (root.on ? root.inks.accent-text : root.inks.faint) : #ffffff;
         drop-shadow-offset-y: 1px;
         drop-shadow-blur: 3px;
         drop-shadow-color: #00000066;
@@ -591,14 +593,6 @@ export component CardRow inherits Rectangle {
     }
 }
 
-// 卡片上方的分组名:「外观」「账号」。12px、600、放开的中文字距、最淡的字色。
-export component SectionLabel inherits Text {
-    color: Theme.text-faint;
-    font-size: TextSize.caption;
-    font-weight: Weight.semibold;
-    letter-spacing: Tracking.cjk-label;
-}
-
 // 区块标题:「最佳匹配」「歌曲」,右边可选一个「全部 24 >」。
 export component SectionHeader inherits HorizontalLayout {
     in property <string> title;
@@ -635,31 +629,6 @@ export component SectionHeader inherits HorizontalLayout {
         TouchArea {
             mouse-cursor: pointer;
             clicked => { root.more-clicked(); }
-        }
-    }
-}
-
-// 页头的说明行:几段事实,中间一个 3px 的小圆点隔开。
-export component FactsLine inherits HorizontalLayout {
-    in property <[string]> facts;
-    spacing: Space.sm;
-    alignment: start;
-    for fact[i] in root.facts: HorizontalLayout {
-        spacing: Space.sm;
-        if i > 0: VerticalLayout {
-            alignment: center;
-            Rectangle {
-                width: 3px;
-                height: 3px;
-                border-radius: Radius.pill;
-                background: Theme.text-faint;
-            }
-        }
-        Text {
-            text: fact;
-            color: Theme.text-dim;
-            font-size: TextSize.small;
-            vertical-alignment: center;
         }
     }
 }
@@ -751,6 +720,7 @@ export component ScrollThumb inherits Rectangle {
     in property <length> content-height;
     in property <length> visible-height;
     in-out property <length> content-y;
+    in property <Inks> inks: Theme.page-inks;
 
     property <length> range: max(0px, root.content-height - root.visible-height);
     property <length> thumb-h: max(40px, root.height * (root.visible-height / max(1px, root.content-height)));
@@ -769,7 +739,7 @@ export component ScrollThumb inherits Rectangle {
         width: touch.has-hover || touch.pressed ? 6px : 3px;
         height: root.thumb-h;
         border-radius: Radius.pill;
-        background: touch.has-hover || touch.pressed ? Theme.text-faint : Theme.line-strong;
+        background: touch.has-hover || touch.pressed ? root.inks.faint : root.inks.line-strong;
         animate width, background { duration: Motion.fast; easing: Motion.ease; }
     }
     touch := TouchArea {

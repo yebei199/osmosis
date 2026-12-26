@@ -151,7 +151,7 @@ fn liked_and_settings_show_their_own_pages() {
     find(&ui, "SideNavRow::touch", "设置")
         .invoke_accessible_default_action();
     assert!(!present(&ui, "MusicPage::track-list"));
-    assert!(present(&ui, "SettingsPage::logout-button"));
+    assert!(present(&ui, "SettingsPage::column"));
 }
 
 /// 紧凑版式底栏五格,标签是全名;侧栏不在。
@@ -239,13 +239,18 @@ fn switching_destinations_does_not_disturb_playback() {
 fn the_blocked_page_lists_rules_by_reason_and_restores_them()
  {
     let ui = window(false);
+    ui.window()
+        .set_size(slint::LogicalSize::new(1280.0, 1600.0));
     let row = |id: &str, label: &str| ui::BlockRow {
         id: id.into(),
         label: label.into(),
     };
-    let group = |reason: &str, rows: Vec<ui::BlockRow>| {
+    let group = |reason: &str,
+                 subject: i32,
+                 rows: Vec<ui::BlockRow>| {
         ui::BlockGroup {
             reason: reason.into(),
+            subject,
             rows: slint::ModelRc::new(
                 slint::VecModel::from(rows),
             ),
@@ -255,9 +260,14 @@ fn the_blocked_page_lists_rules_by_reason_and_restores_them()
         slint::ModelRc::new(slint::VecModel::from(vec![
             group(
                 "不想再听这个歌手 · 1",
+                0,
                 vec![row("1", "某人")],
             ),
-            group("太难听了 · 1", vec![row("2", "晴天")]),
+            group(
+                "太难听了 · 1",
+                1,
+                vec![row("2", "晴天")],
+            ),
         ])),
     );
     let restored = std::rc::Rc::new(

@@ -132,6 +132,11 @@ fn a_paused_start_stays_silent() {
         shared.is_paused(),
         "暂停归同步源,播放器本身一直在放"
     );
+    assert_eq!(
+        shared.position(),
+        Duration::from_millis(500),
+        "还没出声,位置也该是停下的那一刻,不是 0:00"
+    );
 }
 
 /// 刚开的播放器手上没有源，算暂停：声卡用不着，暂停满时限就关流(#138)。

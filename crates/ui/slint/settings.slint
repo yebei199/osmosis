@@ -1,15 +1,72 @@
-// 设置页:分组卡片流(docs/design.md「页面清单」)。
+// 设置页:一类设置一张卡(docs/design.md「页面清单」)。
 //
-// 只摆背后真有东西的组:外观(日夜开关、跟随系统、动态效果)、账号(退出登录)、
-// 快捷键、关于。没有数据源的卡不上屏(硬规则 8)。
+// 页面够宽时左边一列分类,右边是海报与选中那一类;不够宽就没有左列,每一类往下排。
+// 只摆背后真有东西的类,没有数据源的卡不上屏(硬规则 8)。
 
-import { Theme, Type, Radius, Motion, Space, TextSize, Weight, Tracking, Layout } from "theme.slint";
-import { Card, CardRow, SectionLabel, Switch, Button, ButtonKind, Kbd, Chip, ChipKind, TextField } from "widgets.slint";
+import { Theme, Radius, Motion, Space, TextSize, Weight, Layout } from "theme.slint";
+import { CardRow, Kbd, Chip, ChipKind, TextField } from "widgets.slint";
+import { PlainHero, SectionCard, HueTile, RowButton, RowSwitch } from "sections.slint";
 import { BarMetrics } from "playerbar.slint";
 import { DayNight } from "globals/daynight.slint";
+import { Poster } from "globals/poster.slint";
 import { Shell } from "globals/shell.slint";
-import { Icon, Icons } from "icons.slint";
+import { Icons } from "icons.slint";
 import { UnicatSwitch } from "@unicat/unicat-switch.slint";
+
+enum SettingsGroup { look, motion, account, keys, about }
+
+struct Category {
+    group: SettingsGroup,
+    label: string,
+    icon: image,
+    // 副色板序号,每一类固定一个。
+    hue: int,
+}
+
+// 左列的一行:彩色图标加名字,选中的垫一颗胶囊。
+component CategoryRow inherits Rectangle {
+    in property <Category> category;
+    in property <bool> active;
+    callback clicked;
+
+    height: 48px;
+    border-radius: Radius.pill;
+    background: root.active ? Theme.accent-wash
+        : touch.has-hover ? Theme.hover : transparent;
+    animate background { duration: Motion.fast; easing: Motion.ease; }
+
+    HorizontalLayout {
+        padding-left: Space.sm;
+        padding-right: Space.lg;
+        spacing: Space.md;
+        VerticalLayout {
+            alignment: center;
+            HueTile {
+                icon: root.category.icon;
+                hue: root.category.hue;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.category.label;
+            color: root.active || touch.has-hover ? Theme.text : Theme.text-dim;
+            font-size: TextSize.body;
+            font-weight: root.active ? Weight.semibold : Weight.regular;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        accessible-role: tab;
+        accessible-label: root.category.label;
+        accessible-checkable: true;
+        accessible-checked: root.active;
+        accessible-action-default => { root.clicked(); }
+    }
+}
 
 export component SettingsPage inherits Flickable {
     // 「Osmosis 0.1.16 · Slint + Bevy」,由 Rust 拼好推进来。
@@ -37,17 +94,32 @@ export component SettingsPage inherits Flickable {
     // (见 profile.slint 同名属性)。
     in property <bool> bar-visible;
 
-    content-height: column.preferred-height;
+    property <Category> look: { group: SettingsGroup.look, label: "外观", icon: Icons.palette, hue: 6 };
+    property <Category> moving: { group: SettingsGroup.motion, label: "动态效果", icon: Icons.sparkle, hue: 3 };
+    property <Category> account: { group: SettingsGroup.account, label: "账号", icon: Icons.user, hue: 5 };
+    property <Category> keys: { group: SettingsGroup.keys, label: "快捷键", icon: Icons.keyboard, hue: 4 };
+    property <Category> about: { group: SettingsGroup.about, label: "关于", icon: Icons.info, hue: 1 };
+    property <[Category]> categories: [root.look, root.moving, root.account, root.keys, root.about];
+    property <SettingsGroup> chosen: SettingsGroup.look;
 
-    // 日夜开关自己记着 night(拨动时它先翻自己,再喊 toggled)。主题从别处变了
-    // (跟随系统、Rust 写回)时,把它对回 Theme.dark —— 绑定在第一次拨动后就断了。
-    property <bool> dark-mirror: Theme.dark;
-    changed dark-mirror => { theme-switch.night = self.dark-mirror; }
+    // 看这一页自己有多宽:窗口刚过紧凑线时侧栏又占掉一截,再分一列就挤坏了卡片。
+    property <bool> split: root.width >= 720px;
+    property <length> page-x: Shell.compact ? Layout.page-x-compact : Layout.page-x;
+    property <length> page-top: Shell.compact ? Layout.page-top-compact : Layout.page-top;
+    property <length> list-w: 184px;
+    // 右边那一列从哪开始:有左列时让出它与一道间隔。
+    property <length> indent: root.split ? root.list-w + Space.xl : 0px;
+    property <length> cards-w: root.width - 2 * root.page-x - root.indent;
+
+    pure function shows(category: Category) -> bool {
+        return !root.split || root.chosen == category.group;
+    }
+
+    // 没有升级这回事的端,两段字都空着,那一行就不摆。
+    property <bool> updatable: root.update-status != "" || root.update-action != "";
 
     // 输入框里该显示的字;一直动时留空,占位字说明。
     property <string> stop-shown: root.ambient-stop-minutes == 0 ? "" : "\{root.ambient-stop-minutes}";
-    changed stop-shown => { stop-field.text = self.stop-shown; }
-    init => { stop-field.text = root.stop-shown; }
 
     // 键入中只要是非负整数就生效,不等失焦:正在编辑就切走页面也不丢。
     function apply-stop(text: string) {
@@ -56,43 +128,49 @@ export component SettingsPage inherits Flickable {
         }
     }
 
+    content-height: column.preferred-height;
+
     column := VerticalLayout {
-        // 宽窗口里居中(MEO-1878):贴左摆的话,一列之外的右半边全是空白。
-        x: max(Layout.page-x-compact, (root.width - self.width) / 2);
-        width: min(root.width - Layout.page-x-compact * 2, Layout.column-max);
+        x: root.page-x;
+        width: root.width - 2 * root.page-x;
         alignment: start;
-        spacing: 0px;
-        padding-top: root.width < Layout.compact ? Layout.page-top-compact : Layout.page-top;
+        spacing: root.split ? Space.lg : Space.md;
+        padding-left: root.indent;
+        padding-top: root.page-top;
         // 控制条压在页面底部,「检查更新」是这一页常见的最后一个可点项。
         // 页尾本来的那段空气另算:条在时整段 page-reserve 都是额外的。
         padding-bottom: Space.xl + (root.bar-visible ? BarMetrics.page-reserve : 0px);
+        // 整页一起滚,海报不收成一条。
+        init => { Poster.folded = false; }
 
-        Text {
-            text: "设置";
-            font-weight: Weight.bold;
-            font-size: root.width < Layout.compact ? TextSize.display-compact : TextSize.display;
-            letter-spacing: root.width < Layout.compact ? Tracking.display-compact : Tracking.display;
-            color: Theme.text;
+        hero := PlainHero {
+            compact: Shell.compact || root.cards-w < 576px;
+            title: "设置";
+            kicker: "偏好";
         }
 
-        Rectangle { height: Space.xl; }
-        SectionLabel { text: "外观"; }
-        Rectangle { height: 10px; }
-        Card {
+        if root.shows(root.look): SectionCard {
+            title: root.look.label;
+            icon: root.look.icon;
+            hue: root.look.hue;
             // 日夜开关是这一组的主视觉:拨 = 显式明 / 暗。跟随系统时它显示当前生效态,
             // 拨动即退出跟随。
             CardRow {
                 title: "主题";
-                detail: Theme.dark ? "现在是夜晚。拨一下天就亮了,跟随系统打开时由系统决定。"
-                    : "现在是白天。拨一下就入夜,跟随系统打开时由系统决定。";
+                detail: Theme.dark ? "现在是夜晚，拨一下天就亮了。"
+                    : "现在是白天，拨一下就入夜。";
                 row-min: 104px;
                 VerticalLayout {
                     alignment: center;
                     theme-switch := UnicatSwitch {
                         // 设计稿 196 宽 / 紧凑 140 宽;高按组件自己的 315:143 外框比例。
-                        width: root.width < Layout.compact ? 140px : 196px;
+                        width: Shell.compact ? 140px : 196px;
                         height: self.width * 143 / 315;
                         night: Theme.dark;
+                        // 开关自己记着 night,绑定在第一次拨动后就断了。主题从别处变了
+                        // (跟随系统、Rust 写回)时,靠这一份把它对回来。
+                        property <bool> dark-mirror: Theme.dark;
+                        changed dark-mirror => { self.night = self.dark-mirror; }
                         label: "深浅主题";
                         tick: DayNight.tick;
                         render(w, h, pad, scale, night, tick) => {
@@ -109,10 +187,11 @@ export component SettingsPage inherits Flickable {
             }
             CardRow {
                 title: "跟随系统";
-                detail: "目前只有桌面端能读到系统设置";
+                detail: "系统换深浅，这里跟着换；手动拨上面的开关就不再跟随。目前只有电脑读得到系统设置。";
+                last: true;
                 VerticalLayout {
                     alignment: center;
-                    follow-toggle := Switch {
+                    follow-toggle := RowSwitch {
                         on: Theme.mode == 2;
                         label: "跟随系统";
                         // 退出跟随时落在当前生效的那档,外观不跳变。
@@ -124,12 +203,18 @@ export component SettingsPage inherits Flickable {
                     }
                 }
             }
+        }
+
+        if root.shows(root.moving): SectionCard {
+            title: root.moving.label;
+            icon: root.moving.icon;
+            hue: root.moving.hue;
             CardRow {
-                title: "动态效果";
-                detail: "关掉后弹簧不再回弹,省电";
+                title: "弹性动画";
+                detail: "关掉后，按钮和开关平稳到位，不再回弹。";
                 VerticalLayout {
                     alignment: center;
-                    motion-toggle := Switch {
+                    motion-toggle := RowSwitch {
                         on: root.motion-on;
                         label: "动态效果";
                         toggled => { root.motion-toggled(); }
@@ -138,7 +223,7 @@ export component SettingsPage inherits Flickable {
             }
             CardRow {
                 title: "动效停止时间";
-                detail: "多久没有操作,播放页的动画就停下";
+                detail: "放着歌、这么久没有操作，海报和播放页的动画就停下来省电。音乐照放，动一下又接着动。";
                 last: true;
                 VerticalLayout {
                     alignment: center;
@@ -150,6 +235,9 @@ export component SettingsPage inherits Flickable {
                             placeholder: "一直动";
                             input-type: InputType.number;
                             clearable: false;
+                            property <string> shown: root.stop-shown;
+                            changed shown => { self.text = self.shown; }
+                            init => { self.text = self.shown; }
                             edited(value) => { root.apply-stop(value); }
                             // 回车只把非法内容与夹过的值对回当前值。
                             accepted => { self.text = root.stop-shown; }
@@ -198,51 +286,18 @@ export component SettingsPage inherits Flickable {
             }
         }
 
-        Rectangle { height: Space.xl; }
-        SectionLabel { text: "账号"; }
-        Rectangle { height: 10px; }
-        Card {
-            HorizontalLayout {
-                padding-top: 14px;
-                padding-bottom: 14px;
-                spacing: 14px;
+        if root.shows(root.account): SectionCard {
+            title: root.account.label;
+            icon: root.account.icon;
+            hue: root.account.hue;
+            CardRow {
+                // 用户名要等个人页取过统计才有;没有时标题说「已登录」,下一行就不再重复。
+                title: root.username == "" ? "已登录" : root.username;
+                detail: root.username == "" ? "本设备" : "已登录 · 本设备";
+                last: true;
                 VerticalLayout {
                     alignment: center;
-                    Rectangle {
-                        width: 40px;
-                        height: 40px;
-                        border-radius: Radius.pill;
-                        background: Theme.accent;
-                        Icon {
-                            size: 22px;
-                            source: Icons.user-fill;
-                            colorize: Theme.accent-text;
-                        }
-                    }
-                }
-                signed-in := VerticalLayout {
-                    alignment: center;
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    Text {
-                        text: root.username == "" ? "已登录" : root.username;
-                        color: Theme.text;
-                        font-size: TextSize.row;
-                        overflow: elide;
-                    }
-                    // 用户名要等个人页取过统计才有;没有时标题已经说了「已登录」,这里不再重复。
-                    Text {
-                        text: root.username == "" ? "本设备" : "已登录 · 本设备";
-                        color: Theme.text-dim;
-                        font-size: TextSize.small;
-                        overflow: elide;
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    logout-button := Button {
-                        kind: ButtonKind.secondary;
-                        small: true;
+                    logout-button := RowButton {
                         text: "退出登录";
                         clicked => { root.logout(); }
                     }
@@ -250,10 +305,10 @@ export component SettingsPage inherits Flickable {
             }
         }
 
-        Rectangle { height: Space.xl; }
-        SectionLabel { text: "快捷键"; }
-        Rectangle { height: 10px; }
-        Card {
+        if root.shows(root.keys): SectionCard {
+            title: root.keys.label;
+            icon: root.keys.icon;
+            hue: root.keys.hue;
             CardRow {
                 title: "收起播放页";
                 last: true;
@@ -266,10 +321,10 @@ export component SettingsPage inherits Flickable {
             }
         }
 
-        Rectangle { height: Space.xl; }
-        SectionLabel { text: "关于"; }
-        Rectangle { height: 10px; }
-        Card {
+        if root.shows(root.about): SectionCard {
+            title: root.about.label;
+            icon: root.about.icon;
+            hue: root.about.hue;
             CardRow {
                 title: root.about-line;
                 detail: root.tier-line;
@@ -278,20 +333,34 @@ export component SettingsPage inherits Flickable {
             CardRow {
                 title: "Osmosis © 2026 yebei199 · AGPL-3.0 · Source: https://github.com/yebei199/osmosis";
                 detail: "Based on Osmosis by yebei199 - https://github.com/yebei199/osmosis。本程序不提供任何担保 (provided without warranty)。";
+                last: !root.updatable;
             }
-            CardRow {
+            if root.updatable: CardRow {
+                title: "应用更新";
                 detail: root.update-status;
                 last: true;
                 if root.update-action != "": VerticalLayout {
                     alignment: center;
-                    update-button := Button {
-                        kind: ButtonKind.secondary;
-                        small: true;
+                    update-button := RowButton {
                         text: root.update-action;
                         clicked => { root.update-requested(); }
                     }
                 }
             }
+        }
+    }
+
+    // 左列不跟着右边滚走:滚到底也能直接换一类。
+    if root.split: VerticalLayout {
+        x: root.page-x;
+        y: root.page-top - root.content-y;
+        width: root.list-w;
+        height: self.preferred-height;
+        spacing: Space.xs;
+        for category in root.categories: category-row := CategoryRow {
+            category: category;
+            active: root.chosen == category.group;
+            clicked => { root.chosen = category.group; }
         }
     }
 }

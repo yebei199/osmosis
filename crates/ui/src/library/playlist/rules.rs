@@ -7,7 +7,7 @@ use crate::PlaylistRow;
 
 /// 歌单的来源。数值即 `PlaylistSource` 的顺序,也是 `.slint` 里
 /// `PlaylistRow.source` 的取值 —— 三处手工对齐。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Source {
     Liked,
     Platform,
@@ -180,8 +180,32 @@ pub fn to_row(list: &PlaylistDto) -> PlaylistRow {
         name: list.name.clone().into(),
         subtitle: track_count_text(list.track_count).into(),
         source: Source::from_dto(list.source).to_index(),
+        cover_url: list
+            .cover
+            .clone()
+            .unwrap_or_default()
+            .into(),
         cover: slint::Image::default(),
+        initial: initial_of(&list.name).into(),
+        hue: hue_of(&list.id),
     }
+}
+
+/// 没有封面的歌单印在占位色上的那个字:名字的头一个字,西文取大写。
+fn initial_of(name: &str) -> String {
+    name.trim()
+        .chars()
+        .next()
+        .map(|first| first.to_uppercase().collect())
+        .unwrap_or_default()
+}
+
+/// 占位色取副色板(`Theme.hues-*`)的第几对。按标识定,列表换了次序颜色也不跟着换。
+fn hue_of(id: &str) -> i32 {
+    const PAIRS: i32 = 12;
+    id.bytes().fold(0, |hue, byte| {
+        (hue * 31 + i32::from(byte)) % PAIRS
+    })
 }
 
 #[cfg(test)]

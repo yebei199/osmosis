@@ -183,6 +183,8 @@ pub(crate) struct FrameLoop {
     viz: VizClock,
     poster: Canvas<Sheet>,
     flow: Canvas<slint::PhysicalSize>,
+    /// 屏上那帧场景是照着哪个摆法画的。
+    placed: Option<VizPlacement>,
     lyric: super::lyric_push::LyricPush,
     feeds: music::Feeds,
     size: Option<slint::PhysicalSize>,
@@ -200,6 +202,7 @@ impl FrameLoop {
             viz: VizClock::default(),
             poster: Canvas::default(),
             flow: Canvas::default(),
+            placed: None,
             lyric: Default::default(),
             feeds,
             size: None,
@@ -229,8 +232,7 @@ impl FrameLoop {
             ui.global::<Player>().get_is_playing();
         self.pace.set_playing(playing, now);
 
-        self.lyric.tick_line(ui, &self.feeds.lyrics);
-        self.lyric.tick_window(ui, &self.feeds.lyrics);
+        self.lyric.tick(ui, &self.feeds.lyrics);
         // 两处至多一处在屏上:播放页盖住整个窗口。
         let poster = self.poster_frame(ui, now, playing);
         let play_page =
@@ -282,7 +284,8 @@ impl FrameLoop {
     ///
     /// 只在播放页开着时走:场景是一整帧 bevy 全绘。
     ///
-    /// 按需渲染的规矩(#153):活跃期内动。定格时有封面在等、或纹理还没有,照样画一帧。
+    /// 按需渲染的规矩(#153):活跃期内动。定格时有封面在等、纹理还没有、或封面正移到
+    /// 另一种版式的位置上,照样画。
     fn play_page_frame(
         &mut self,
         ui: &MainWindow,
@@ -306,7 +309,8 @@ impl FrameLoop {
         let live = self.pace.live(now);
         let needs_scene = live
             || news
-            || vz.get_viz_scene().size().width == 0;
+            || vz.get_viz_scene().size().width == 0
+            || self.placed != Some(placement(&vz));
         let mut demand = Demand {
             busy: false,
             ambient: true,
@@ -359,6 +363,8 @@ impl FrameLoop {
         }
         let vz = ui.global::<Viz>();
         let size = ui.window().size();
+        let placement = placement(&vz);
+        self.placed = Some(placement);
         let Some(scene) = self.painter.scene(
             &VizControls {
                 time: self.viz.time,
@@ -371,7 +377,7 @@ impl FrameLoop {
                     active: vz.get_viz_pointer_active(),
                 },
                 effect: vz.get_viz_effect(),
-                compact: ui.global::<Shell>().get_compact(),
+                placement,
             },
             size.width,
             size.height,
@@ -381,6 +387,12 @@ impl FrameLoop {
         vz.set_viz_scene(scene);
         true
     }
+}
+
+/// 界面此刻要把封面摆在哪、多大。
+fn placement(viz: &Viz<'_>) -> VizPlacement {
+    let CoverPlacement { x, y, side } = viz.get_placement();
+    VizPlacement { x, y, side }
 }
 
 /// 同 [`run`],但额外驱动显卡画的三块画面。带 bevy 的端(桌面 / android)走这里。
@@ -522,6 +534,8 @@ mod tests {
         scene: Cell<usize>,
         /// 场景交回空图(纹理还没就绪)的模式。
         blank: Cell<bool>,
+        /// 场景每一次画时封面摆在哪。
+        placements: RefCell<Vec<VizPlacement>>,
         /// 场景与流动背景最近一次收到的封面动作,见 [`cover_code`]。
         scene_cover: Cell<u8>,
         flow_cover: Cell<u8>,
@@ -547,6 +561,10 @@ mod tests {
             calls
                 .scene_cover
                 .set(cover_code(&controls.cover));
+            calls
+                .placements
+                .borrow_mut()
+                .push(controls.placement);
             Some(if calls.blank.get() {
                 slint::Image::default()
             } else {
@@ -729,11 +747,12 @@ mod tests {
         assert!(calls.scene.get() > paused);
     }
 
-    /// 没有海报的页放着歌也不要帧,哪怕正在活跃期里:那里没有跟着音乐动的画面。
+    /// 没有海报的页(搜索)放着歌也不要帧,哪怕正在活跃期里:那里没有跟着音乐动的画面。
     #[test]
     fn playing_on_a_page_without_a_poster_asks_for_no_frames()
      {
         let (ui, mut frame_loop, _, calls) = setup();
+        ui.global::<Shell>().set_destination(2);
         ui.global::<Player>().set_has_track(true);
         ui.global::<Player>().set_is_playing(true);
 
@@ -1021,6 +1040,44 @@ mod tests {
             2,
             "新封面没交到流动背景手上"
         );
+    }
+
+    /// 暂停定格之后换版式:封面一路画到新位置上,到了就停。
+    #[test]
+    fn a_frozen_scene_follows_the_cover_to_its_new_place() {
+        let (ui, mut frame_loop, _, calls) = setup();
+        open_play_page(&ui);
+        let later = idle();
+        frame_loop.frame(&ui, later);
+        frame_loop.frame(&ui, later);
+        assert!(!frame_loop.frame(&ui, later));
+        calls.placements.borrow_mut().clear();
+
+        let path =
+            [0.30, 0.24, 0.13].map(|x| CoverPlacement {
+                x,
+                y: 0.4,
+                side: 0.3,
+            });
+        for at in path {
+            ui.global::<Viz>().set_placement(at);
+            assert!(
+                frame_loop.frame(&ui, later),
+                "画了新的一帧就要再一帧让它上屏"
+            );
+        }
+        assert!(
+            !frame_loop.frame(&ui, later),
+            "封面到位了还在要帧"
+        );
+
+        let drawn: Vec<f32> = calls
+            .placements
+            .borrow()
+            .iter()
+            .map(|at| at.x)
+            .collect();
+        assert_eq!(drawn, [0.30, 0.24, 0.13]);
     }
 
     /// 纹理还没就绪(渲染器交回空图)时不许停帧,哪怕已经定格 ——

@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use slint::ComponentHandle;
 
+use super::cover::{THUMBNAIL_SIZE, ThumbnailPixels};
 use crate::MainWindow;
 use crate::Player;
 
@@ -241,63 +242,87 @@ async fn load(
 ) {
     let urls = batch.clone();
     // 整批一个后台活而不是一张一个:回来之后只摆一次,整表扫描只做一遍。
-    let from_disk = api::off_thread(move || {
-        batch
-            .into_iter()
-            .map(|url| {
-                let pixels =
-                    cache_name(&url).and_then(|name| {
-                        let bytes =
-                            api::load_track_artwork(&name)?;
-                        let (pixels, rewrite) =
-                            crate::imagery::cover::from_disk(
-                                &bytes,
-                            )?;
-                        if let Some(png) = rewrite {
-                            api::save_track_artwork(
-                                &name, &png,
-                            );
-                        }
-                        Some(pixels)
-                    });
-                (url, pixels)
-            })
-            .collect::<Vec<_>>()
-    })
-    .await;
+    let from_disk =
+        api::off_thread(move || read_batch(batch)).await;
     let Some(from_disk) = from_disk else {
         // 后台活倒了:放掉名额,下次滑到这些行还能再取
-        let mut inflight = inflight.borrow_mut();
-        for url in &urls {
-            inflight.remove(url);
-        }
+        release(&inflight, &urls);
         return;
     };
 
-    for (url, pixels) in from_disk {
-        match pixels {
-            Some(pixels) => {
-                inflight.borrow_mut().remove(&url);
-                cache.borrow_mut().put(
-                    url,
-                    slint::Image::from_rgba8(pixels),
-                );
-            }
-            None => {
-                let _ = slint::spawn_local(fetch(
-                    weak.clone(),
-                    cache.clone(),
-                    inflight.clone(),
-                    url,
-                ));
-            }
-        }
+    for url in keep_found(&cache, &inflight, from_disk) {
+        let _ = slint::spawn_local(fetch(
+            weak.clone(),
+            cache.clone(),
+            inflight.clone(),
+            url,
+        ));
     }
 
     // 磁盘命中的那些现在就摆上,不必等网络那一批
     if let Some(ui) = weak.upgrade() {
         apply(&ui, &cache);
     }
+}
+
+/// 一个 URL 与它在磁盘上的那张图,没有就是 `None`。
+type FromDisk = (String, Option<ThumbnailPixels>);
+
+/// 整批读盘加解码,在后台线程上跑。
+fn read_batch(batch: Vec<String>) -> Vec<FromDisk> {
+    batch
+        .into_iter()
+        .map(|url| {
+            let pixels = cache_name(&url)
+                .and_then(|name| stored(&name));
+            (url, pixels)
+        })
+        .collect()
+}
+
+/// 磁盘上名叫 `name` 的那张。存的还是原图的话,顺手换成缩好的那份。
+fn stored(name: &str) -> Option<ThumbnailPixels> {
+    let bytes = api::load_track_artwork(name)?;
+    let (pixels, rewrite) =
+        crate::imagery::cover::from_disk(
+            &bytes,
+            THUMBNAIL_SIZE,
+        )?;
+    if let Some(png) = rewrite {
+        api::save_track_artwork(name, &png);
+    }
+    Some(pixels)
+}
+
+/// 放掉这些 URL「在取」的名额。
+fn release(
+    inflight: &RefCell<HashSet<String>>,
+    urls: &[String],
+) {
+    let mut inflight = inflight.borrow_mut();
+    for url in urls {
+        inflight.remove(url);
+    }
+}
+
+/// 磁盘上有的收进内存、放掉名额;交回没有的那些,它们的名额留着,还得上网取。
+fn keep_found(
+    cache: &RefCell<Lru>,
+    inflight: &RefCell<HashSet<String>>,
+    from_disk: Vec<FromDisk>,
+) -> Vec<String> {
+    let mut missing = Vec::new();
+    for (url, pixels) in from_disk {
+        let Some(pixels) = pixels else {
+            missing.push(url);
+            continue;
+        };
+        inflight.borrow_mut().remove(&url);
+        cache
+            .borrow_mut()
+            .put(url, slint::Image::from_rgba8(pixels));
+    }
+    missing
 }
 
 /// 磁盘上没有的那一张:上网取,后台解码并落盘,回来摆上。
@@ -316,6 +341,7 @@ async fn fetch(
                 let (pixels, store) =
                     crate::imagery::cover::from_network(
                         &bytes,
+                        THUMBNAIL_SIZE,
                     )?;
                 if let Some(name) = name
                     && let Some(png) = store
@@ -652,6 +678,53 @@ mod tests {
             inflight.borrow().is_empty(),
             "表已经空了,第二次到点不该再取一遍"
         );
+    }
+
+    /// 磁盘上有的收进内存、让出名额;没有的交回去上网取,名额不能让 ——
+    /// 让了的话,网络那一趟回来之前再滑到这一行又会多发一次请求。
+    #[test]
+    fn only_the_misses_go_on_to_the_network() {
+        let (cache, _, inflight) = tables();
+        for url in ["hit", "miss"] {
+            inflight.borrow_mut().insert(url.to_owned());
+        }
+
+        let missing = keep_found(
+            &cache,
+            &inflight,
+            vec![
+                (
+                    "hit".to_owned(),
+                    Some(ThumbnailPixels::new(1, 1)),
+                ),
+                ("miss".to_owned(), None),
+            ],
+        );
+
+        assert_eq!(missing, ["miss"]);
+        assert!(cache.borrow().contains("hit"));
+        assert!(!cache.borrow().contains("miss"));
+        assert!(!inflight.borrow().contains("hit"));
+        assert!(inflight.borrow().contains("miss"));
+    }
+
+    /// 后台活倒了,这一批的名额要全放掉,不然这些行到进程结束都不会再取;
+    /// 别的批次正占着的不动。
+    #[test]
+    fn a_failed_batch_gives_its_places_back() {
+        let (_, _, inflight) = tables();
+        for url in ["a", "b", "other"] {
+            inflight.borrow_mut().insert(url.to_owned());
+        }
+
+        release(
+            &inflight,
+            &["a".to_owned(), "b".to_owned()],
+        );
+
+        let left: Vec<String> =
+            inflight.borrow().iter().cloned().collect();
+        assert_eq!(left, ["other"]);
     }
 
     /// 快速滚过几百行之后,只取最后那一批。

@@ -4,6 +4,8 @@ use super::download::{
     DownloadDeletion, DownloadEntry, DownloadListing,
     DownloadStore,
 };
+use crate::PosterStat;
+use crate::numerals::grouped;
 use std::collections::HashSet;
 
 /// 音乐管理状态只存本地条目，不修改播放队列。
@@ -112,6 +114,33 @@ impl State {
     }
 }
 
+/// 海报上的两个数:几首、共多大。目录是空的(或者还没读到)就一个都没有。
+pub(super) fn totals(state: &State) -> Vec<PosterStat> {
+    const MB: f64 = 1024.0 * 1024.0;
+    if state.entries.is_empty() {
+        return Vec::new();
+    }
+    let size = state.total() as f64 / MB;
+    let (size, unit) = if size < 10.0 {
+        (format!("{size:.1}"), "MB")
+    } else if size < 999.5 {
+        (format!("{size:.0}"), "MB")
+    } else {
+        (format!("{:.1}", size / 1024.0), "GB")
+    };
+    vec![
+        PosterStat {
+            value: grouped(state.entries.len() as u64)
+                .into(),
+            unit: "首".into(),
+        },
+        PosterStat {
+            value: size.into(),
+            unit: unit.into(),
+        },
+    ]
+}
+
 /// 模型和统计使用同一份状态，筛选不改变整份目录占用。
 fn project(ui: &crate::MainWindow, state: &State) {
     use slint::ComponentHandle as _;
@@ -135,20 +164,16 @@ fn project(ui: &crate::MainWindow, state: &State) {
     global.set_rows(slint::ModelRc::new(
         slint::VecModel::from(rows),
     ));
-    global.set_total(
-        format!(
-            "共 {} 首 · 占用 {:.2} MB",
-            state.entries.len(),
-            state.total() as f64 / (1024.0 * 1024.0)
-        )
-        .into(),
-    );
+    global.set_totals(slint::ModelRc::new(
+        slint::VecModel::from(totals(state)),
+    ));
     global.set_note(state.note.clone().into());
     global.set_selected_count(
         i32::try_from(state.selected.len())
             .unwrap_or(i32::MAX),
     );
     global.set_busy(state.busy);
+    global.invoke_totals_changed();
 }
 
 /// 提示只消费一次平台最终结果，取消和部分失败各自说明。

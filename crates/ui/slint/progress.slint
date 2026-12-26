@@ -4,7 +4,7 @@
 // 松手才把最终比例交出去,免得一次拖动打出几十次请求。
 // (音量是例外:每动一下就该听见,那正是人调音量时在等的反馈。)
 
-import { Theme, Space, Radius, Motion, Type, TextSize } from "theme.slint";
+import { Theme, Inks, Space, Radius, Motion, Type, TextSize } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 
 
@@ -26,6 +26,8 @@ export component ProgressBar inherits Rectangle {
     in property <bool> slim: false;
     // 细轨常驻。触屏没有悬停,一条要指过来才现形的轨道在手机上等于不存在。
     in property <bool> pinned: false;
+    // 所在那块表面的一套颜色。
+    in property <Inks> inks: Theme.playing-inks;
 
     // 松手时交出去的位置,仍是 0..=1。
     callback seek(float);
@@ -49,7 +51,7 @@ export component ProgressBar inherits Rectangle {
 
         groove := Rectangle {
             height: root.slim ? 3px : 4px;
-            background: Theme.line-strong;
+            background: root.inks.line-strong;
             border-radius: Radius.pill;
             // 细轨档平时隐身,指过来或拖着才现形 —— 环形键已经报着进度,
             // 这条只在要精确落点的那一刻出现。
@@ -60,7 +62,7 @@ export component ProgressBar inherits Rectangle {
                 x: 0;
                 width: parent.width * clamp(root.shown, 0.0, 1.0);
                 height: parent.height;
-                background: Theme.playing.accent;
+                background: root.inks.accent;
                 border-radius: Radius.pill;
             }
             // 把手:悬停或拖着时才出现,9px 的圆点。
@@ -70,7 +72,7 @@ export component ProgressBar inherits Rectangle {
                 x: parent.width * clamp(root.shown, 0.0, 1.0) - self.width / 2;
                 y: (parent.height - self.height) / 2;
                 border-radius: Radius.pill;
-                background: Theme.text;
+                background: root.inks.text;
                 drop-shadow-offset-y: 1px;
                 drop-shadow-blur: 3px;
                 drop-shadow-color: #00000080;
@@ -81,7 +83,7 @@ export component ProgressBar inherits Rectangle {
             text: root.buffering ? "缓冲中…" : root.text;
             // 缓冲时提亮:这一行在别的时候是背景信息,那一刻却是唯一
             // 说明「还在动」的东西。
-            color: root.buffering ? Theme.playing.accent : Theme.text-dim;
+            color: root.buffering ? root.inks.accent : root.inks.dim;
             font-size: TextSize.caption;
             horizontal-alignment: center;
         }
@@ -123,6 +125,8 @@ export component VolumeControl inherits HorizontalLayout {
     in property <bool> fill: false;
     // 读屏念的名字。输出设备那一排每台一个,得念得出是哪一台的(#151)。
     in property <string> label: "音量";
+    // 所在那块表面的一套颜色。
+    in property <Inks> inks: Theme.playing-inks;
     callback changed(float);
 
     property <bool> open: false;
@@ -135,13 +139,13 @@ export component VolumeControl inherits HorizontalLayout {
             width: 32px;
             height: 32px;
             border-radius: Radius.pill;
-            background: speaker.has-hover ? Theme.hover : transparent;
+            background: speaker.has-hover ? root.inks.hover : transparent;
 
             // 三态:静音 / 小声 / 大声。都一样的话,调完了看不出调没调。
             Icon {
                 source: root.volume <= 0.001 ? Icons.speaker-x
                     : root.volume < 0.5 || root.fill ? Icons.speaker-low : Icons.speaker-high;
-                colorize: Theme.text-dim;
+                colorize: root.inks.dim;
             }
 
             speaker := TouchArea {
@@ -174,14 +178,14 @@ export component VolumeControl inherits HorizontalLayout {
             Rectangle {
                 y: (parent.height - 4px) / 2;
                 height: 4px;
-                background: Theme.line-strong;
+                background: root.inks.line-strong;
                 border-radius: Radius.pill;
 
                 Rectangle {
                     x: 0;
                     width: parent.width * clamp(root.volume, 0.0, 1.0);
                     height: parent.height;
-                    background: Theme.text;
+                    background: root.inks.text;
                     border-radius: Radius.pill;
                 }
             }
@@ -218,13 +222,13 @@ export component VolumeControl inherits HorizontalLayout {
         alignment: center;
         Icon {
             source: Icons.speaker-high;
-            colorize: Theme.text-dim;
+            colorize: root.inks.dim;
         }
     }
     if root.fill: Text {
         width: 28px;
         text: round(clamp(root.volume, 0.0, 1.0) * 100);
-        color: Theme.text-dim;
+        color: root.inks.dim;
         font-size: TextSize.small;
         horizontal-alignment: right;
         vertical-alignment: center;

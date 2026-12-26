@@ -1,7 +1,6 @@
 // 队列页:从播放页横向滑出的一整份当前队列(#109 AC-15)。
 //
-// 照歌词页那一套做(`lyrics.slint`):同一种覆层、同一种进出、同一块暗底。
-// 不另开顶层分区,也不塞进控制条的抽屉 —— 播放页摆的本来就是「现在在放的
+// 盖在播放页内容层上的一层暗底,控制条仍压在它上面。不另开顶层分区,也不塞进控制条的抽屉 —— 播放页摆的本来就是「现在在放的
 // 那一首」,它的队列自然也摆在这里。
 //
 // **摆的是当前执行副本的那一份**:本机播放时是本机的,遥控时是被控端那份
@@ -15,7 +14,7 @@ import { BarMetrics } from "playerbar.slint";
 import { Shell } from "globals/shell.slint";
 
 export component QueuePage inherits Rectangle {
-    // 与歌词页同一层暗底,理由相同:亮封面的点云会把整页字吃掉。
+    // 压一层暗底:亮封面的点云会把整页字吃掉。
     background: Theme.immersive.with-alpha(0.72);
 
     in property <[TrackRow]> rows;
@@ -30,6 +29,10 @@ export component QueuePage inherits Rectangle {
     // 手机底部那条手势条。**桌面上恒 0**,所以这一段只有真机上看得见
     // (AGENTS.md「会咬人的事实」里 safe-area 那条)。
     in property <length> safe-bottom;
+
+    // 列表一直铺到屏幕底、从控制条的玻璃底下过去,最后一行之后留出条与手势条两段:
+    // 少一段,末尾几行就看得见、点不着。
+    property <length> tail: BarMetrics.page-reserve + root.safe-bottom;
 
     callback pick(string);
     callback needs-cover(string);
@@ -46,16 +49,6 @@ export component QueuePage inherits Rectangle {
         padding-left: Space.md;
         padding-right: Space.md;
         padding-top: Space.md;
-        // 底部两段都要让,少一段都会把末尾几行变成看得见、点不着:
-        //
-        // - **手势条**(`safe-bottom`)。桌面上恒 0,只有真机上看得见,
-        //   所以**不要拿整页高度反推可用厚度**;
-        // - **控制条**(`BarMetrics.page-reserve`)。控制簇按 `docs/adr/0010`
-        //   永远排在覆层之后、压在最上层,要让开的是这一页。歌词页不必让 ——
-        //   它把几行居中摆,根本够不着下缘;队列是一整份可滚的列表,滚到底
-        //   就顶在下缘上,而被盖住的正是最难注意到的**末尾**那几行。
-        padding-bottom: root.safe-bottom
-            + BarMetrics.page-reserve;
         spacing: Space.sm;
 
         HorizontalLayout {
@@ -81,17 +74,24 @@ export component QueuePage inherits Rectangle {
 
         // 空队列与「还在取」分开说:两种在界面上长得一样的话,
         // 用户会以为自己的歌没了。
-        if root.rows.length == 0: queue-empty := Text {
-            text: root.loading ? "正在取队列…" : "队列是空的";
-            color: Theme.immersive-dim;
-            font-size: TextSize.body;
-            horizontal-alignment: center;
+        if root.rows.length == 0: VerticalLayout {
             vertical-stretch: 1;
-            vertical-alignment: center;
+            padding-bottom: root.tail;
+            queue-empty := Text {
+                text: root.loading ? "正在取队列…" : "队列是空的";
+                color: Theme.immersive-dim;
+                font-size: TextSize.body;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
         }
 
         if root.rows.length > 0: queue-list := TrackList {
             tracks: root.rows;
+            tail: root.tail;
+            inks: Theme.immersive-inks;
+            // 这一页的边距只有 12px,滚动条贴着列表右缘。
+            thumb-gap: -1px;
             current: root.current;
             play(id) => { root.pick(id); }
             needs-cover(url) => { root.needs-cover(url); }

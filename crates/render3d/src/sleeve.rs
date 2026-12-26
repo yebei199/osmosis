@@ -2,7 +2,7 @@
 //! 立在一片暗色亮面地板之上,地板里有它淡出的倒影与一圈接触阴影。
 //!
 //! 一座「台面」(stage)实体挂着全部东西:封套、它的倒影、换歌时退场的那一张与其倒影、
-//! 地面。台面随视口整体缩放并往前倾一点(见 `motion`),里面的几何建一次就不动。
+//! 地面。台面按界面给的边长整体缩放并往前倾一点(见 `motion`),里面的几何建一次就不动。
 //!
 //! 随音乐动的是**事件,不是电平**(`beat`):低频的每一下起音把封套往前顶一点、点一下头,
 //! 临界阻尼的弹簧 200ms 内收回去;中频平滑过好几秒的响度只放大呼吸的摆幅;高频的起音
@@ -122,6 +122,109 @@ struct Slot {
     mirror_material: Handle<SleeveMaterial>,
 }
 
+impl Slot {
+    /// 摆到 `pose`,倒影跟着翻过去。
+    fn place(&self, world: &mut World, pose: &Transform) {
+        world.entity_mut(self.slab).insert(*pose);
+        world.entity_mut(self.mirror).insert(mirror(pose));
+    }
+
+    /// 连倒影一起露面或藏起来。
+    fn set_visibility(
+        &self,
+        world: &mut World,
+        visibility: Visibility,
+    ) {
+        for entity in [self.slab, self.mirror] {
+            world.entity_mut(entity).insert(visibility);
+        }
+    }
+
+    /// 正面印上 `cover`,倒影里的那份一起换。
+    fn print(
+        &self,
+        materials: &mut Assets<SleeveMaterial>,
+        cover: &Handle<Image>,
+    ) {
+        for handle in
+            [&self.slab_material, &self.mirror_material]
+        {
+            if let Some(mut material) =
+                materials.get_mut(handle)
+            {
+                material.cover = cover.clone();
+            }
+        }
+    }
+
+    /// 写这一帧的 uniform:它摆在 `pose`,封面显影到 `cover`。
+    fn shade(
+        &self,
+        materials: &mut Assets<SleeveMaterial>,
+        staging: &Staging,
+        pose: &Transform,
+        cover: f32,
+    ) {
+        for (handle, pose) in [
+            (&self.slab_material, *pose),
+            (&self.mirror_material, mirror(pose)),
+        ] {
+            if let Some(mut material) =
+                materials.get_mut(handle)
+            {
+                staging.write(
+                    &mut material.params,
+                    &pose,
+                    cover,
+                );
+            }
+        }
+    }
+}
+
+/// 这一帧台面上的摆法:位姿,与各份材质共用的那几个数。运动状态推进完之后算出来,只读。
+struct Staging {
+    /// 台面在世界里的位姿,其余两个都相对它。
+    stage: Transform,
+    /// 在场那张。
+    current: Transform,
+    /// 退场那张。
+    outgoing: Transform,
+    /// 在场那张的 (yaw, pitch),光泽跟着它滑。
+    tilt: Vec2,
+    glow: f32,
+    spark: f32,
+}
+
+impl Staging {
+    /// 地面平面的世界表示:台面的 +y 转到世界里,过地面上那一点。
+    fn floor_plane(&self) -> Vec4 {
+        let normal = self.stage.rotation * Vec3::Y;
+        let on_floor = self
+            .stage
+            .transform_point(Vec3::new(0.0, FLOOR_Y, 0.0));
+        normal.extend(normal.dot(on_floor))
+    }
+
+    /// 摆在 `pose` 的那一件的 uniform。画法、抖动与脚印建好就不变,不碰。
+    fn write(
+        &self,
+        params: &mut SleeveParams,
+        pose: &Transform,
+        cover: f32,
+    ) {
+        let facing =
+            self.stage.rotation * pose.rotation * Vec3::Z;
+        params.plane = self.floor_plane();
+        params.facing = facing.extend(0.0);
+        params.tilt = self.tilt;
+        params.cover = cover;
+        params.glow = self.glow;
+        params.scale = self.stage.scale.x;
+        params.spark = self.spark;
+    }
+}
+
 /// 封面实物这一摊:台面、两张封套(在场的与退场的)、地面,以及它们的运动状态。
 pub(crate) struct Sleeve {
     stage: Entity,
@@ -157,10 +260,8 @@ pub(crate) struct Drive {
     pub bass: f32,
     pub mid: f32,
     pub treble: f32,
-    /// 离屏目标的物理像素尺寸,台面按它缩放。
-    pub width: u32,
-    pub height: u32,
-    pub compact: bool,
+    /// 封套边长是窗口高的几倍,见 [`motion::stage_scale`]。
+    pub side: f32,
 }
 
 impl Sleeve {
@@ -350,20 +451,10 @@ impl Sleeve {
     /// 把在场那张交给退场位:它的封面与显影程度原样抄过去,再起计时。
     fn begin_exchange(&mut self, app: &mut App) {
         self.outgoing_reveal = self.reveal.value();
-        let cover = self.cover.clone();
         let mut materials = app
             .world_mut()
             .resource_mut::<Assets<SleeveMaterial>>();
-        for handle in [
-            &self.outgoing.slab_material,
-            &self.outgoing.mirror_material,
-        ] {
-            if let Some(mut material) =
-                materials.get_mut(handle)
-            {
-                material.cover = cover.clone();
-            }
-        }
+        self.outgoing.print(&mut materials, &self.cover);
         self.exchange.start();
     }
 
@@ -372,16 +463,18 @@ impl Sleeve {
         let mut materials = app
             .world_mut()
             .resource_mut::<Assets<SleeveMaterial>>();
-        for handle in [
-            &self.current.slab_material,
-            &self.current.mirror_material,
-        ] {
-            if let Some(mut material) =
-                materials.get_mut(handle)
-            {
-                material.cover = self.cover.clone();
-            }
-        }
+        self.current.print(&mut materials, &self.cover);
+    }
+
+    /// 退场那张退完了:藏起来,并放掉它的封面,好让上一首的纹理没人引用、随句柄一起释放。
+    fn dismiss_outgoing(&self, app: &mut App) {
+        let world = app.world_mut();
+        self.outgoing
+            .set_visibility(world, Visibility::Hidden);
+        let mut materials =
+            world.resource_mut::<Assets<SleeveMaterial>>();
+        self.outgoing
+            .print(&mut materials, &self.placeholder);
     }
 
     /// 不在显示时收到的换歌,直接落到终态:交接走完、显影到位、退场那张藏好并放掉封面。
@@ -402,26 +495,7 @@ impl Sleeve {
             return;
         }
         self.exchange.finish();
-        let world = app.world_mut();
-        for entity in
-            [self.outgoing.slab, self.outgoing.mirror]
-        {
-            world
-                .entity_mut(entity)
-                .insert(Visibility::Hidden);
-        }
-        let mut materials =
-            world.resource_mut::<Assets<SleeveMaterial>>();
-        for handle in [
-            &self.outgoing.slab_material,
-            &self.outgoing.mirror_material,
-        ] {
-            if let Some(mut material) =
-                materials.get_mut(handle)
-            {
-                material.cover = self.placeholder.clone();
-            }
-        }
+        self.dismiss_outgoing(app);
     }
 
     /// 拖了 `(dx, dy)` 物理像素(按住但没动时为 0)。
@@ -439,13 +513,26 @@ impl Sleeve {
         self.tilt.release();
     }
 
-    /// 一帧:推进全部运动状态,写台面与四张封套的位姿,再写材质 uniform。
+    /// 一帧:推进全部运动状态,摆好台面与封套,写材质 uniform,再料理退场那张。
     pub(crate) fn drive(
         &mut self,
         app: &mut App,
         frame: &Drive,
     ) {
         let was_running = self.exchange.running();
+        self.advance(frame);
+        let staging = self.staging(frame);
+        self.apply(app, &staging);
+        // 退场那张只在交接期间露面,刚结束那一帧收走。
+        if self.exchange.running() {
+            self.show_outgoing(app, &staging);
+        } else if was_running {
+            self.dismiss_outgoing(app);
+        }
+    }
+
+    /// 全部运动状态往前走一帧。
+    fn advance(&mut self, frame: &Drive) {
         self.tilt.step(frame.delta);
         self.exchange.advance(frame.delta);
         self.glow.follow(frame.bass, frame.delta);
@@ -465,22 +552,19 @@ impl Sleeve {
             .detect(frame.treble, frame.delta);
         self.spark.strike(flick);
         self.spark.step(frame.delta);
+    }
 
-        let scale = motion::stage_scale(
-            frame.width,
-            frame.height,
-            frame.compact,
-        );
+    /// 由此刻的运动状态算出这一帧怎么摆。
+    fn staging(&self, frame: &Drive) -> Staging {
+        // 封套中心就在主轴上:界面说封面摆在哪,镜头把主轴对过去就是哪。
         let stage = Transform {
-            translation: Vec3::new(
-                0.0,
-                motion::stage_lift(),
-                0.0,
-            ),
+            translation: Vec3::ZERO,
             rotation: Quat::from_rotation_x(
                 motion::STAGE_PITCH,
             ),
-            scale: Vec3::splat(scale),
+            scale: Vec3::splat(motion::stage_scale(
+                frame.side,
+            )),
         };
 
         let (idle_pitch, idle_yaw) =
@@ -489,107 +573,55 @@ impl Sleeve {
         let (pitch, yaw) =
             (idle_pitch + drag_pitch, idle_yaw + drag_yaw);
         let e = self.exchange.progress();
-        let running = self.exchange.running();
         // 鼓点只落在在场那张上:点头叠在呼吸与拖动之上,往前顶由缩放做(见 `beat::KICK_GROW`)。
         // 退场那张已经在被甩走,不跟拍子。
         let push = self.kick.push();
         let nod = pitch + beat::KICK_NOD * push;
-        let mut now = pose(motion::incoming(e), nod, yaw);
-        now.scale =
+        let mut current =
+            pose(motion::incoming(e), nod, yaw);
+        current.scale =
             Vec3::splat(1.0 + beat::KICK_GROW * push);
-        let old = pose(motion::outgoing(e), pitch, yaw);
+        Staging {
+            stage,
+            current,
+            outgoing: pose(motion::outgoing(e), pitch, yaw),
+            tilt: Vec2::new(yaw, nod),
+            glow: self.glow.level(),
+            spark: self.spark.level(),
+        }
+    }
 
-        // 地面平面的世界表示:台面的 +y 转到世界里,过地面上那一点。
-        let normal = stage.rotation * Vec3::Y;
-        let on_floor = stage
-            .transform_point(Vec3::new(0.0, FLOOR_Y, 0.0));
-        let plane = normal.extend(normal.dot(on_floor));
-
+    /// 台面与两张封套摆到位,写在场那张的材质。
+    fn apply(&self, app: &mut App, staging: &Staging) {
         let world = app.world_mut();
-        world.entity_mut(self.stage).insert(stage);
-        for (entity, transform) in [
-            (self.current.slab, now),
-            (self.current.mirror, mirror(&now)),
-            (self.outgoing.slab, old),
-            (self.outgoing.mirror, mirror(&old)),
-        ] {
-            world.entity_mut(entity).insert(transform);
-        }
-        // 退场那张只在交接期间露面;交接刚结束那一帧藏起来,并放掉它的封面,
-        // 好让上一首的纹理没人引用、随句柄一起释放。
-        if running || was_running {
-            let visibility = if running {
-                Visibility::Inherited
-            } else {
-                Visibility::Hidden
-            };
-            for entity in
-                [self.outgoing.slab, self.outgoing.mirror]
-            {
-                world.entity_mut(entity).insert(visibility);
-            }
-        }
+        world.entity_mut(self.stage).insert(staging.stage);
+        self.current.place(world, &staging.current);
+        self.outgoing.place(world, &staging.outgoing);
+        self.current.shade(
+            &mut world
+                .resource_mut::<Assets<SleeveMaterial>>(),
+            staging,
+            &staging.current,
+            self.reveal.value(),
+        );
+    }
 
-        let glow = self.glow.level();
-        let spark = self.spark.level();
-        let tilt = Vec2::new(yaw, nod);
-        let placeholder = self.placeholder.clone();
-        let mut materials =
-            world.resource_mut::<Assets<SleeveMaterial>>();
-        let mut write =
-            |handle: &Handle<SleeveMaterial>,
-             facing: Vec3,
-             cover: f32| {
-                if let Some(mut material) =
-                    materials.get_mut(handle)
-                {
-                    let p = &mut material.params;
-                    p.plane = plane;
-                    p.facing = facing.extend(0.0);
-                    p.tilt = tilt;
-                    p.cover = cover;
-                    p.glow = glow;
-                    p.scale = scale;
-                    p.spark = spark;
-                }
-            };
-        let facing = |local: &Transform| {
-            stage.rotation * local.rotation * Vec3::Z
-        };
-        let reveal = self.reveal.value();
-        write(
-            &self.current.slab_material,
-            facing(&now),
-            reveal,
+    /// 交接还在走:退场那张露面,带着交接开始那一刻的显影程度。
+    fn show_outgoing(
+        &self,
+        app: &mut App,
+        staging: &Staging,
+    ) {
+        let world = app.world_mut();
+        self.outgoing
+            .set_visibility(world, Visibility::Inherited);
+        self.outgoing.shade(
+            &mut world
+                .resource_mut::<Assets<SleeveMaterial>>(),
+            staging,
+            &staging.outgoing,
+            self.outgoing_reveal,
         );
-        write(
-            &self.current.mirror_material,
-            facing(&mirror(&now)),
-            reveal,
-        );
-        if running {
-            write(
-                &self.outgoing.slab_material,
-                facing(&old),
-                self.outgoing_reveal,
-            );
-            write(
-                &self.outgoing.mirror_material,
-                facing(&mirror(&old)),
-                self.outgoing_reveal,
-            );
-        } else if was_running {
-            for handle in [
-                &self.outgoing.slab_material,
-                &self.outgoing.mirror_material,
-            ] {
-                if let Some(mut material) =
-                    materials.get_mut(handle)
-                {
-                    material.cover = placeholder.clone();
-                }
-            }
-        }
     }
 }
 

@@ -108,7 +108,7 @@ pub fn to_groups(
 ) -> Vec<BlockGroup> {
     REASONS
         .iter()
-        .filter_map(|(kind, reason)| {
+        .filter_map(|(kind, subject, reason)| {
             let rows: Vec<BlockRow> = rules
                 .iter()
                 .filter(|rule| rule.kind == *kind)
@@ -123,6 +123,7 @@ pub fn to_groups(
                     rows.len()
                 )
                 .into(),
+                subject: *subject,
                 rows: slint::ModelRc::new(VecModel::from(
                     rows,
                 )),
@@ -131,17 +132,23 @@ pub fn to_groups(
         .collect()
 }
 
-/// 每种规则对应的屏蔽原因。前三条是「不想听」对话框里选的那句话,原样摆回来;
-/// 规则的种类就记着当初选的是哪句,不用另存一列。
-const REASONS: [(BlockKind, &str); 5] = [
-    (BlockKind::Artist, "不想再听这个歌手"),
+// `BlockGroup.subject` 的取值,编号见 types.slint。
+const ARTIST: i32 = 0;
+const SONG: i32 = 1;
+const TAG: i32 = 2;
+
+/// 每种规则屏蔽的是什么,以及对应的屏蔽原因。前三条是「不想听」对话框里选的那句话,
+/// 原样摆回来;规则的种类就记着当初选的是哪句,不用另存一列。
+const REASONS: [(BlockKind, i32, &str); 5] = [
+    (BlockKind::Artist, ARTIST, "不想再听这个歌手"),
     (
         BlockKind::SongVersions,
+        SONG,
         "不想再听这首歌（含其他版本）",
     ),
-    (BlockKind::Song, "太难听了"),
-    (BlockKind::Track, "屏蔽这一首"),
-    (BlockKind::Tag, "屏蔽这个标签"),
+    (BlockKind::Song, SONG, "太难听了"),
+    (BlockKind::Track, SONG, "屏蔽这一首"),
+    (BlockKind::Tag, TAG, "屏蔽这个标签"),
 ];
 
 fn kind_text(kind: BlockKind) -> &'static str {
@@ -399,5 +406,11 @@ mod tests {
         ]);
 
         assert_eq!(groups.len(), 5);
+        // 歌手在前,歌的三种挨着,标签在最后。
+        let subjects: Vec<i32> = groups
+            .iter()
+            .map(|group| group.subject)
+            .collect();
+        assert_eq!(subjects, [0, 1, 1, 1, 2]);
     }
 }

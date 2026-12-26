@@ -23,7 +23,7 @@ fn playlist_row(
         name: name.into(),
         subtitle: subtitle.into(),
         source: source.to_index(),
-        cover: slint::Image::default(),
+        ..Default::default()
     }
 }
 

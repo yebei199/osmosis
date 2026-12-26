@@ -2,10 +2,9 @@
 //!
 //! 「哪一批、第几条」归 `music::queuepage` 与 `app_core::Queue`,各有自己的
 //! 单测。这里钉的是页面这一半:进得去、退得出、点一行报的是 `entry_id`,
-//! 以及**列表的下缘不许钻到控制条底下**。
+//! 以及**滚到底时最后一行不许压在控制条底下**。
 //!
-//! 最后那一条在截图上几乎看不出来:被盖住的是列表末尾几行,而一份长队列
-//! 本来就要滚到底才看得见它们。
+//! 最后那一条在截图上几乎看不出来:一份长队列本来就要滚到底才看得见末尾几行。
 
 use i_slint_backend_testing as testing;
 use slint::{ComponentHandle, ModelRc, VecModel};
@@ -64,8 +63,8 @@ fn one(
 
 /// 关着的时候整页停在屏幕右外侧,开了才滑进来。
 ///
-/// 它与歌词页不一样:歌词页外面套着 `if rows.length > 0`,不满足就根本
-/// 不建;队列页是常驻的,只靠 `x` 挪出视野。`x` 那条绑定写反的话,它会
+/// 它与歌词栏不一样:歌词栏没有歌词就根本不建;队列页是常驻的,只靠 `x`
+/// 挪出视野。`x` 那条绑定写反的话,它会
 /// 一直盖在播放页上,而播放页看起来就是"打不开了"。
 #[test]
 fn the_page_waits_off_screen_until_it_is_opened() {
@@ -113,31 +112,24 @@ fn an_empty_queue_and_a_loading_one_read_differently() {
     );
 }
 
-/// **列表的下缘不许钻到控制条底下。**
+/// 列表从控制条的玻璃底下过去,滚到底时最后一行仍整行在条的上方、点得到。
 ///
-/// 控制簇按 `docs/adr/0010` 永远排在覆层之后、压在最上层,所以队列页
-/// 自己要把那一段让出来。让不出来时被盖住的是列表**末尾**几行 —— 而一份
-/// 长队列本来就要滚到底才看得见它们,截图上看不出来,真机上更看不出来。
-///
-/// 手机上底下还要再多让一条手势条(`safe-bottom`),桌面上那个数恒 0 ——
-/// 所以这条在桌面上量到的是两者里更宽松的那一半。
+/// 手机上底下还多一条手势条(`safe-bottom`),桌面上那个数恒 0,这里量不到它。
 #[test]
-fn the_list_stops_above_the_player_bar() {
+fn the_last_entry_scrolls_clear_of_the_bar() {
     let ui = queue_window(40);
     open_queue(&ui);
+    let (hit, pick) = crate::player_bar_reserve::picked();
+    ui.global::<Viz>().on_queue_pick(move |entry| {
+        pick(entry.to_string().into())
+    });
 
-    let list = one(&ui, "QueuePage::queue-list");
-    let bar = one(&ui, "PlayPage::player-bar");
-
-    let list_bottom =
-        list.absolute_position().y + list.size().height;
-    let bar_top = bar.absolute_position().y;
-
-    assert!(
-        list_bottom <= bar_top,
-        "列表下缘 {list_bottom} 钻到了控制条上缘 {bar_top} 底下,\
-         末尾 {} 逻辑像素的行是点不着的",
-        list_bottom - bar_top
+    crate::player_bar_reserve::assert_last_row_clears_the_bar(
+        &ui,
+        "QueuePage::queue-list",
+        "TrackList::touch",
+        &hit,
+        "139",
     );
 }
 

@@ -1,4 +1,4 @@
-//! 相机:播放页那一台的落位,以及按版式给它装的「移轴镜头」。
+//! 相机:播放页那一台的落位,以及把主轴对到窗口某一点上的「移轴镜头」。
 
 use bevy::prelude::*;
 // BSN(next-gen 场景系统,bevy_scene feature)的 bsn! 宏、Scene/SceneList、
@@ -17,7 +17,7 @@ use bevy::core_pipeline::tonemapping::Tonemapping;
 ///
 /// 刻意**不**随视口长宽比后撤:点云是铺满视野的环境效果,后撤只会把粒子缩成看不见的
 /// 点(小米13 竖屏 aspect 0.45 会后撤 2.2 倍,真机上实测粒子直接消失)。恒用这个距离,
-/// 让点云自然溢出画面四边;封面实物自己按视口收尺寸(`sleeve::motion::stage_scale`)。
+/// 让点云自然溢出画面四边;封面实物按界面给的边长定尺寸(`sleeve::motion::stage_scale`)。
 pub(crate) const BASE_CAMERA_POS: Vec3 =
     Vec3::new(0.0, 0.0, 8.0);
 
@@ -25,18 +25,7 @@ pub(crate) const BASE_CAMERA_POS: Vec3 =
 pub(crate) const BASE_FOV: f32 =
     std::f32::consts::FRAC_PI_4;
 
-/// 宽版式下主体往左让多少,以窗口宽为单位。
-///
-/// 右边 41.5% 起是歌名、歌手与歌词那一栏(`playpage.slint` 的 `text-x`),主体中心
-/// 落在 0.3 处,两边不打架。这个数原先是 `.slint` 里把整张场景图往左推的 `-0.2`,
-/// 推出去的右边那 20% 于是没有任何 3D 内容,出界的东西在那条边上被硬切 —— 现在由
-/// 镜头平移做,图本身铺满整窗。
-pub(crate) const WIDE_SHIFT: f32 = 0.2;
-
-/// 紧凑版式下主体往上让多少,以窗口高为单位。字摆在主体下面(同上,原是 `-0.14`)。
-pub(crate) const COMPACT_SHIFT: f32 = 0.14;
-
-/// 摆放相机(渲染进离屏目标图);返回相机实体供尺寸变化时改 RenderTarget、换版式时改镜头。
+/// 摆放相机(渲染进离屏目标图);返回相机实体供尺寸变化时改 RenderTarget、主体换地方时改镜头。
 ///
 /// 场景里没有 bevy 的光:点云的颜色直接取自封面纹理,封面实物的那盏主光写死在
 /// 它自己的着色器里(见 `sleeve.wgsl`)。
@@ -73,18 +62,6 @@ pub(crate) fn spawn_camera(
         .id()
 }
 
-/// 主轴离窗口中心偏多少 (x 往左, y 往上),以窗宽 / 窗高为单位:宽版式横移、紧凑版式纵移。
-///
-/// 镜头([`lens`])与点云的场(`cloud::Framing`)都按它算视口框住了哪一块,
-/// 两边不各写一份。
-pub(crate) fn shifts(compact: bool) -> Vec2 {
-    if compact {
-        Vec2::new(0.0, COMPACT_SHIFT)
-    } else {
-        Vec2::new(WIDE_SHIFT, 0.0)
-    }
-}
-
 /// 一台相机的「镜头」:子视图(移轴)与竖直视野。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Lens {
@@ -94,50 +71,64 @@ pub(crate) struct Lens {
     pub fov: f32,
 }
 
-/// 按版式给相机配镜头:主体在宽版式偏左、紧凑版式偏上,**图本身铺满整窗**。
+impl Lens {
+    /// 装到相机上。只碰子视图与视野,相机的位置和其余参数都不动。
+    pub(crate) fn mount(
+        &self,
+        world: &mut World,
+        camera: Entity,
+    ) {
+        let mut camera = world.entity_mut(camera);
+        if let Some(mut cam) = camera.get_mut::<Camera>() {
+            cam.sub_camera_view = self.sub_view;
+        }
+        if let Some(mut projection) =
+            camera.get_mut::<Projection>()
+            && let Projection::Perspective(perspective) =
+                &mut *projection
+        {
+            perspective.fov = self.fov;
+        }
+    }
+}
+
+/// 把主轴对到窗口的 `axis` 处(归一到 0..1,左上原点),**图本身铺满整窗**。
 ///
-/// 这是移轴(off-axis)投影:假想一幅更大的画面,主轴仍在它正中,渲染的只是其中偏到
-/// 一边的那一窗。效果与「把居中渲好的图整张平移」逐像素相同 —— 点云因此一点不变 ——
-/// 区别在于平移出来的那一边也有内容,不再是一条空带。物体也不会因为离开画面中心
-/// 而被斜着看:视线方向始终是 -z,封面的正面仍投成正的矩形。
+/// 这是移轴(off-axis)投影:假想一幅更大的画面,主轴在它正中,渲染的只是其中偏到
+/// 一边的那一窗。效果与「把居中渲好的图整张平移」逐像素相同,区别在于平移出来的
+/// 那一边也有内容,不是一条空带。物体也不会因为离开画面中心而被斜着看:视线方向始终
+/// 是 -z,封面的正面仍投成正的矩形 —— 缩到角上时也一样。
 ///
-/// bevy 的 [`SubCameraView`] 把竖直视野对齐到**整幅**画面的高。横向移轴不改高,
-/// 视野照旧;纵向移轴把整幅加高了 `1 + 2·shift` 倍,视野得按同一倍数放大,否则
-/// 窗里的东西会跟着放大。
+/// bevy 的 [`SubCameraView`] 把竖直视野对齐到**整幅**画面的高。整幅比窗高多少倍,
+/// 视野的正切就得放大多少倍,否则窗里的东西会跟着放大。
 ///
 /// 0 尺寸(首帧、刚重建)给不移轴的默认镜头 —— 那一帧本来也画不出东西。
 pub(crate) fn lens(
     width: u32,
     height: u32,
-    compact: bool,
+    axis: Vec2,
 ) -> Lens {
-    let Vec2 {
-        x: shift_x,
-        y: shift_y,
-    } = shifts(compact);
     if width == 0 || height == 0 {
         return Lens {
             sub_view: None,
             fov: BASE_FOV,
         };
     }
-    let (w, h) = (width as f32, height as f32);
-    let grow_x = 1.0 + 2.0 * shift_x;
-    let grow_y = 1.0 + 2.0 * shift_y;
+    let size = UVec2::new(width, height);
+    let window = size.as_vec2();
+    let grow =
+        Vec2::ONE + 2.0 * (axis - Vec2::splat(0.5)).abs();
+    let full = (window * grow).ceil();
     Lens {
         sub_view: Some(SubCameraView {
-            full_size: UVec2::new(
-                (w * grow_x).round() as u32,
-                (h * grow_y).round() as u32,
-            ),
-            // 窗口贴着整幅的右(下)沿:主轴于是落在窗里 0.5 − shift 处。
-            offset: Vec2::new(
-                2.0 * shift_x * w,
-                2.0 * shift_y * h,
-            ),
-            size: UVec2::new(width, height),
+            full_size: full.as_uvec2(),
+            // 从取整之后的整幅反推:镜头移动时主轴不会随取整一格一格地跳。
+            offset: full * 0.5 - axis * window,
+            size,
         }),
-        fov: 2.0 * (grow_y * (BASE_FOV * 0.5).tan()).atan(),
+        fov: 2.0
+            * (full.y / window.y * (BASE_FOV * 0.5).tan())
+                .atan(),
     }
 }
 

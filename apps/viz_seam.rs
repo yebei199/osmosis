@@ -42,7 +42,11 @@ impl ui::Painter for Stage {
                     active: controls.pointer.active,
                 },
                 effect: controls.effect,
-                compact: controls.compact,
+                placement: render3d::Placement {
+                    x: controls.placement.x,
+                    y: controls.placement.y,
+                    side: controls.placement.side,
+                },
                 width,
                 height,
             },

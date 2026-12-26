@@ -408,17 +408,23 @@ fn a_starved_feed_does_not_advance_the_position() {
     );
 }
 
-/// 暂停：不出声、不消耗媒体;继续之后从停下的地方接着放。
-#[test]
-fn pausing_holds_the_media_in_place() {
+/// 放了三帧之后停住的一路。
+fn paused_after_three()
+-> (Arc<SyncShared>, SyncSource<FakeFeed>) {
     let shared = SyncShared::new();
     let mut source = SyncSource::new(
         FakeFeed::mono(100),
         shared.clone(),
     );
     take(&mut source, 3);
-
     shared.pause();
+    (shared, source)
+}
+
+/// 暂停：不出声、不消耗媒体;继续之后从停下的地方接着放。
+#[test]
+fn pausing_holds_the_media_in_place() {
+    let (shared, mut source) = paused_after_three();
     assert!(shared.is_paused());
     assert_eq!(take(&mut source, 4), vec![0.0; 4]);
 
@@ -446,6 +452,21 @@ fn a_seek_request_is_carried_out_on_the_next_pull() {
     assert_eq!(
         shared.position(),
         Duration::from_millis(51)
+    );
+}
+
+/// 暂停着跳：不出声，但位置当场就是跳到的那一刻 —— 进度条停着的时候也得对。
+#[test]
+fn a_seek_while_paused_moves_the_position_at_once() {
+    let (shared, mut source) = paused_after_three();
+
+    let _verdict =
+        shared.request_seek(Duration::from_millis(50));
+
+    assert_eq!(take(&mut source, 2), vec![0.0; 2]);
+    assert_eq!(
+        shared.position(),
+        Duration::from_millis(50)
     );
 }
 

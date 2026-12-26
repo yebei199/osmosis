@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# 端到端:歌单列表与歌单详情铺满可用高度,底部只让出控制条那一段(#116)。
+# 端到端:歌单列表与歌单详情铺满可用高度,从控制条底下过去(#116)。
 #
 # 驱动走应用内嵌的 MCP(安卓 8090 / 桌面 8091),断言量的是元素几何。
 # 前提:应用起着、已登录(test/mcp-login.sh)、账号里至少有一个歌单。
-# 控制条在不在都能跑:在的时候按 page-reserve 断言,不在的时候按页边距断言。
+# 控制条在不在都能跑:在的时候铺到页底,不在的时候留常规页边距。
 #
 # 真机(PORT=8090)还多验一样像素:元素树里有行不等于屏幕上画出来了,所以
 # screencap 截下列表那一块,灰度标准差够高才算有内容。空列表区只有背景渐变。
@@ -15,8 +15,8 @@ exec python3 - "$PORT" <<'PY'
 import json, subprocess, sys, tempfile, time, urllib.request
 
 URL = f"http://127.0.0.1:{sys.argv[1]}/mcp"
-# 页边距 16 + 一格布局间距 12;控制条的 page-reserve = 62 + 22 * 2。
-BARE, RESERVE, SPACING = 16.0, 106.0, 12.0
+# 页边距 16 + 一格布局间距 12。
+BARE, SPACING = 16.0, 12.0
 
 def call(name, **args):
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -57,7 +57,7 @@ def expect(id, bare_max):
     page = query(root, matchElementTypeName="MusicPage")[0]
     blank = bottom(page) - bottom(by_id(id)[0])
     bar = bool(query(root, matchElementTypeName="PlayerBar"))
-    lo, hi = (RESERVE, RESERVE + SPACING) if bar else (0.0, bare_max)
+    lo, hi = (0.0, 0.0) if bar else (0.0, bare_max)
     # 半个像素的余量:真机 scale 2.75,逻辑坐标换算回来带小数尾巴。
     ok = lo - 0.5 <= blank <= hi + 0.5
     print(f"{id}: 底下空 {blank:.2f}px(控制条{'在' if bar else '不在'},允许 {lo:g}~{hi:g})"

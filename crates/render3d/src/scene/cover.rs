@@ -134,12 +134,12 @@ impl Scene {
     /// (见 `docs/adr/0012`);视口变了由 `refit_cloud` 只换网格。
     pub(crate) fn rebuild_viz_content(
         &mut self,
-        compact: bool,
+        axis: Vec2,
     ) {
         let field = cloud::Field::for_viewport(
             self.size.0,
             self.size.1,
-            compact,
+            axis,
         );
         self.cloud_refit = cloud::Refit::new(field);
         self.app

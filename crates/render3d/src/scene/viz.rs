@@ -24,7 +24,7 @@ impl Scene {
     /// `spectrum` 布局的载荷(频谱行在前),只用前 512 字节拆频段。
     ///
     /// 只画当前那一个效果(`effect`),另一个整摊藏着。返回透明底的场景图,UI 侧
-    /// 把它铺满整窗;主体偏左(宽版式)或偏上(紧凑版式)由相机移轴做(`compact`)。
+    /// 把它铺满整窗;主体摆在哪由相机移轴做(`placement`)。
     ///
     /// `width` / `height` 为窗口物理像素尺寸,与当前纹理不同就按需重建纹理
     /// (动态分辨率),0 尺寸忽略。纹理未就绪(首帧或刚重建)时返回空图;尺寸不变时
@@ -39,7 +39,7 @@ impl Scene {
             cover,
             pointer,
             effect,
-            compact,
+            placement,
             width,
             height,
         } = *frame;
@@ -50,12 +50,13 @@ impl Scene {
             self.resize(width, height);
         }
 
+        let axis = placement.axis();
         if !self.cloud_built {
-            self.rebuild_viz_content(compact);
+            self.rebuild_viz_content(axis);
             self.cloud_built = true;
         }
         self.set_effect(Effect::from_index(effect));
-        self.apply_lens(compact);
+        self.apply_lens(axis);
 
         // 过渡按播放页时钟推进 —— 门关着时钟不走,换歌渐变跟着定格,
         // 重开门从定格处继续。首帧没有上一帧可减,当作没走。
@@ -86,15 +87,13 @@ impl Scene {
                     bass: levels.bass,
                     mid: levels.mid,
                     treble: levels.treble,
-                    width: self.size.0,
-                    height: self.size.1,
-                    compact,
+                    side: placement.side,
                 },
             ),
             Effect::Cloud => {
                 self.sleeve.settle(&mut self.app);
-                self.refit_cloud(compact);
-                self.drive_cloud(time, levels, compact);
+                self.refit_cloud(axis);
+                self.drive_cloud(time, levels, axis);
             }
         }
 
@@ -130,26 +129,15 @@ impl Scene {
         }
     }
 
-    /// 按版式给相机装镜头(移轴),与上一次不同才写回 —— 写 `Camera` 或 `Projection`
+    /// 把主轴对到窗口的 `axis` 处(移轴),与上一次不同才写回 —— 写 `Camera` 或 `Projection`
     /// 会让 bevy 重算投影。
-    fn apply_lens(&mut self, compact: bool) {
-        let next = lens(self.size.0, self.size.1, compact);
+    fn apply_lens(&mut self, axis: Vec2) {
+        let next = lens(self.size.0, self.size.1, axis);
         if self.lens == Some(next) {
             return;
         }
         self.lens = Some(next);
-        let mut camera =
-            self.app.world_mut().entity_mut(self.camera);
-        if let Some(mut cam) = camera.get_mut::<Camera>() {
-            cam.sub_camera_view = next.sub_view;
-        }
-        if let Some(mut projection) =
-            camera.get_mut::<Projection>()
-            && let Projection::Perspective(perspective) =
-                &mut *projection
-        {
-            perspective.fov = next.fov;
-        }
+        next.mount(self.app.world_mut(), self.camera);
     }
 
     /// 视口变了、点云的场不再配得上它时,等它稳住再换一份网格(见 `cloud::Refit`)。
@@ -157,7 +145,7 @@ impl Scene {
     /// 只换 `Mesh3d`:实体、材质、两张封面与换歌过渡都不动,重烘那一帧画面上只是
     /// 外圈多了或少了几列方块。只在点云露面时看 —— 藏着的时候视口怎么变都不花这份工,
     /// 切过来后由这里补上。
-    fn refit_cloud(&mut self, compact: bool) {
+    fn refit_cloud(&mut self, axis: Vec2) {
         let now = Instant::now();
         let waited =
             self.refit_checked.map_or(0.0, |then| {
@@ -167,7 +155,7 @@ impl Scene {
         let need = cloud::Field::for_viewport(
             self.size.0,
             self.size.1,
-            compact,
+            axis,
         );
         let Some(field) =
             self.cloud_refit.step(need, waited)
@@ -201,53 +189,21 @@ impl Scene {
         &mut self,
         time: f32,
         levels: cloud::Levels,
-        compact: bool,
+        axis: Vec2,
     ) {
-        // 外圈往视口边淡下去,淡到哪儿由视口在封面 uv 里的四边定;0 尺寸那一帧沿用上次的。
-        let bounds = cloud::Framing::of_viewport(
-            self.size.0,
-            self.size.1,
-            compact,
-        )
-        .map(|window| window.cover_uv());
-        let color_mix = self.transition.color_mix();
-        let burst = self.transition.burst();
-        let object_scale =
-            cloud::object_scale(self.size.0, self.size.1);
-        if let Some(handle) = self.cloud_material.clone()
-            && let Some(mut material) = self
-                .app
-                .world_mut()
-                .resource_mut::<Assets<cloud::CloudMaterial>>()
-                .get_mut(&handle)
-        {
-            material.params.time = time;
-            material.params.bass = levels.bass;
-            material.params.mid = levels.mid;
-            material.params.treble = levels.treble;
-            material.params.color_mix = color_mix;
-            material.params.burst = burst;
-            // 物体类预设在竖屏会左右出画,按长宽比再收一档(见 cloud.rs)。
-            material.params.object_scale = object_scale;
-            if let Some(bounds) = bounds {
-                material.params.bounds = bounds;
-            }
+        let frame = cloud::CloudFrame {
+            time,
+            levels,
+            color_mix: self.transition.color_mix(),
+            burst: self.transition.burst(),
+            viewport: self.size,
+            axis,
+        };
+        let world = self.app.world_mut();
+        if let Some(material) = &self.cloud_material {
+            cloud::write_frame(world, material, &frame);
         }
-
-        let (pitch, yaw) = self.spin.angles();
-        let rotation = Quat::from_euler(
-            EulerRot::YXZ,
-            yaw,
-            pitch,
-            0.0,
-        );
-        if let Some(mut transform) =
-            self.app
-                .world_mut()
-                .get_mut::<Transform>(self.root)
-        {
-            transform.rotation = rotation;
-        }
+        cloud::turn(world, self.root, self.spin.rotation());
     }
 
     /// update 一帧并把离屏纹理(按身份缓存)包装成 Image 交回。

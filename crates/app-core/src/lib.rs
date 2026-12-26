@@ -20,9 +20,7 @@ mod queue;
 pub use counter::Counter;
 pub use global::{Effective, GlobalGroup, Sound, Standing};
 pub use health::{Health, HealthState, refresh};
-pub use lyric::{
-    LyricWindow, current_line, shown_lyric, window,
-};
+pub use lyric::{current_line, shown_lyric};
 pub use playback::{Playback, PlaybackState, play};
 pub use queue::{LoopMode, Queue};
 

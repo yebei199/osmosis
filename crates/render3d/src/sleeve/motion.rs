@@ -1,8 +1,8 @@
-//! 封面实物的运动学:呼吸、拖动回弹、换歌那一下的交接,以及台面随视口的尺寸。
+//! 封面实物的运动学:呼吸、拖动回弹、换歌那一下的交接,以及台面的尺寸。
 //! 跟着音乐的那几样(鼓点那一下、随响度放大的摆幅、高频的闪光)在 [`super::beat`]。
 //!
 //! 全是纯函数与小状态机,不碰 bevy 的 ECS —— 角度、进度与尺寸在这里算好,
-//! `Sleeve::drive` 只把它们写进 `Transform` 与材质。时间一律按播放页时钟走
+//! `Sleeve::staging` 把它们合成位姿,再写进 `Transform` 与材质。时间一律按播放页时钟走
 //! (门关即冻结),帧率变了快慢不变。
 
 use std::f32::consts::PI;
@@ -369,17 +369,6 @@ impl Reveal {
 /// 不挪相机:点云要正对着看,两个效果共用一台相机(见 `camera::BASE_CAMERA_POS`)。
 pub(crate) const STAGE_PITCH: f32 = PI / 20.0;
 
-/// 封套中心比主轴高出多少,以可视高度为单位。往上让一点,给下面的倒影留地方。
-const STAGE_LIFT: f32 = 0.05;
-
-/// 封套的边长最多占可视高度多少。
-const FIT_HEIGHT: f32 = 0.46;
-
-/// 封套的边长最多占可视宽度多少:宽版式右边四成是歌名与歌词,只剩左边那一块;
-/// 紧凑版式左右都空着,占得多一些。
-const FIT_WIDTH_WIDE: f32 = 0.48;
-const FIT_WIDTH_COMPACT: f32 = 0.70;
-
 /// 台面原点所在深度上,画面纵向看得见多少世界单位。
 ///
 /// 移轴不改这个数:镜头只平移、不缩放(见 `camera::lens`)。
@@ -389,29 +378,15 @@ fn visible_height() -> f32 {
 
 /// 台面的缩放:一个台面单位(封套边长)合多少世界单位。
 ///
-/// 取「高度够放」与「宽度够放」里小的那个。0 尺寸(首帧、刚重建)按高度算。
-pub(crate) fn stage_scale(
-    width: u32,
-    height: u32,
-    compact: bool,
-) -> f32 {
-    let tall = visible_height();
-    let by_height = FIT_HEIGHT * tall;
-    if width == 0 || height == 0 {
-        return by_height;
-    }
-    let wide = tall * width as f32 / height as f32;
-    let fit = if compact {
-        FIT_WIDTH_COMPACT
+/// `side` 是界面要的封套边长,以窗口高为单位。夹在一段画得出的范围里:0 会让变换矩阵
+/// 不可逆,非有限的数(窗口高还是 0 时除出来的)按半个窗高算。
+pub(crate) fn stage_scale(side: f32) -> f32 {
+    let side = if side.is_finite() {
+        side.clamp(0.01, 1.5)
     } else {
-        FIT_WIDTH_WIDE
+        0.5
     };
-    by_height.min(fit * wide)
-}
-
-/// 台面原点在世界里的高度:主轴之上一点(见 [`STAGE_LIFT`])。
-pub(crate) fn stage_lift() -> f32 {
-    STAGE_LIFT * visible_height()
+    side * visible_height()
 }
 
 #[cfg(test)]

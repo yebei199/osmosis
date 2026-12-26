@@ -42,5 +42,6 @@ pub use press::{
 };
 pub use scene::Scene;
 pub use seam::{
-    CoverUpdate, Pointer, SharedTexture, VizFrame,
+    CoverUpdate, Placement, Pointer, SharedTexture,
+    VizFrame,
 };

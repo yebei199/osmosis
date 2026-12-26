@@ -134,10 +134,11 @@ struct Deck {
     /// 后者是「把刚才那批加进来」的唯一来源 —— 进歌单那一刻 `tracks`
     /// 就被换掉了(见 crate::library::playlist::Editing)。
     editing: crate::library::playlist::Editing,
-    /// 歌单封面表。取一次、记住、下次直接给(见 crate::imagery::artwork)。
-    artwork: crate::imagery::artwork::Artwork,
-    /// 曲目行的缩略图。与 `artwork` 是两套:那边按歌单 id 存全量取,
-    /// 这边按封面 URL 存、只取滑进可见区的那些(见 crate::imagery::thumbnail)。
+    /// 「我的歌单」那一页手上的东西:列表本身,与每个歌单的封面
+    /// (见 crate::library::playlist::Shelf)。
+    shelf: crate::library::playlist::Shelf,
+    /// 曲目行的缩略图。与歌单封面是两套:那边按歌单记,这边按封面 URL 记
+    /// (见 crate::imagery::thumbnail)。
     thumbnails: crate::imagery::thumbnail::Thumbnails,
     /// 上次拉当日推荐的推荐日。跨过换批的时刻就过期(见 [`daily_day`]、[`daily_is_due`])。
     /// 只活在进程里 —— 重启重拉一次,不落盘。
@@ -203,6 +204,60 @@ struct Deck {
     poster: poster::PosterDesk,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+impl Deck {
+    /// 刚开机的一副:什么都没放、没摆、没取过。只有接到外面去的这三样由调用者给。
+    fn new(
+        group: crate::sync::group::Group,
+        media: Rc<crate::media::Bridge>,
+        player: Arc<
+            Result<audio::Player, audio::AudioError>,
+        >,
+    ) -> Self {
+        Self {
+            playback: Rc::new(RefCell::new(
+                Playback::default(),
+            )),
+            queue: Rc::new(RefCell::new(Queue::default())),
+            group,
+            media,
+            lyrics: LyricFeed::new(player.clone()),
+            player,
+            cover: CoverFeed::default(),
+            tracks: Rc::new(RefCell::new(Vec::new())),
+            views: Views::default(),
+            facets: Default::default(),
+            liked: Default::default(),
+            blocks: Default::default(),
+            editing: Default::default(),
+            shelf: Default::default(),
+            thumbnails: Default::default(),
+            last_daily: Rc::new(std::cell::Cell::new(None)),
+            stream: Rc::new(RefCell::new(None)),
+            prefetched: Rc::new(RefCell::new(None)),
+            prefetching: Rc::new(std::cell::Cell::new(
+                false,
+            )),
+            prefetch_failed: Rc::new(RefCell::new(None)),
+            seeking: Rc::new(RefCell::new(None)),
+            execution: Execution::default(),
+            queue_mirror: Default::default(),
+            frames: Default::default(),
+            start_at: Rc::new(std::cell::Cell::new(None)),
+            alignment: Alignment::default(),
+            volume_save: Default::default(),
+            cover_turn: Default::default(),
+            current_play: Rc::new(RefCell::new(None)),
+            listen_clock: Rc::default(),
+            reveal_now: Rc::default(),
+            heard: heard::Heard::default(),
+            restored: Rc::default(),
+            radio: radio::Radio::default(),
+            poster: poster::PosterDesk::default(),
+        }
+    }
+}
+
 /// 把搜索与播放接到音乐页上。
 ///
 /// 音频设备只开一次并常驻:每次播放都重开设备的话,alsa 上会听到明显的咔哒声,
@@ -222,57 +277,9 @@ pub fn bind(
     let media =
         Rc::new(crate::media::bind(ui, &player, media));
 
-    let lyrics = LyricFeed {
-        lines: Rc::new(RefCell::new(Vec::new())),
-        generation: Rc::new(std::cell::Cell::new(0)),
-        player: player.clone(),
-    };
-    let cover = CoverFeed::default();
-
     let group = crate::sync::link::bind(ui);
 
-    let deck = Deck {
-        playback: Rc::new(
-            RefCell::new(Playback::default()),
-        ),
-        queue: Rc::new(RefCell::new(Queue::default())),
-        group,
-        media,
-        player,
-        lyrics: lyrics.clone(),
-        cover: cover.clone(),
-        tracks: Rc::new(RefCell::new(Vec::new())),
-        views: Views::default(),
-        facets: Default::default(),
-        liked: crate::library::liked::LikedSet::default(),
-        blocks: crate::library::block::BlockSet::default(),
-        editing: crate::library::playlist::Editing::default(
-        ),
-        artwork: crate::imagery::artwork::Artwork::default(
-        ),
-        thumbnails:
-            crate::imagery::thumbnail::Thumbnails::default(),
-        last_daily: Rc::new(std::cell::Cell::new(None)),
-        stream: Rc::new(RefCell::new(None)),
-        prefetched: Rc::new(RefCell::new(None)),
-        prefetching: Rc::new(std::cell::Cell::new(false)),
-        prefetch_failed: Rc::new(RefCell::new(None)),
-        seeking: Rc::new(RefCell::new(None)),
-        execution: Execution::default(),
-        queue_mirror: queuepage::QueueMirror::default(),
-        frames: crate::runtime::trace::Frames::default(),
-        start_at: Rc::new(std::cell::Cell::new(None)),
-        alignment: Alignment::default(),
-        volume_save: Default::default(),
-        cover_turn: Default::default(),
-        current_play: Rc::new(RefCell::new(None)),
-        listen_clock: Rc::default(),
-        reveal_now: Rc::default(),
-        heard: heard::Heard::default(),
-        restored: Rc::default(),
-        radio: radio::Radio::default(),
-        poster: poster::PosterDesk::default(),
-    };
+    let deck = Deck::new(group, media, player);
 
     // 红心先接上再拉:拉回来那一刻会重标列表,而列表这时还是空的,
     // 真正生效的是之后每次 push_rows 里的那次重标。
@@ -304,10 +311,12 @@ pub fn bind(
     crate::library::playlist::bind_edit(
         ui,
         &deck.editing,
-        &deck.artwork,
+        &deck.shelf,
         move |ui| reload_open_playlist(ui, &reloading),
         move |ui| poster::publish(ui, &leaving),
     );
+    crate::library::playlist::bind_shelf(ui, &deck.shelf);
+    poster::bind(ui, &deck);
 
     // 缩略图目录削一次。放在这里而不是写入路径上:几百个文件的 metadata()
     // 是毫秒级,而挂在每次写入后面会让滚一次列表 stat 整个目录几十遍。
@@ -345,8 +354,8 @@ pub fn bind(
         .map(audio::Player::visualizer);
     let feeds = Feeds {
         audio,
-        lyrics,
-        cover,
+        lyrics: deck.lyrics.clone(),
+        cover: deck.cover.clone(),
         ink: deck.poster.ink(),
     };
     (feeds, deck.frames.clone())

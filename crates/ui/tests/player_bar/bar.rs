@@ -289,3 +289,36 @@ fn the_play_page_bar_matches_the_page_bar() {
         "播放页的条高 {heights:?} 与页内 {page_h} 不一致"
     );
 }
+
+/// 列表从条底下过去,点条上没有键的地方不能点到底下那一行。
+#[test]
+fn a_click_on_the_bar_never_reaches_the_row_beneath() {
+    let ui = playing_app();
+    ui.window()
+        .set_size(slint::LogicalSize::new(1000.0, 700.0));
+    ui.global::<Shell>().set_destination(3);
+    crate::show_tracks(
+        &ui,
+        (0..40)
+            .map(|i| crate::track_row(&i.to_string()))
+            .collect(),
+    );
+    let (played, count) = tally();
+    ui.global::<Player>().on_play(move |_| count());
+
+    let title = ids(&ui, "PlayerBar::title")
+        .into_iter()
+        .next()
+        .expect("找不到曲名");
+    let at = title.absolute_position().y;
+    assert!(
+        ids(&ui, "TrackList::touch").iter().any(|row| {
+            let top = row.absolute_position().y;
+            (top..top + row.size().height).contains(&at)
+        }),
+        "条底下该有一行歌,否则这条测试什么也没测"
+    );
+    click_at(&ui, &title);
+
+    assert_eq!(played.get(), 0, "点条点到了底下那一行");
+}

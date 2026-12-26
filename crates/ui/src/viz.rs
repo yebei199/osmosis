@@ -22,9 +22,18 @@ pub struct VizControls {
     pub pointer: VizPointer,
     /// 当前效果的编号,见 `.slint` 的 `viz-effect`(0 封面实物、1 点云)。越界由消费方兜底。
     pub effect: i32,
-    /// 紧凑版式。render3d 据此把主体放在偏上(紧凑)或偏左(宽)的位置,
-    /// 场景图本身铺满整窗。
-    pub compact: bool,
+    /// 主体摆在窗口的哪儿、多大。版式由 `playpage.slint` 算,render3d 只管照做。
+    pub placement: VizPlacement,
+}
+
+/// 封面(3D 主体)摆在窗口的哪儿、多大。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VizPlacement {
+    /// 封面中心,归一到 0..1(左上原点)。
+    pub x: f32,
+    pub y: f32,
+    /// 封面边长是窗口高的几倍。
+    pub side: f32,
 }
 
 /// 播放页封面这一帧的去向。

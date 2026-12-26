@@ -2,9 +2,13 @@ import { LyricRow, TrackRow } from "../types.slint";
 
 // 播放页视觉的状态面:背景、每帧推来的场景图、效果的选择与指针。
 //
-// **不含窗口几何派生的那几条**(歌词块高度、控制条高度、标题纵位) —— 它们要读
-// root.height 与 safe-area-insets,而 global 拿不到窗口上下文,那批留在 MainWindow。
-// 这条界线与代价见 docs/adr/0027。
+// **不含窗口几何派生的那几条**(歌词栏多高、歌名在哪) —— 它们要读 root.height 与
+// safe-area-insets,而 global 拿不到窗口上下文,那批留在 PlayPage(docs/adr/0027)。
+// 例外是 placement:读它的是渲染循环,由 PlayPage 算好报过来。
+
+// 封面(3D 主体)摆在窗口的哪儿、多大。中心归一到 0..1(左上原点),边长以窗口高为单位。
+export struct CoverPlacement { x: float, y: float, side: float }
+
 export global Viz {
     // 播放页的 3D 场景(透明底,铺满整窗),render3d 每帧推送。
     // 无 GPU 的端恒为空图(width == 0),覆层只剩背景,`.slint` 里
@@ -19,6 +23,8 @@ export global Viz {
     // 启动时由 Rust 从设置文件恢复;菜单里点一档就直接改它,下一帧生效(docs/adr/0041)。
     in-out property <int> viz-effect: 0;
     out property <[string]> viz-effect-names: ["封面实物", "点云"];
+    // 封面此刻该摆在哪。换版式时它连着变,渲染循环每帧照着移镜头。唯一写者是 playpage.slint。
+    in-out property <CoverPlacement> placement: { x: 0.5, y: 0.5, side: 0.4 };
     // 效果菜单开着。Esc / 返回先收它,再收播放页。
     in-out property <bool> effect-menu-open: false;
     // 菜单里选了一档(已经写进 viz-effect)。Rust 侧只管落盘。
@@ -38,16 +44,15 @@ export global Viz {
     // 正在播的歌名与歌手,play_current 推送。任意 CJK,不指定子集字体。
     in property <string> now-title;
     in property <string> now-artists;
-    // 当前歌词行与其译文,Rust 每帧按播放位置选出后推送(见 app_core::current_line)。
-    // 没有歌词、或还在前奏时为空串,歌词区整块让位。
-    in property <string> lyric-line;
-    in property <string> lyric-translation;
-    // 歌词页(#73):整窗的行由 Rust 按 `app_core::window` 选好推来,
-    // 浏览偏移由界面在拖动里改、Rust 读它算窗口。
+    // 整首歌词,换歌才重推(runtime/lyric_push.rs)。空的 = 没有可摆的歌词。
     in property <[LyricRow]> lyric-rows;
+    // 唱到第几行(见 app_core::current_line)。-1 = 还在前奏。
+    in property <int> lyric-current: -1;
     in property <bool> lyric-has-translation;
-    in-out property <bool> lyrics-page-open: false;
-    in-out property <int> lyric-browse: 0;
+    // 这首的歌词还在路上。此时 lyric-rows 是空的,但不等于没有歌词。
+    in property <bool> lyric-pending: false;
+    // 紧凑版式里歌词占满、封面缩到左上角。宽版式没有这回事,不看它。
+    in-out property <bool> lyrics-expanded: false;
 
     // 队列页(#109 AC-15):摆当前执行副本的那一份队列。
     //

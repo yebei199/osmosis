@@ -1,0 +1,81 @@
+// 个人、设置、已屏蔽三页共用的零件:页顶那张海报的摆法、带彩色图标的分组卡、触摸够大的行尾按钮与开关。
+//
+// 这三页不讲某一批歌,海报上没有封面可叠、没有数可写,只留标题与印出来的图案。
+
+import { Theme, Radius, Space, TextSize, Weight, Tracking } from "theme.slint";
+import { Card, Button, ButtonKind, Switch } from "widgets.slint";
+import { Icon } from "icons.slint";
+import { PageHero } from "hero.slint";
+import { Shell } from "globals/shell.slint";
+
+// 没有封面的海报。比音乐页的矮一档:少了数与按钮,再高就空了。
+export component PlainHero inherits PageHero {
+    sleeved: false;
+    full-height: root.compact ? 176px : 220px;
+}
+
+// 一枚彩色圆角方块,中间是图标。颜色只用来认出「哪一类」,不表示重点。
+export component HueTile inherits Rectangle {
+    in property <image> icon;
+    // 副色板序号(Theme.hues-bright)。
+    in property <int> hue;
+    width: 32px;
+    height: 32px;
+    border-radius: Radius.sm;
+    background: Theme.hues-bright[root.hue];
+    Icon {
+        size: 20px;
+        source: root.icon;
+        colorize: Theme.hues-ink;
+    }
+}
+
+// 一组内容一张卡,头一行是彩色图标与组名。
+export component SectionCard inherits Card {
+    in property <string> title;
+    in property <image> icon;
+    in property <int> hue;
+
+    pad-y: Space.sm;
+    VerticalLayout {
+        HorizontalLayout {
+            height: 56px;
+            spacing: Space.md;
+            VerticalLayout {
+                alignment: center;
+                HueTile {
+                    icon: root.icon;
+                    hue: root.hue;
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.title;
+                color: Theme.text;
+                font-size: TextSize.title;
+                font-weight: Weight.bold;
+                letter-spacing: Tracking.title;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        @children
+    }
+}
+
+// 卡片行尾的动作。紧凑版式长到 44px,手指点得准。
+export component RowButton inherits Button {
+    kind: ButtonKind.secondary;
+    small: true;
+    height: Shell.compact ? 44px : 32px;
+}
+
+// 卡片行尾的开关。画出来 26px 高,热区往上下各探出去,凑够 44px。
+export component RowSwitch inherits Switch {
+    TouchArea {
+        y: (parent.height - self.height) / 2;
+        height: 44px;
+        mouse-cursor: pointer;
+        clicked => { if (root.enabled) { root.toggled(); } }
+    }
+}

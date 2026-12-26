@@ -1,5 +1,7 @@
 //! 拖动旋转的惯性:拖时累积角速度,松手后按阻尼滑行到静止。
 
+use bevy::prelude::{EulerRot, Quat};
+
 /// 横拖一像素转多少弧度(绕 Y),同原版 `PARTICLE_POINTER_SPIN_Y`。
 const SPIN_PER_PIXEL_Y: f32 = 0.0034;
 
@@ -76,6 +78,12 @@ impl Spin {
     /// 当前的累计角度 (pitch, yaw),弧度。
     pub(crate) fn angles(&self) -> (f32, f32) {
         (self.pitch, self.yaw)
+    }
+
+    /// 当前的朝向:先绕竖轴转 yaw,再绕自己的横轴转 pitch。
+    pub(crate) fn rotation(&self) -> Quat {
+        let (pitch, yaw) = self.angles();
+        Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0)
     }
 }
 

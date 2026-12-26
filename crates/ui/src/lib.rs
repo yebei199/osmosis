@@ -17,7 +17,8 @@ mod viz;
 pub use viz::{
     CoverUpdate, FlowControls, Painted, Painter,
     PressColors, PressControls, PressLayout,
-    VIZ_AUDIO_BYTES, VizControls, VizCover, VizPointer,
+    VIZ_AUDIO_BYTES, VizControls, VizCover, VizPlacement,
+    VizPointer,
 };
 
 // 封面的解码与两套缓存。只在原生 target 上编,理由见模块开头。
@@ -31,6 +32,8 @@ mod library;
 
 // 播放进度的格式化。与列表里的时长同一条规矩:算在 Rust 侧,`.slint` 里只摆。
 mod progress;
+// 数怎么写:千分位。
+mod numerals;
 
 // 一次性提示的唯一出口。所有端都要 —— 报错的路各端都有。
 mod notice;
@@ -134,6 +137,9 @@ fn build_ui(
     ui.global::<Shell>().set_show_fps(fps_enabled());
     ui.global::<Shell>()
         .set_platform(platform_name().into());
+    // web 用 femtovg，画不出背景模糊；其余各端都是 Skia。
+    ui.global::<Glass>()
+        .set_available(cfg!(not(target_arch = "wasm32")));
     // 设置页「关于」那一行。版本取本 crate 的(workspace 里同一个版本号)。
     ui.global::<Profile>().set_about_line(
         format!(

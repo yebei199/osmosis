@@ -1,160 +1,183 @@
-// 歌词页:从播放页横向滑出的一整页歌词(#73)。
+// 歌词栏:一整首歌词排成一张长条,纵向平移让当前句停在栏高约四成处(docs/adr/0046)。
 //
-// 景深用透明度与字号做,不是真模糊:Slint 没有高斯模糊,文字模糊要么进 3D
-// 走一套字形管线,要么不做。焦点行满亮满大,每远一行淡一档、小一档,视线
-// 一眼落回「现在在哪」—— 那正是景深在这里要办的事。
+// 平移是唯一的动画:一行多淡、多小都从它离那条线多远算出来,所以换句时字跟着长条一起
+// 亮起来、暗下去,不会各走各的。译文、折行让行高各不相同,行自己报中点在哪。
+//
+// 行的盒子一直按当前句的大小排,远处靠 transform-scale 缩小:改字号会重新折行,整栏跟着跳。
 
-import { Theme, Type, Space, Radius, TextSize } from "theme.slint";
+import { Theme, Motion, TextSize, Weight, Glass } from "theme.slint";
 import { LyricRow } from "types.slint";
-import { OutlinedText } from "widgets.slint";
 
-export component LyricsPage inherits Rectangle {
-    // 压一层暗底:点云已降到背景光,但亮封面的点云仍会把整页字吃掉
-    // (小米13 真机实拍)。这一层同时给了整页一个稳定的对比基准。
-    background: Theme.immersive.with-alpha(0.62);
-
+export component LyricsColumn inherits Rectangle {
     in property <[LyricRow]> rows;
-    // 有没有译文数据。空模型时为假,开关与译文行都不实例化。
-    in property <bool> has-translation;
-    in-out property <bool> translation-on: true;
-    // 拖动浏览叠在当前行上的偏移(行数)。Rust 拿它算窗口。
-    in-out property <int> browse: 0;
+    // 唱到第几行,-1 = 还在前奏:第一句停在当前句的位置,但不点亮。
+    in property <int> current: -1;
+    in property <bool> translation-on: true;
+    in property <length> size: TextSize.lyric;
+    // 字后面只有流动的色块。有 3D 物体时不糊:方块的硬边会在每一层的边界上断开。
+    in property <bool> plain-behind: true;
+    // 整栏的浓淡。乘到每一行上而不是罩在外面:罩一层就只糊得到字,糊不到底。
+    in property <float> presence: 1;
 
-    callback dismiss();
+    // 没拖,只是点了一下。
+    callback tapped();
 
-    // 一行拖多远算翻一行。比行高小一截,拖起来跟手;太小则一抖就翻好几行。
-    property <length> line-step: 48px;
-    // 与 slint 自己的拖动判定同值,手感一致。
-    property <length> drag-threshold: 8px;
+    // 两行之间空多少。
+    property <length> gap: root.size * 0.9;
+    // 这首歌平均一行连同行距多高:有没有译文、折不折行差出一半,按字号估不准。远近按它计。
+    property <length> pitch: (strip.height + root.gap) / max(1, root.rows.length);
+    // 当前句停在哪条线上。偏上一点:接下来要唱的比唱过的更该看见。
+    property <length> focus-y: root.height * 0.38;
+
+    // 当前句的中点在长条的哪儿,由那一行报上来。
+    property <length> anchor;
+    // 拖动或滚轮翻看时停在长条的哪儿。换句不动它,看到一半不会被带走。
+    property <length> browse-at;
+    property <bool> browsing: false;
     property <bool> dragging: false;
-    // 本次拖动开始时的偏移。增量按「从按下点算起」而不是逐帧累加,
-    // 逐帧累加会把取整的余数一次次丢掉,拖回原处回不到原来那一行。
-    property <int> drag-origin: 0;
 
-    // 焦点行的字号与透明度,以及每远一行减多少。
-    property <length> focus-size: 26px;
-    property <length> size-step: 4px;
-    property <float> fade-step: 0.26;
+    // 停在那条线上的是长条的哪儿。第一次取值不走动画:一打开就在当前句,不从头滚过来。
+    property <length> centre: root.browsing ? root.browse-at : root.anchor;
+    animate centre {
+        duration: root.dragging ? 0ms : root.browsing ? Motion.fast : Motion.lyric;
+        easing: Motion.ease;
+    }
 
-    // 空白区:点它收回,拖它翻页。压在最底,行本身不吃事件。
-    backdrop := TouchArea {
-        width: 100%;
-        height: 100%;
+    // 最远处还剩多少。翻看时抬高,整屏都要读得清。
+    property <float> rest: root.browsing ? 0.6 : 0.16;
+    animate rest { duration: Motion.medium; easing: Motion.ease; }
+    property <float> lit: root.current < 0 && !root.browsing ? 0.5 : 1;
+    animate lit { duration: Motion.lyric; easing: Motion.ease; }
+    property <float> shown: 0;
+    animate shown { duration: Motion.medium; easing: Motion.ease; }
+    init => { root.shown = 1; }
 
+    // 远处的模糊,以字号计:当前句与上下第一句清楚,第二、三句各重一档,再远一样。
+    // 三档是眼睛分得出的远近。手机上嫌贵就调这两个数,最多重几档也就是最多糊到多远。
+    property <float> haze-step: 0.038;
+    property <float> haze-most: 3;
+
+    // 上下两端在这么高的一段里淡到没有,不被栏的边切断。
+    property <length> fade: min(56px, root.height * 0.16);
+
+    clip: true;
+
+    function browse-to(at: length) {
+        root.browse-at = clamp(at, 0px, strip.height);
+        root.browsing = true;
+    }
+
+    touch := TouchArea {
+        property <length> held-at;
         moved => {
-            // 过了阈值才算拖。手指落下与抬起之间总有一两像素的抖,把那也当拖
-            // 的话每一次点都成了拖,收回这页的唯一手势就没了。
-            if (Math.abs(self.mouse-y - self.pressed-y) > root.drag-threshold) {
-                if (!root.dragging) {
-                    root.dragging = true;
-                    root.drag-origin = root.browse;
-                }
-                // 手指往上,窗口往后面的行走 —— 与拖动一张纸的方向一致。
-                root.browse = root.drag-origin
-                    - Math.round((self.mouse-y - self.pressed-y) / root.line-step);
+            // 过了阈值才算拖:手指落下与抬起之间总有一两像素的抖,那仍是点。与 slint 自己的拖动判定同值。
+            if (!root.dragging && Math.abs(self.mouse-y - self.pressed-y) > 8px) {
+                self.held-at = root.centre + (self.mouse-y - self.pressed-y);
+                root.dragging = true;
+            }
+            if (root.dragging) {
+                root.browse-to(self.held-at - (self.mouse-y - self.pressed-y));
             }
         }
         pointer-event(event) => {
-            if (event.kind == PointerEventKind.up) {
-                if (!root.dragging) {
-                    root.dismiss();
-                }
+            if (event.kind == PointerEventKind.up && !root.dragging) {
+                root.tapped();
+            }
+            if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
                 root.dragging = false;
             }
+        }
+        scroll-event(event) => {
+            root.browse-to((root.browsing ? root.browse-at : root.anchor) - event.delta-y);
+            back.restart();
+            return accept;
         }
     }
 
     // 松手三秒后回到跟随。拖动中不计时,否则会在半途把人拽回当前行。
-    Timer {
+    back := Timer {
         interval: 3s;
-        running: root.browse != 0 && !root.dragging;
-        triggered => { root.browse = 0; }
+        running: root.browsing && !root.dragging;
+        triggered => { root.browsing = false; }
     }
 
-    VerticalLayout {
-        spacing: 0px;
-        if root.has-translation: HorizontalLayout {
-            padding: Space.lg;
-            alignment: end;
-            // 翻译开关。只在真有译文时出现 —— 一个永远切不出东西的开关比没有更糟。
-            translation-toggle := Rectangle {
-                width: 64px;
-                height: 44px;
-                border-radius: Radius.pill;
-                background: root.translation-on
-                    ? Theme.accent.with-alpha(0.22)
-                    : Theme.press;
-                border-width: 1px;
-                border-color: Theme.immersive-line;
+    strip := VerticalLayout {
+        x: 0px;
+        y: root.focus-y - root.centre;
+        width: 100%;
+        height: self.preferred-height;
+        spacing: root.gap;
 
-                accessible-role: button;
-                accessible-label: "翻译";
-                accessible-checkable: true;
-                accessible-checked: root.translation-on;
-                accessible-action-default => { root.translation-on = !root.translation-on; }
+        for row[index] in root.rows: line := Rectangle {
+            height: body.preferred-height;
 
-                Text {
-                    text: "翻译";
-                    font-size: TextSize.small;
-                    color: root.translation-on
-                        ? Theme.accent-text
-                        : Theme.immersive-dim;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
+            property <bool> focused: index == max(root.current, 0);
+            property <length> middle: self.y + self.height / 2;
+            // 离那条线几行远,0 就在线上。
+            property <float> away: Math.abs(line.middle - root.centre) / root.pitch;
+            property <float> near: Math.pow(0.5, line.away);
+            // 碰到栏的上下沿时正好淡尽。当前句除外:它再长也得读得到。
+            property <float> edge: line.focused ? 1 : clamp(
+                min(self.y + strip.y, root.height - strip.y - self.y - self.height) / root.fade, 0, 1);
+            property <float> ink: (root.rest + (1 - root.rest) * line.near)
+                * line.edge * root.lit * root.shown * root.presence;
+            property <float> zoom: 0.88 + 0.12 * line.near * line.near;
+            // 糊几档。跟随时按隔着几句算,一句里不会一半清一半糊;翻看时按离那条线多远算,近处放宽。
+            property <float> haze: clamp(root.browsing ? line.away - 2
+                : Math.abs(index - max(root.current, 0)) - 1, 0, root.haze-most);
+            animate haze {
+                duration: root.dragging ? 0ms : root.browsing ? Motion.fast : Motion.lyric;
+                easing: Motion.ease;
+            }
 
-                TouchArea {
-                    clicked => { root.translation-on = !root.translation-on; }
+            function report() {
+                if (line.focused) {
+                    root.anchor = line.middle;
                 }
             }
-        }
-        Rectangle {
-            vertical-stretch: 1;
-            VerticalLayout {
-                alignment: center;
-                spacing: Space.xs;
+            changed focused => { line.report(); }
+            changed middle => { line.report(); }
+            init => { line.report(); }
 
-                for row in root.rows: VerticalLayout {
-                    spacing: Space.xs;
-                    // 整行按距离淡出。焦点行满亮,三行开外只剩一层底噪。
-                    opacity: max(0.08, 1 - Math.abs(row.offset) * root.fade-step);
+            body := VerticalLayout {
+                width: 100%;
+                spacing: root.size * 0.2;
 
-                    line := OutlinedText {
-                        width: root.width - 48px;
-                        x: 24px;
-                        // 高度跟着字号走:定高才排得稳,而字号本身就是景深的一半。
-                        // 焦点行留两行的高度并折行,其余行单行截断 —— 定高配折行会让
-                        // 长句溢出自己的框、压到邻居身上(小米13 真机实拍),而手机宽度上
-                        // 一句日文歌词经常就是两行。
-                        height: row.offset == 0
-                            // 两行 26px 的字要约 70px:给 66px 的话第二行会被 elide 掉,
-                            // 看起来就像折行没生效(小米13 真机实拍,日文没有空格,
-                            // 折行只能发生在词内部)。
-                            ? root.focus-size * 3
-                            : root.focus-size + 10px
-                                - Math.abs(row.offset) * root.size-step;
-                        text: row.text;
-                        text-color: Theme.immersive-text;
-                        font-size: root.focus-size
-                            - Math.abs(row.offset) * root.size-step;
-                        outline: row.offset == 0 ? 2px : 1px;
-                        wrap: row.offset == 0 ? word-wrap : no-wrap;
-                    }
-
-                    if root.translation-on && row.translation != "":
-                    translation := OutlinedText {
-                        width: root.width - 48px;
-                        x: 24px;
-                        height: 20px;
-                        text: row.translation;
-                        text-color: Theme.immersive-dim;
-                        font-size: TextSize.small;
-                        vertical-alignment: top;
-                        wrap: word-wrap;
-                    }
+                // 透明度挂在每个字块上而不是整行上:整行要另开一张离屏图,一屏十来行就是十来张。
+                words := Text {
+                    text: row.text;
+                    color: Theme.immersive-text;
+                    opacity: line.ink;
+                    font-size: root.size;
+                    font-weight: Weight.bold;
+                    wrap: word-wrap;
+                    overflow: elide;
+                    // 平台会把整段词压成「一行」(见过 198 个字的),到六行为止。
+                    min-height: 0px;
+                    max-height: root.size * 9;
+                    transform-scale: line.zoom;
+                    transform-origin: { x: 0px, y: line.height / 2 - self.y };
+                }
+                if root.translation-on && row.translation != "": translation := Text {
+                    text: row.translation;
+                    color: Theme.immersive-text;
+                    opacity: line.ink * 0.72;
+                    font-size: root.size * 0.58;
+                    font-weight: Weight.semibold;
+                    wrap: word-wrap;
+                    transform-scale: line.zoom;
+                    transform-origin: { x: 0px, y: line.height / 2 - self.y };
                 }
             }
 
+            // 盖在这一行上的一层模糊,原文、译文、折行一起糊。往行距里各探一半:糊开的边不被切断,
+            // 又碰不到邻行。看不见的行不盖,屏上一次只有几块。
+            if Glass.available && root.plain-behind && line.haze > 0 && line.ink > 0: veil := Rectangle {
+                y: -root.gap / 2;
+                width: 100%;
+                height: line.height + root.gap;
+                backdrop-blur: line.haze * root.haze-step * root.size;
+            }
         }
     }
 }

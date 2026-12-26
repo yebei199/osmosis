@@ -43,7 +43,7 @@ pub(crate) use transition::TrackTransition;
 /// 点云自己在世界里的位置。
 ///
 /// 相机在 z = 8(见 `camera::BASE_CAMERA_POS`),点云往镜头前挪这一截才有现在的取景大小。
-/// 宽版式偏左、紧凑版式偏上不在这里做,在相机的移轴镜头里做(见 `camera::lens`):
+/// 摆到窗口的哪儿不在这里做,在相机的移轴镜头里做(见 `camera::lens`):
 /// 挪世界里的位置会让点云被斜着看,移轴则与从前「整张图平移」逐像素相同。
 ///
 /// 这个数原先叫 `CARD_ANCHOR`,一个常量同时当「点云放哪」与「深度卡片挂哪」用;
@@ -181,6 +181,67 @@ impl Default for CloudParams {
             // 视口正好框住封面:外圈没有可淡的距离,首帧之前用不上。
             bounds: Vec4::new(0.0, 0.0, 1.0, 1.0),
         }
+    }
+}
+
+/// 点云一帧要换进材质的东西。
+pub(crate) struct CloudFrame {
+    /// 播放页时钟,秒。
+    pub time: f32,
+    pub levels: Levels,
+    /// 换歌过渡的两条曲线,见 [`TrackTransition`]。
+    pub color_mix: f32,
+    pub burst: f32,
+    /// 视口的物理像素尺寸,与主轴落在它的哪儿(归一到 0..1,左上原点)。
+    pub viewport: (u32, u32),
+    pub axis: Vec2,
+}
+
+impl CloudParams {
+    /// 换成这一帧的值。其余字段是建好就不变的常量,或由换封面那一侧写。
+    fn follow(&mut self, frame: &CloudFrame) {
+        let (width, height) = frame.viewport;
+        self.time = frame.time;
+        self.bass = frame.levels.bass;
+        self.mid = frame.levels.mid;
+        self.treble = frame.levels.treble;
+        self.color_mix = frame.color_mix;
+        self.burst = frame.burst;
+        // 物体类预设在竖屏会左右出画,按长宽比再收一档。
+        self.object_scale = object_scale(width, height);
+        // 外圈往视口边淡下去,淡到哪儿由视口在封面 uv 里的四边定;0 尺寸那一帧沿用上次的。
+        if let Some(window) =
+            Framing::of_viewport(width, height, frame.axis)
+        {
+            self.bounds = window.cover_uv();
+        }
+    }
+}
+
+/// 把这一帧写进点云的材质。
+pub(crate) fn write_frame(
+    world: &mut World,
+    material: &Handle<CloudMaterial>,
+    frame: &CloudFrame,
+) {
+    let mut materials =
+        world.resource_mut::<Assets<CloudMaterial>>();
+    if let Some(mut material) = materials.get_mut(material)
+    {
+        material.params.follow(frame);
+    }
+}
+
+/// 把点云实体转到 `rotation`,位置不动。
+pub(crate) fn turn(
+    world: &mut World,
+    cloud: Entity,
+    rotation: Quat,
+) {
+    if let Some(mut transform) =
+        world.get_mut::<Transform>(cloud)
+    {
+        transform.rotation = rotation;
     }
 }
 

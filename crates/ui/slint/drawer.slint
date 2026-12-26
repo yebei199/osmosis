@@ -6,7 +6,8 @@
 // **状态由填充底色表达,不由图标明暗表达** —— 开着的磁贴是强调色的淡底加一圈线,
 // 开关与分段各有各的填充;三态直接写字,不让人辨认图标里那个小小的 1。
 
-import { Theme, Type, Radius, Motion, Space, TextSize, Elevation, Weight } from "theme.slint";
+import { Theme, Type, Radius, Motion, Space, TextSize, Elevation, Weight, Inks, GlassTone } from "theme.slint";
+import { GlassPane } from "glass.slint";
 import { DeviceRow } from "types.slint";
 import { OutputStrip } from "controls.slint";
 import { VolumeControl } from "progress.slint";
@@ -49,16 +50,17 @@ export component DrawerRow inherits Rectangle {
     // 一个复选框的话,用户会以为按下去会留在按下的状态。
     in property <bool> checkable: true;
     in property <bool> tile: false;
+    in property <Inks> inks;
     in property <bool> enabled: true;
 
     callback clicked();
 
     border-radius: root.tile ? Radius.md : 0px;
     background: root.tile
-        ? (root.checked ? Theme.playing.accent-wash : touch.has-hover ? Theme.press : Theme.hover)
+        ? (root.checked ? root.inks.accent-wash : touch.has-hover ? root.inks.press : root.inks.hover)
         : transparent;
     border-width: root.tile && root.checked ? 1px : 0px;
-    border-color: Theme.playing.accent-line;
+    border-color: root.inks.accent-line;
     opacity: root.enabled ? 1.0 : 0.4;
     animate background { duration: Motion.fast; easing: Motion.ease; }
 
@@ -70,14 +72,15 @@ export component DrawerRow inherits Rectangle {
             Icon {
                 size: 22px;
                 source: root.icon;
-                colorize: root.checked ? Theme.playing.accent-ink : Theme.text;
+                colorize: root.checked ? root.inks.accent-ink : root.inks.text;
                 transform-scale: touch.pressed ? 0.88 : 1.0;
                 animate transform-scale { duration: Motion.press; easing: Motion.press-ease; }
             }
         }
         Text {
             text: root.title;
-            color: root.checked ? Theme.playing.accent-ink : Theme.text-dim;
+            // 强调色只给图标:淡底叠在玻璃上,同色的小字不够清楚。
+            color: root.checked ? root.inks.text : root.inks.dim;
             font-size: Shell.compact ? TextSize.micro : TextSize.caption;
             horizontal-alignment: center;
             overflow: elide;
@@ -92,7 +95,7 @@ export component DrawerRow inherits Rectangle {
             Text {
                 width: 64px;
                 text: root.title;
-                color: Theme.text;
+                color: root.inks.text;
                 font-size: TextSize.body;
             }
         }
@@ -101,7 +104,7 @@ export component DrawerRow inherits Rectangle {
             horizontal-stretch: 1;
             state-text := Text {
                 text: root.state;
-                color: Theme.text-faint;
+                color: root.inks.dim;
                 font-size: TextSize.small;
                 overflow: elide;
             }
@@ -122,12 +125,15 @@ export component DrawerRow inherits Rectangle {
 
 // 设置行之间的那道细线。
 component RowLine inherits Rectangle {
+    in property <Inks> inks;
     height: 1px;
-    background: Theme.line;
+    background: root.inks.line;
 }
 
 // 抽屉本体。
 export component Drawer inherits Rectangle {
+    // 与底下那根条同一块材料;里面的零件都用这块玻璃上的颜色。
+    in property <GlassTone> glass;
     // 随机与循环、音量:条上摆得下时归条,这里就不再摆一份。
     in property <bool> modes-shown: true;
     in property <bool> volume-shown: true;
@@ -166,21 +172,21 @@ export component Drawer inherits Rectangle {
     callback volume-changed(float);
     callback set-output(string);
 
-    border-radius: Shell.compact ? Radius.drawer-compact : Radius.xl;
-    background: Theme.raised;
-    border-width: Theme.dark ? 0px : 1px;
-    border-color: Theme.line;
-    inner-shadow-offset-y: Theme.dark ? 1px : 0px;
-    inner-shadow-color: Theme.edge;
-    drop-shadow-offset-y: Elevation.overlay-y;
-    drop-shadow-blur: Elevation.overlay-blur;
-    drop-shadow-spread: Elevation.overlay-spread;
-    drop-shadow-color: Elevation.overlay-color;
-
     // 输出那一行一直在。
     out property <length> full-h: DrawerMetrics.height-of(
         1 + (root.modes-shown ? 2 : 0) + (root.volume-shown ? 1 : 0));
     height: root.full-h;
+
+    GlassPane {
+        width: 100%;
+        height: 100%;
+        tone: root.glass;
+        corner: Shell.compact ? Radius.drawer-compact : Radius.xl;
+        shadow-y: Elevation.overlay-y;
+        shadow-blur: Elevation.overlay-blur;
+        shadow-spread: Elevation.overlay-spread;
+        shadow-color: Elevation.overlay-color;
+    }
 
     // 吞掉卡上的空白点击,免得落到条外那层「点外面收起」上。
     TouchArea { }
@@ -196,6 +202,7 @@ export component Drawer inherits Rectangle {
             // 喜欢:正在放的这一首进不进红心。曲目行的红心是同一件事的另一个入口,
             // 两处读同一个集合,点哪边另一边都跟着变(ui/src/library/liked.rs)。
             DrawerRow {
+                inks: root.glass.inks;
                 tile: true;
                 horizontal-stretch: 1;
                 icon: root.liked ? Icons.heart-fill : Icons.heart;
@@ -208,6 +215,7 @@ export component Drawer inherits Rectangle {
             // 三态赞踩(#157)。元素 id 保留 `feedback-up`/`feedback-down`(#157 F-004),
             // e2e 脚本按这两个 id 找。
             feedback-up := DrawerRow {
+                inks: root.glass.inks;
                 tile: true;
                 horizontal-stretch: 1;
                 icon: root.feedback == 1 ? Icons.thumbs-up-fill : Icons.thumbs-up;
@@ -220,6 +228,7 @@ export component Drawer inherits Rectangle {
             // 特别喜欢(ADR 0042):赞的上一档,同一套点法 —— 再点取消,点赞就降回赞。
             // 一排六块,手机上一块约 47px,四个字(11px)刚好放得下。
             feedback-love := DrawerRow {
+                inks: root.glass.inks;
                 tile: true;
                 horizontal-stretch: 1;
                 icon: root.feedback == 2 ? Icons.star-fill : Icons.star;
@@ -230,6 +239,7 @@ export component Drawer inherits Rectangle {
                 clicked => { root.feedback-toggled(2); }
             }
             feedback-down := DrawerRow {
+                inks: root.glass.inks;
                 tile: true;
                 horizontal-stretch: 1;
                 icon: Icons.thumbs-down;
@@ -242,6 +252,7 @@ export component Drawer inherits Rectangle {
             // 下载:把正在放的这一首存到本机(统一 mp3)。曲目行的「更多」菜单是同一件事
             // 的另一个入口,两处都在,播放页因此没有独占的操作。
             DrawerRow {
+                inks: root.glass.inks;
                 tile: true;
                 horizontal-stretch: 1;
                 icon: Icons.download-simple;
@@ -253,6 +264,7 @@ export component Drawer inherits Rectangle {
             }
             // 从这首开电台(#159):以正在放的这首为种子开心动模式,队列换成它推的歌。
             DrawerRow {
+                inks: root.glass.inks;
                 tile: true;
                 horizontal-stretch: 1;
                 icon: Icons.radio;
@@ -272,6 +284,7 @@ export component Drawer inherits Rectangle {
             height: DrawerMetrics.row-h;
             padding-right: Space.xs;
             DrawerRow {
+                inks: root.glass.inks;
                 horizontal-stretch: 1;
                 title: "随机";
                 state: root.shuffle-on ? "开着:随机顺序放" : "关着:按列表顺序放";
@@ -282,19 +295,21 @@ export component Drawer inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 Switch {
+                    inks: root.glass.inks;
                     on: root.shuffle-on;
                     label: "随机开关";
                     toggled => { root.shuffle-toggled(); }
                 }
             }
         }
-        if root.modes-shown: RowLine { }
+        if root.modes-shown: RowLine { inks: root.glass.inks; }
 
         // 循环:名字那一块点一下换到下一态,右边三格直接拨到某一态。
         if root.modes-shown: HorizontalLayout {
             height: DrawerMetrics.row-h - 1px;
             padding-right: Space.xs;
             DrawerRow {
+                inks: root.glass.inks;
                 horizontal-stretch: 1;
                 title: "循环";
                 state: "";
@@ -306,6 +321,7 @@ export component Drawer inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 Segmented {
+                    inks: root.glass.inks;
                     items: [
                         { label: "关" },
                         { label: "列表", icon: Icons.repeat },
@@ -316,7 +332,7 @@ export component Drawer inherits Rectangle {
                 }
             }
         }
-        if root.modes-shown: RowLine { }
+        if root.modes-shown: RowLine { inks: root.glass.inks; }
 
         // 音量:抽屉里有地方,滑块常驻,不必再点开一层。
         if root.volume-shown: HorizontalLayout {
@@ -329,11 +345,12 @@ export component Drawer inherits Rectangle {
                 Text {
                     width: 64px;
                     text: "音量";
-                    color: Theme.text;
+                    color: root.glass.inks.text;
                     font-size: TextSize.body;
                 }
             }
             VolumeControl {
+                inks: root.glass.inks;
                 horizontal-stretch: 1;
                 expanded: true;
                 fill: true;
@@ -341,7 +358,7 @@ export component Drawer inherits Rectangle {
                 changed(v) => { root.volume-changed(v); }
             }
         }
-        if root.volume-shown: RowLine { }
+        if root.volume-shown: RowLine { inks: root.glass.inks; }
 
         // 输出设备:点歌之前先选它。设备多了往左划。
         HorizontalLayout {
@@ -353,7 +370,7 @@ export component Drawer inherits Rectangle {
                 Text {
                     width: Shell.compact ? 40px : 64px;
                     text: "输出";
-                    color: Theme.text;
+                    color: root.glass.inks.text;
                     font-size: TextSize.body;
                 }
             }
@@ -365,7 +382,8 @@ export component Drawer inherits Rectangle {
                     VerticalLayout {
                         alignment: center;
                         OutputStrip {
-                            caption: false;
+                            inks: root.glass.inks;
+                            wrap: FlexboxLayoutWrap.no-wrap;
                             devices: root.devices;
                             current: root.output-current;
                             set-output(id) => { root.set-output(id); }

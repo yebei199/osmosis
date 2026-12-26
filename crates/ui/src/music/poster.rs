@@ -1,23 +1,25 @@
-//! 当前页的海报:展示谁的封面、由它定的颜色,以及算得出来的几个数(docs/adr/0044)。
+//! 当前页的海报:网点印什么、叠谁的封面、由此定的颜色,以及算得出来的几个数(docs/adr/0044)。
 //!
 //! 颜色跟着**这一页展示的内容**走,与正在放什么无关;筛选、分组也不改它 ——
-//! 看的永远是筛选之前的整批。
+//! 看的永远是筛选之前的整批。不讲某张封面的页印标志,颜色也由标志定;
+//! 该叠封面、这一批里却一张都没有的,也印那一页的标志。
+
+mod facts;
 
 use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 
 use super::*;
-use crate::imagery::artwork::Artwork;
+use crate::imagery::artwork::{Artwork, Owner};
 use crate::imagery::cover::{
     PosterCover, decode_poster_off_thread,
 };
+use crate::imagery::figure::{Figure, Mark};
 use crate::imagery::halftone::Halftone;
 use crate::library::playlist::Source;
-use crate::{
-    Library, Poster, PosterFavourite, PosterStat, Shell,
-    Theme, ToneSet,
-};
+use crate::{Library, Poster, Shell, Theme, ToneSet};
+use facts::Facts;
 
 /// 记住最近几张。512 见方的一张约 1MB,一页叠三张,十二张够在几个歌单之间来回翻。
 const REMEMBERED: usize = 12;
@@ -32,14 +34,30 @@ struct Print {
     halftone: Option<Halftone>,
 }
 
+/// 网点印的是什么。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Imprint {
+    /// 叠在最前面的那张封面。它还没到时,先用这一页标志的颜色。
+    Cover(Option<Mark>),
+    /// 画出来的图形。那时右边不叠封面。
+    Drawn(Figure),
+}
+
+impl Default for Imprint {
+    fn default() -> Self {
+        Self::Cover(None)
+    }
+}
+
 #[derive(Default)]
 struct DeskState {
-    /// 当前页要的那几张,第一张定颜色、印网点。取回来的不在里面,就只进缓存、不上屏。
+    imprint: Imprint,
+    /// 当前页要的那几张,第一张定颜色。取回来的不在里面,就只进缓存、不上屏。
     wanted: Vec<String>,
     inflight: HashSet<String>,
     /// 最近用过的在后。
     prints: VecDeque<(String, Print)>,
-    /// 最前面那张封面的浓度从这里交给渲染循环。
+    /// 网点的浓度从这里交给渲染循环。
     ink: InkFeed,
 }
 
@@ -74,11 +92,30 @@ impl PosterDesk {
         self.0.borrow().ink.clone()
     }
 
-    /// 当前页要这几张。手上有的当场摆上,没有的先空着(界面退回兜底色),后台去取。
-    fn want(&self, ui: &MainWindow, urls: Vec<String>) {
-        let same = self.0.borrow().wanted == urls;
-        self.0.borrow_mut().wanted.clone_from(&urls);
+    /// 当前页印这个、要这几张封面。手上有的当场摆上,没有的先空着(界面退回兜底色),后台去取。
+    fn hang(
+        &self,
+        ui: &MainWindow,
+        imprint: Imprint,
+        urls: Vec<String>,
+    ) {
+        let (reprint, same) = {
+            let mut state = self.0.borrow_mut();
+            let reprint = state.imprint != imprint;
+            let same = !reprint && state.wanted == urls;
+            state.imprint = imprint;
+            state.wanted.clone_from(&urls);
+            (reprint, same)
+        };
+        ui.global::<Poster>().set_sleeved(matches!(
+            imprint,
+            Imprint::Cover(_)
+        ));
         let ink = self.ink();
+        // 图形不随封面变:换了一批歌只换颜色,不重印
+        if reprint && let Imprint::Drawn(figure) = imprint {
+            print(ui, &ink, Some(&figure.halftone()));
+        }
         let mut missing = Vec::new();
         for slot in 0..STACKED {
             let url = urls.get(slot);
@@ -87,7 +124,13 @@ impl PosterDesk {
             });
             // 还是这几张就不重摆:网点重印一遍要几毫秒,而列表每动一下都会来这里
             if !same {
-                lay(ui, &ink, slot, print.as_ref());
+                lay(
+                    ui,
+                    &ink,
+                    imprint,
+                    slot,
+                    print.as_ref(),
+                );
             }
             if let (Some(url), None) = (url, print) {
                 missing.push(url.clone());
@@ -129,10 +172,12 @@ impl PosterDesk {
         url: String,
         cover: Option<PosterCover>,
     ) {
-        let slot = {
+        let (imprint, slot) = {
             let mut state = self.0.borrow_mut();
             state.inflight.remove(&url);
-            state.wanted.iter().position(|w| *w == url)
+            let slot =
+                state.wanted.iter().position(|w| *w == url);
+            (state.imprint, slot)
         };
         let Some(cover) = cover else { return };
         let print = Print {
@@ -141,84 +186,268 @@ impl PosterDesk {
             halftone: cover.halftone,
         };
         if let Some(slot) = slot {
-            lay(ui, &self.ink(), slot, Some(&print));
+            lay(
+                ui,
+                &self.ink(),
+                imprint,
+                slot,
+                Some(&print),
+            );
         }
         self.0.borrow_mut().remember(url, print);
     }
 }
 
-/// 摆上第几张。第一张连同页面色与网点一起换:属性那几样 Slint 自己会重绘,
-/// 浓度不经属性,由 [`InkFeed`] 叫醒渲染循环。
+/// 摆上第几张。第一张连同页面色一起换;印的就是它的话,网点也跟着换。
 fn lay(
     ui: &MainWindow,
     ink: &InkFeed,
+    imprint: Imprint,
     slot: usize,
-    print: Option<&Print>,
+    picture: Option<&Print>,
 ) {
     let poster = ui.global::<Poster>();
-    let cover = print
-        .map(|print| print.cover.clone())
+    let cover = picture
+        .map(|picture| picture.cover.clone())
         .unwrap_or_default();
     match slot {
         0 => {
-            let halftone = print
-                .and_then(|print| print.halftone.as_ref());
-            poster.set_cover(cover);
-            poster.set_halftone(
-                halftone
-                    .map(|halftone| {
-                        slint::Image::from_rgba8(
-                            halftone.print(),
-                        )
+            let of_cover =
+                |picture: &Print| picture.tones.clone();
+            let tones = match imprint {
+                Imprint::Cover(mark) => {
+                    poster.set_cover(cover);
+                    print(
+                        ui,
+                        ink,
+                        picture.and_then(|picture| {
+                            picture.halftone.as_ref()
+                        }),
+                    );
+                    // 灰封面到了也没有颜色,那是它自己的样子,不拿标志的顶替
+                    picture.map_or_else(
+                        || mark.map(Mark::tones),
+                        of_cover,
+                    )
+                }
+                Imprint::Drawn(figure) => {
+                    poster
+                        .set_cover(slint::Image::default());
+                    figure.tones().or_else(|| {
+                        picture.and_then(of_cover)
                     })
-                    .unwrap_or_default(),
-            );
-            ink.replace(
-                ui,
-                halftone
-                    .map(Halftone::ink)
-                    .unwrap_or_default(),
-            );
-            ui.global::<Theme>().set_page_tones(
-                print
-                    .and_then(|print| print.tones.clone())
-                    .unwrap_or_default(),
-            );
+                }
+            };
+            ui.global::<Theme>()
+                .set_page_tones(tones.unwrap_or_default());
         }
         1 => poster.set_second(cover),
         _ => poster.set_third(cover),
     }
 }
 
-/// 把当前页的海报推到界面上。换了一批歌、换了目的地之后都来这里,重复调用无妨。
-pub(super) fn publish(ui: &MainWindow, deck: &Deck) {
+/// 换一版网点:静止的蒙版经属性,Slint 自己会重绘;浓度不经属性,由 [`InkFeed`]
+/// 叫醒渲染循环。
+fn print(
+    ui: &MainWindow,
+    ink: &InkFeed,
+    halftone: Option<&Halftone>,
+) {
+    ui.global::<Poster>().set_halftone(
+        halftone
+            .map(|halftone| {
+                slint::Image::from_rgba8(halftone.print())
+            })
+            .unwrap_or_default(),
+    );
+    ink.replace(
+        ui,
+        halftone.map(Halftone::ink).unwrap_or_default(),
+    );
+}
+
+/// 一页的海报由什么组成。
+#[derive(Default)]
+struct Bill {
+    imprint: Imprint,
+    covers: Vec<String>,
+    facts: Facts,
+}
+
+impl Bill {
+    fn of(
+        ui: &MainWindow,
+        deck: &Deck,
+        today: chrono::NaiveDate,
+    ) -> Self {
+        if detail_open(ui) {
+            return Self::of_tracks(
+                ui,
+                deck,
+                Mark::Playlists,
+            );
+        }
+        let section = Section::from_index(
+            ui.global::<Shell>().get_destination(),
+        );
+        match section {
+            Section::Playlists => Self::sleeved(
+                Mark::Playlists,
+                deck.shelf.front_covers(STACKED),
+                Facts::of_shelf(deck.shelf.count()),
+            ),
+            Section::Liked => {
+                Self::of_tracks(ui, deck, Mark::Liked)
+            }
+            Section::Recent => {
+                Self::of_tracks(ui, deck, Mark::Recent)
+            }
+            Section::Radio => {
+                Self::of_tracks(ui, deck, Mark::Radio)
+            }
+            Section::Downloads => Self {
+                facts: Facts::of_stats(
+                    ui.global::<crate::Downloads>()
+                        .get_totals()
+                        .iter()
+                        .collect(),
+                ),
+                ..Self::marked(Mark::Downloads)
+            },
+            Section::Profile => Self::marked(Mark::Profile),
+            Section::Settings => {
+                Self::marked(Mark::Settings)
+            }
+            Section::Blocked => Self::marked(Mark::Blocked),
+            // 日期是主角,不叠封面:只要今天第一首有封面的歌来定颜色
+            Section::Daily => {
+                use chrono::Datelike as _;
+                let (mut covers, facts) =
+                    batch(ui, deck).unwrap_or_default();
+                covers.truncate(1);
+                Self {
+                    imprint: Imprint::Drawn(Figure::Date {
+                        month: today.month(),
+                        day: today.day(),
+                    }),
+                    covers,
+                    facts,
+                }
+            }
+            // 页头是搜索框,没有海报
+            Section::Search => Self::default(),
+        }
+    }
+
+    /// 叠封面的页。一张封面都没有就不摆空方块,印这一页的标志。
+    fn sleeved(
+        mark: Mark,
+        covers: Vec<String>,
+        facts: Facts,
+    ) -> Self {
+        let imprint = if covers.is_empty() {
+            Imprint::Drawn(Figure::Mark(mark))
+        } else {
+            Imprint::Cover(Some(mark))
+        };
+        Self {
+            imprint,
+            covers,
+            facts,
+        }
+    }
+
+    fn marked(mark: Mark) -> Self {
+        Self {
+            imprint: Imprint::Drawn(Figure::Mark(mark)),
+            ..Self::default()
+        }
+    }
+
+    /// 屏幕上这一批歌。
+    fn of_tracks(
+        ui: &MainWindow,
+        deck: &Deck,
+        mark: Mark,
+    ) -> Self {
+        let (covers, facts) =
+            batch(ui, deck).unwrap_or_default();
+        Self::sleeved(mark, covers, facts)
+    }
+}
+
+/// 屏幕上这一批歌的封面与数。这一页还没摆上自己那一批就没有。
+fn batch(
+    ui: &MainWindow,
+    deck: &Deck,
+) -> Option<(Vec<String>, Facts)> {
     let source = deck
         .views
         .current_source()
-        .filter(|source| on_screen(ui, source));
-    let (urls, facts) = {
-        let facets = deck.facets.borrow();
-        let tracks = facets.whole();
-        match &source {
-            Some(source) => (
-                cover_urls(source, tracks, &deck.artwork),
-                Facts::of(source, tracks),
-            ),
-            None => (Vec::new(), Facts::default()),
+        .filter(|source| on_screen(ui, source))?;
+    let facets = deck.facets.borrow();
+    let tracks = facets.whole();
+    let covers =
+        cover_urls(&source, tracks, deck.shelf.artwork());
+    Some((covers, Facts::of_tracks(&source, tracks)))
+}
+
+/// 把当前页的海报推到界面上。换了一批歌、换了目的地之后都来这里,重复调用无妨。
+pub(super) fn publish(ui: &MainWindow, deck: &Deck) {
+    let today = daily_day(chrono::Utc::now());
+    ui.global::<Poster>().set_day(day_text(today).into());
+    let bill = Bill::of(ui, deck, today);
+    bill.facts.push(ui);
+    deck.poster.hang(ui, bill.imprint, bill.covers);
+}
+
+/// 每日推荐的标题:「12 月 26 日 星期六」。与印在旁边的日期是同一个推荐日。
+fn day_text(day: chrono::NaiveDate) -> String {
+    use chrono::Datelike as _;
+    const WEEK: [&str; 7] =
+        ["一", "二", "三", "四", "五", "六", "日"];
+    format!(
+        "{} 月 {} 日 星期{}",
+        day.month(),
+        day.day(),
+        WEEK[day.weekday().num_days_from_monday() as usize]
+    )
+}
+
+/// 歌单架、已下载目录变了,海报跟着变;每日推荐页上那张电台入口卡不变,这里印好一次。
+pub(super) fn bind(ui: &MainWindow, deck: &Deck) {
+    let radio = Figure::Mark(Mark::Radio);
+    let poster = ui.global::<Poster>();
+    poster.set_radio_tones(Mark::Radio.tones());
+    poster.set_radio_print(slint::Image::from_rgba8(
+        radio.halftone().print(),
+    ));
+
+    let republish = || {
+        let deck = deck.clone();
+        let weak = ui.as_weak();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                publish(&ui, &deck);
+            }
         }
     };
-    facts.push(ui);
-    deck.poster.want(ui, urls);
+    ui.global::<Library>()
+        .on_playlists_changed(republish());
+    ui.global::<crate::Downloads>()
+        .on_totals_changed(republish());
+}
+
+fn detail_open(ui: &MainWindow) -> bool {
+    !ui.global::<Library>()
+        .get_open_playlist_name()
+        .is_empty()
 }
 
 /// 屏幕上这一页摆的是不是这个视图。设置、下载这类页不摆曲目,而「当前视图」
 /// 还停在离开的那一个上。
 fn on_screen(ui: &MainWindow, source: &ViewSource) -> bool {
-    let detail = !ui
-        .global::<Library>()
-        .get_open_playlist_name()
-        .is_empty();
-    if detail {
+    if detail_open(ui) {
         return matches!(
             source,
             ViewSource::Playlist(..)
@@ -253,7 +482,10 @@ fn cover_urls(
     let own = match source {
         // 本地歌单与平台歌单的 id 会撞,而只有平台歌单有自己的封面
         ViewSource::Playlist(Source::Platform, id) => {
-            artwork.url(id)
+            artwork.url(&Owner {
+                source: Source::Platform.to_index(),
+                id: id.clone(),
+            })
         }
         _ => None,
     };
@@ -273,230 +505,14 @@ fn cover_urls(
     urls
 }
 
-/// 海报上写的数。只有整批都在手上的页才有:最近播放、搜索只取回一段,
-/// 不冒充总数。
-#[derive(Default)]
-struct Facts {
-    stats: Vec<PosterStat>,
-    favourite: PosterFavourite,
-}
-
-impl Facts {
-    fn of(
-        source: &ViewSource,
-        tracks: &[TrackDto],
-    ) -> Self {
-        if !matches!(source, ViewSource::Playlist(..))
-            || tracks.is_empty()
-        {
-            return Self::default();
-        }
-        Self {
-            stats: stats_of(tracks),
-            favourite: favourite_of(tracks),
-        }
-    }
-
-    fn push(self, ui: &MainWindow) {
-        let poster = ui.global::<Poster>();
-        poster.set_stats(ModelRc::new(VecModel::from(
-            self.stats,
-        )));
-        poster.set_favourite(self.favourite);
-    }
-}
-
-/// 听得最多的那首,并列取靠前的。一首都没听过就是空的。
-fn favourite_of(tracks: &[TrackDto]) -> PosterFavourite {
-    let most = tracks
-        .iter()
-        .filter(|track| track.facets.play_count > 0)
-        .reduce(|best, next| {
-            if next.facets.play_count
-                > best.facets.play_count
-            {
-                next
-            } else {
-                best
-            }
-        });
-    most.map_or_else(PosterFavourite::default, |track| {
-        PosterFavourite {
-            title: track.title.clone().into(),
-            artists: rules::join_artists(&track.artists)
-                .into(),
-            plays: format!(
-                "{} 次",
-                grouped(track.facets.play_count.into())
-            )
-            .into(),
-        }
-    })
-}
-
-fn stats_of(tracks: &[TrackDto]) -> Vec<PosterStat> {
-    let total_ms: u64 = tracks
-        .iter()
-        .filter_map(|track| {
-            u64::try_from(track.duration_ms).ok()
-        })
-        .sum();
-    let count = PosterStat {
-        value: grouped(tracks.len() as u64).into(),
-        unit: "首".into(),
-    };
-    std::iter::once(count)
-        .chain(duration_stat(total_ms))
-        .collect()
-}
-
-/// 总时长。一首的时长都不知道就没有这一项。
-fn duration_stat(total_ms: u64) -> Option<PosterStat> {
-    const MINUTE: u64 = 60_000;
-    const HOUR: u64 = 60 * MINUTE;
-
-    if total_ms == 0 {
-        return None;
-    }
-    let (value, unit) = if total_ms < HOUR {
-        // 向下取整:差几秒满一小时的不写成「60 分钟」
-        ((total_ms / MINUTE).max(1).to_string(), "分钟")
-    } else {
-        let tenths = (total_ms * 10 + HOUR / 2) / HOUR;
-        let hours = if tenths < 1000 {
-            format!("{}.{}", tenths / 10, tenths % 10)
-        } else {
-            grouped((total_ms + HOUR / 2) / HOUR)
-        };
-        (hours, "小时")
-    };
-    Some(PosterStat {
-        value: value.into(),
-        unit: unit.into(),
-    })
-}
-
-/// 千分位:`1019` → `1,019`。
-fn grouped(number: u64) -> String {
-    if number < 1000 {
-        return number.to_string();
-    }
-    format!(
-        "{},{:03}",
-        grouped(number / 1000),
-        number % 1000
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use similar_asserts::assert_eq;
 
+    use app_core::PlaylistDto;
+
     use super::super::fixtures::*;
     use super::*;
-
-    // ── 时长与总数的文案 ──
-
-    fn duration(ms: u64) -> Option<(String, String)> {
-        duration_stat(ms).map(|stat| {
-            (stat.value.to_string(), stat.unit.to_string())
-        })
-    }
-
-    #[test]
-    fn durations_read_as_minutes_then_hours() {
-        const MINUTE: u64 = 60_000;
-        const HOUR: u64 = 3_600_000;
-        let said = |value: &str, unit: &str| {
-            Some((value.to_owned(), unit.to_owned()))
-        };
-
-        assert_eq!(duration(0), None);
-        assert_eq!(duration(5_000), said("1", "分钟"));
-        assert_eq!(
-            duration(42 * MINUTE),
-            said("42", "分钟")
-        );
-        assert_eq!(duration(HOUR - 1), said("59", "分钟"));
-        assert_eq!(duration(HOUR), said("1.0", "小时"));
-        assert_eq!(
-            duration(14 * HOUR + 36 * MINUTE),
-            said("14.6", "小时")
-        );
-        assert_eq!(
-            duration(99 * HOUR + 54 * MINUTE),
-            said("99.9", "小时")
-        );
-        assert_eq!(
-            duration(100 * HOUR - 1),
-            said("100", "小时")
-        );
-        assert_eq!(
-            duration(1234 * HOUR + 29 * MINUTE),
-            said("1,234", "小时")
-        );
-    }
-
-    #[test]
-    fn counts_are_grouped_by_thousands() {
-        for (number, text) in [
-            (0, "0"),
-            (999, "999"),
-            (1_000, "1,000"),
-            (1_019, "1,019"),
-            (1_234_567, "1,234,567"),
-        ] {
-            assert_eq!(grouped(number), text);
-        }
-    }
-
-    /// 平台一首的时长都没给:只写总数,不写「0 分钟」。
-    #[test]
-    fn unknown_durations_leave_only_the_count() {
-        let unknown = TrackDto {
-            duration_ms: 0,
-            ..track()
-        };
-        let stats = stats_of(&[unknown.clone(), unknown]);
-        assert_eq!(stats.len(), 1);
-        assert_eq!(stats[0].value, "2");
-        assert_eq!(stats[0].unit, "首");
-    }
-
-    // ── 听得最多的那首 ──
-
-    fn heard(id: &str, plays: u32) -> TrackDto {
-        let mut track = track_with_id(id);
-        track.title = format!("歌{id}");
-        track.artists = vec!["甲".into(), "乙".into()];
-        track.facets.play_count = plays;
-        track
-    }
-
-    #[test]
-    fn a_never_played_list_has_no_favourite() {
-        assert_eq!(
-            favourite_of(&[heard("a", 0)]),
-            PosterFavourite::default()
-        );
-    }
-
-    #[test]
-    fn a_tie_goes_to_the_earlier_track() {
-        let tracks = [
-            heard("a", 2),
-            heard("b", 1234),
-            heard("c", 1234),
-        ];
-        assert_eq!(
-            favourite_of(&tracks),
-            PosterFavourite {
-                title: "歌b".into(),
-                artists: "甲 / 乙".into(),
-                plays: "1,234 次".into(),
-            }
-        );
-    }
 
     // ── 封面取谁、什么时候换 ──
 
@@ -525,6 +541,16 @@ mod tests {
 
     fn tinted(ui: &MainWindow) -> bool {
         ui.global::<Theme>().get_page_tones().tinted
+    }
+
+    /// 页面的颜色是不是这个标志的那套。
+    fn wears(ui: &MainWindow, mark: Mark) -> bool {
+        field(ui) == mark.tones().dark.field
+    }
+
+    /// 深色主题下海报底的颜色。
+    fn field(ui: &MainWindow) -> slint::Color {
+        ui.global::<Theme>().get_page_tones().dark.field
     }
 
     /// 切到某个目的地的视图,摆上这批歌。
@@ -561,7 +587,15 @@ mod tests {
         let (ui, _deck) = deck_window();
         let artwork = Artwork::default();
         crate::imagery::artwork::ensure(
-            &ui, &artwork, "3", "own",
+            &ui,
+            &artwork,
+            &Owner {
+                source: Source::Platform.to_index(),
+                id: "3".to_owned(),
+            },
+            crate::imagery::artwork::Cover::Own(
+                "own".to_owned(),
+            ),
         );
         let tracks =
             [track_with_id("a"), covered("b", "first")];
@@ -630,7 +664,7 @@ mod tests {
         let poster = ui.global::<Poster>();
         assert_eq!(poster.get_second().size().width, 5);
         assert_eq!(shown_width(&ui), 0);
-        assert!(!tinted(&ui));
+        assert!(wears(&ui, Mark::Liked));
 
         deck.poster.arrive(
             &ui,
@@ -639,6 +673,7 @@ mod tests {
         );
         assert_eq!(shown_width(&ui), 7);
         assert!(tinted(&ui));
+        assert!(!wears(&ui, Mark::Liked));
     }
 
     /// 网点的浓度只跟最前面那张走;离开这一页就交一份空的,旧点不留在新页上。
@@ -653,8 +688,9 @@ mod tests {
                 ..cover
             })
         };
-        deck.poster.want(
+        deck.poster.hang(
             &ui,
+            Imprint::Cover(None),
             vec!["front".to_owned(), "back".to_owned()],
         );
         assert_eq!(ink.take(), Some(Vec::new()));
@@ -675,7 +711,11 @@ mod tests {
         assert_eq!(handed.len(), 64 * 64);
         assert!(!ink.pending(), "同一份交出了两次");
 
-        deck.poster.want(&ui, Vec::new());
+        deck.poster.hang(
+            &ui,
+            Imprint::Cover(None),
+            Vec::new(),
+        );
         assert_eq!(ink.take(), Some(Vec::new()));
     }
 
@@ -704,7 +744,7 @@ mod tests {
             arrived(7),
         );
         assert_eq!(shown_width(&ui), 0);
-        assert!(!tinted(&ui));
+        assert!(wears(&ui, Mark::Recent));
 
         deck.poster.arrive(
             &ui,
@@ -712,7 +752,7 @@ mod tests {
             arrived(9),
         );
         assert_eq!(shown_width(&ui), 9);
-        assert!(tinted(&ui));
+        assert!(!wears(&ui, Mark::Recent));
 
         lay_out(
             &ui,
@@ -729,7 +769,11 @@ mod tests {
     #[test]
     fn a_failed_cover_can_be_asked_for_again() {
         let (ui, deck) = deck_window();
-        deck.poster.want(&ui, vec!["gone".to_owned()]);
+        deck.poster.hang(
+            &ui,
+            Imprint::Cover(None),
+            vec!["gone".to_owned()],
+        );
         assert!(
             deck.poster
                 .0
@@ -740,6 +784,94 @@ mod tests {
 
         deck.poster.arrive(&ui, "gone".to_owned(), None);
         assert!(deck.poster.0.borrow().inflight.is_empty());
+        assert!(!tinted(&ui));
+    }
+
+    /// 该叠封面的页一张封面都没有:不摆空方块,印这一页的标志、用标志的颜色;
+    /// 有了封面就换回去。
+    #[test]
+    fn a_page_without_covers_prints_its_own_mark() {
+        let (ui, deck) = deck_window();
+        let ink = deck.poster.ink();
+        let poster = ui.global::<Poster>();
+        for (destination, source, mark) in [
+            (4, ViewSource::Radio, Mark::Radio),
+            (3, ViewSource::Recent, Mark::Recent),
+            (6, liked(), Mark::Liked),
+        ] {
+            for bare in
+                [Vec::new(), vec![track_with_id("a")]]
+            {
+                lay_out(
+                    &ui,
+                    &deck,
+                    destination,
+                    source.clone(),
+                    bare,
+                );
+                assert!(!poster.get_sleeved(), "{mark:?}");
+                assert!(wears(&ui, mark), "{mark:?}");
+            }
+            assert_eq!(
+                ink.take(),
+                Some(Figure::Mark(mark).halftone().ink()),
+                "{mark:?}"
+            );
+
+            lay_out(
+                &ui,
+                &deck,
+                destination,
+                source,
+                vec![covered("b", "cover")],
+            );
+            assert!(poster.get_sleeved(), "{mark:?}");
+            assert_eq!(
+                ink.take(),
+                Some(Vec::new()),
+                "{mark:?} 的标志留在了封面底下"
+            );
+        }
+    }
+
+    /// 电台没有封面时与通向它的那张卡同一套颜色。
+    #[test]
+    fn a_bare_radio_matches_its_entry_card() {
+        let (ui, deck) = deck_window();
+        bind(&ui, &deck);
+        lay_out(
+            &ui,
+            &deck,
+            4,
+            ViewSource::Radio,
+            Vec::new(),
+        );
+        assert_eq!(
+            ui.global::<Theme>().get_page_tones(),
+            ui.global::<Poster>().get_radio_tones()
+        );
+    }
+
+    /// 灰封面到了还是灰的:退回兜底色,不拿标志的颜色顶替。
+    #[test]
+    fn a_grey_cover_does_not_borrow_the_marks_colour() {
+        let (ui, deck) = deck_window();
+        lay_out(
+            &ui,
+            &deck,
+            6,
+            liked(),
+            vec![covered("a", "grey")],
+        );
+        deck.poster.arrive(
+            &ui,
+            "grey".to_owned(),
+            arrived(7).map(|cover| PosterCover {
+                tones: None,
+                ..cover
+            }),
+        );
+        assert_eq!(shown_width(&ui), 7);
         assert!(!tinted(&ui));
     }
 
@@ -759,10 +891,12 @@ mod tests {
         assert!(state.recall("1").is_some());
     }
 
-    /// 去了不摆曲目的页,颜色与统计都收走;回来当场还在。
+    /// 去了印标志的页:颜色换成那一页的,封面与数都收走;回来当场还在。
     #[test]
-    fn a_page_without_tracks_has_no_poster() {
+    fn a_marked_page_brings_its_own_ink_and_colour() {
         let (ui, deck) = deck_window();
+        let ink = deck.poster.ink();
+        let poster = ui.global::<Poster>();
         lay_out(
             &ui,
             &deck,
@@ -775,52 +909,166 @@ mod tests {
             "cover".to_owned(),
             arrived(7),
         );
+        let liked_field = field(&ui);
+        let _ = ink.take();
 
-        ui.global::<Shell>().set_destination(8);
-        load_section(&ui.as_weak(), &deck, 8);
-        assert!(!tinted(&ui));
-        assert_eq!(shown_width(&ui), 0);
-        assert_eq!(
-            ui.global::<Poster>().get_stats().row_count(),
-            0
-        );
+        let mut seen = vec![liked_field];
+        for destination in [5, 7, 8, 9] {
+            ui.global::<Shell>()
+                .set_destination(destination);
+            load_section(&ui.as_weak(), &deck, destination);
+            assert!(tinted(&ui));
+            assert_eq!(shown_width(&ui), 0);
+            assert!(!poster.get_sleeved());
+            assert_eq!(poster.get_stats().row_count(), 0);
+            let printed = ink.take().expect("该换一版网点");
+            assert!(printed.contains(&255));
+            assert!(
+                poster.get_halftone().size().width > 0,
+                "没有显卡的端也要有一版"
+            );
+            assert!(
+                !seen.contains(&field(&ui)),
+                "{destination} 与别的页撞了颜色"
+            );
+            seen.push(field(&ui));
+        }
 
         ui.global::<Shell>().set_destination(6);
         publish(&ui, &deck);
-        assert!(tinted(&ui));
+        assert_eq!(shown_width(&ui), 7);
+        assert_eq!(field(&ui), liked_field);
+        assert_eq!(
+            ink.take(),
+            Some(Vec::new()),
+            "标志不留在有封面的页上"
+        );
     }
 
-    /// 总数与最爱只给整批都在手上的页。
+    /// 每日推荐印日期:颜色取第一首有封面的歌,封面本身不摆;换了一批歌不重印日期。
     #[test]
-    fn only_whole_lists_carry_numbers() {
+    fn daily_prints_the_date_in_the_colour_of_its_first_cover()
+     {
         let (ui, deck) = deck_window();
-        let poster = ui.global::<Poster>();
+        let ink = deck.poster.ink();
         lay_out(
             &ui,
             &deck,
-            6,
-            liked(),
-            vec![heard("a", 3), heard("b", 1)],
+            0,
+            ViewSource::Daily,
+            vec![
+                track_with_id("a"),
+                covered("b", "first"),
+                covered("c", "second"),
+            ],
         );
-        let stats: Vec<String> = poster
+        let date = ink.take().expect("日期不等封面");
+        assert!(date.contains(&255));
+        assert!(!tinted(&ui));
+        assert_eq!(
+            deck.poster.0.borrow().wanted,
+            ["first"],
+            "别的封面不必取"
+        );
+
+        deck.poster.arrive(
+            &ui,
+            "first".to_owned(),
+            arrived(7),
+        );
+        assert!(tinted(&ui));
+        assert_eq!(shown_width(&ui), 0);
+
+        lay_out(
+            &ui,
+            &deck,
+            0,
+            ViewSource::Daily,
+            vec![covered("d", "other")],
+        );
+        assert!(!tinted(&ui), "旧颜色不留给新的一批");
+        assert!(!ink.pending(), "日期没变,不重印");
+    }
+
+    #[test]
+    fn the_daily_title_reads_as_a_date() {
+        let on = |year, month, day| {
+            day_text(
+                chrono::NaiveDate::from_ymd_opt(
+                    year, month, day,
+                )
+                .expect("日历上有这一天"),
+            )
+        };
+        assert_eq!(on(2026, 12, 26), "12 月 26 日 星期六");
+        assert_eq!(on(2027, 1, 3), "1 月 3 日 星期日");
+        assert_eq!(on(2027, 1, 4), "1 月 4 日 星期一");
+    }
+
+    /// 我的歌单叠架上最前面几张;歌单架变了,海报跟着变。
+    #[test]
+    fn the_shelf_poster_follows_the_shelf() {
+        let (ui, deck) = deck_window();
+        bind(&ui, &deck);
+        ui.global::<Shell>().set_destination(1);
+        publish(&ui, &deck);
+        assert!(deck.poster.0.borrow().wanted.is_empty());
+        assert!(!ui.global::<Poster>().get_sleeved());
+        assert!(wears(&ui, Mark::Playlists));
+
+        let list = |id: &str, cover: &str| PlaylistDto {
+            source: app_core::PlaylistSource::Platform,
+            id: id.to_owned(),
+            name: "歌单".to_owned(),
+            cover: Some(cover.to_owned()),
+            track_count: 600,
+        };
+        deck.shelf.stock(
+            &ui,
+            vec![list("1", "x"), list("2", "y")],
+        );
+        assert!(ui.global::<Poster>().get_sleeved());
+
+        assert_eq!(
+            deck.poster.0.borrow().wanted,
+            ["x", "y"]
+        );
+        let stats: Vec<String> = ui
+            .global::<Poster>()
             .get_stats()
             .iter()
             .map(|stat| {
                 format!("{} {}", stat.value, stat.unit)
             })
             .collect();
-        // 夹具里一首 3 分 54 秒
-        assert_eq!(stats, ["2 首", "7 分钟"]);
-        assert_eq!(poster.get_favourite().title, "歌a");
+        // 每个都写着 600 首,也不加成一个总数:同一首歌会算两遍
+        assert_eq!(stats, ["2 个歌单"]);
+    }
+
+    /// 离开有数的页,数、最爱与那句说明都收走。
+    #[test]
+    fn numbers_do_not_follow_to_the_next_page() {
+        let (ui, deck) = deck_window();
+        let poster = ui.global::<Poster>();
+        let mut favourite = track_with_id("a");
+        favourite.facets.play_count = 3;
+        lay_out(&ui, &deck, 6, liked(), vec![favourite]);
+        assert_eq!(poster.get_stats().row_count(), 2);
+        assert_eq!(poster.get_favourite().plays, "3 次");
 
         lay_out(
             &ui,
             &deck,
             3,
             ViewSource::Recent,
-            vec![heard("a", 3)],
+            vec![track_with_id("a")],
         );
         assert_eq!(poster.get_stats().row_count(), 0);
         assert_eq!(poster.get_favourite().plays, "");
+        assert_eq!(poster.get_note(), "最近放过的 1 首");
+
+        ui.global::<Shell>().set_destination(8);
+        load_section(&ui.as_weak(), &deck, 8);
+        assert_eq!(poster.get_note(), "");
     }
 }

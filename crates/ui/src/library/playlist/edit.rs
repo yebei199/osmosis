@@ -14,57 +14,77 @@ use super::*;
 pub fn bind_edit<R, L>(
     ui: &MainWindow,
     editing: &Editing,
-    art: &crate::imagery::artwork::Artwork,
+    shelf: &Shelf,
     reload: R,
     left: L,
 ) where
     R: Fn(&MainWindow) + Clone + 'static,
     L: Fn(&MainWindow) + Clone + 'static,
 {
-    bind_create(ui, art);
-    bind_rename(ui, editing, art);
-    bind_delete(ui, editing, art, left);
+    bind_create(ui, shelf);
+    bind_rename(ui, editing, shelf);
+    bind_delete(ui, editing, shelf, left);
     bind_add_batch(ui, editing, reload.clone());
     bind_remove(ui, editing, reload);
 }
 
-/// 新建歌单。名字由回调带出来 —— 输入框在 `if` 里,Rust 引用不到它。
-pub(super) fn bind_create(
+/// 去掉两头空白的歌单名;空的当场说一声,不给。
+///
+/// 空名字服务端也会拒,但那要等一趟往返才说 —— 而「没打字就按了」这边就看得见。
+fn named(ui: &MainWindow, typed: &str) -> Option<String> {
+    let name = typed.trim();
+    if name.is_empty() {
+        crate::notice::show(ui, "歌单要有名字".to_owned());
+        return None;
+    }
+    Some(name.to_owned())
+}
+
+/// 改动歌单列表的一次写:成了先做 `written` 再重取列表,不成报 `failed`。
+fn write_shelf<T: 'static>(
     ui: &MainWindow,
-    art: &crate::imagery::artwork::Artwork,
+    shelf: &Shelf,
+    failed: &'static str,
+    write: impl Future<Output = Result<T, api::ApiError>>
+    + 'static,
+    written: impl FnOnce(&MainWindow) + 'static,
 ) {
-    let art = art.clone();
+    let shelf = shelf.clone();
+    let weak = ui.as_weak();
+    let _ = slint::spawn_local(async move {
+        let done = write.await;
+        let Some(ui) = weak.upgrade() else { return };
+        match done {
+            Ok(_) => {
+                written(&ui);
+                refresh(&ui, &shelf);
+            }
+            Err(err) => report(&ui, &err, failed),
+        }
+    });
+}
+
+/// 新建歌单。名字由回调带出来 —— 输入框在 `if` 里,Rust 引用不到它。
+pub(super) fn bind_create(ui: &MainWindow, shelf: &Shelf) {
+    let shelf = shelf.clone();
     let weak = ui.as_weak();
 
     ui.global::<Library>().on_create_playlist(
         move |name| {
-            let name = name.trim().to_owned();
             let Some(ui) = weak.upgrade() else { return };
-            // 空名字服务端也会拒,但那要等一趟往返才说 ——
-            // 而「没打字就按了新建」这件事这边就看得见。
-            if name.is_empty() {
-                crate::notice::show(
-                    &ui,
-                    "歌单要有名字".to_owned(),
-                );
+            let Some(name) = named(&ui, &name) else {
                 return;
-            }
+            };
 
-            let art = art.clone();
-            let weak = ui.as_weak();
-            let _ = slint::spawn_local(async move {
-                let done =
-                    api::create_playlist(&name).await;
-                let Some(ui) = weak.upgrade() else {
-                    return;
-                };
-                match done {
-                    Ok(_) => refresh(&ui, &art),
-                    Err(err) => {
-                        report(&ui, &err, "建歌单失败")
-                    }
-                }
-            });
+            write_shelf(
+                &ui,
+                &shelf,
+                "建歌单失败",
+                async move {
+                    api::create_playlist(&name).await
+                },
+                |_| {},
+            );
         },
     );
 }
@@ -73,49 +93,37 @@ pub(super) fn bind_create(
 pub(super) fn bind_rename(
     ui: &MainWindow,
     editing: &Editing,
-    art: &crate::imagery::artwork::Artwork,
+    shelf: &Shelf,
 ) {
-    let art = art.clone();
+    let shelf = shelf.clone();
     let editing = editing.clone();
     let weak = ui.as_weak();
 
     ui.global::<Library>().on_rename_playlist(
         move |name| {
-            let name = name.trim().to_owned();
             let Some(ui) = weak.upgrade() else { return };
             let Some(id) = editing.current_local() else {
                 return;
             };
-            if name.is_empty() {
-                crate::notice::show(
-                    &ui,
-                    "歌单要有名字".to_owned(),
-                );
+            let Some(name) = named(&ui, &name) else {
                 return;
-            }
+            };
 
-            let art = art.clone();
-            let weak = ui.as_weak();
-            let _ = slint::spawn_local(async move {
-                let done =
-                    api::rename_playlist(&id, &name).await;
-                let Some(ui) = weak.upgrade() else {
-                    return;
-                };
-                match done {
-                    Ok(()) => {
-                        // 标题就地改掉,不等列表刷新 —— 详情页正显示着它
-                        ui.global::<Library>()
-                            .set_open_playlist_name(
-                                name.as_str().into(),
-                            );
-                        refresh(&ui, &art);
-                    }
-                    Err(err) => {
-                        report(&ui, &err, "改名失败")
-                    }
-                }
-            });
+            let title =
+                slint::SharedString::from(name.as_str());
+            write_shelf(
+                &ui,
+                &shelf,
+                "改名失败",
+                async move {
+                    api::rename_playlist(&id, &name).await
+                },
+                // 标题就地改掉,不等列表刷新 —— 详情页正显示着它
+                move |ui| {
+                    ui.global::<Library>()
+                        .set_open_playlist_name(title);
+                },
+            );
         },
     );
 }
@@ -124,12 +132,12 @@ pub(super) fn bind_rename(
 pub(super) fn bind_delete<L>(
     ui: &MainWindow,
     editing: &Editing,
-    art: &crate::imagery::artwork::Artwork,
+    shelf: &Shelf,
     left: L,
 ) where
     L: Fn(&MainWindow) + Clone + 'static,
 {
-    let art = art.clone();
+    let shelf = shelf.clone();
     let editing = editing.clone();
     let weak = ui.as_weak();
 
@@ -137,34 +145,29 @@ pub(super) fn bind_delete<L>(
         let Some(id) = editing.current_local() else {
             return;
         };
+        let Some(ui) = weak.upgrade() else { return };
         let editing = editing.clone();
-        let art = art.clone();
-        let weak = weak.clone();
         let left = left.clone();
 
-        let _ = slint::spawn_local(async move {
-            let done = api::delete_playlist(&id).await;
-            let Some(ui) = weak.upgrade() else { return };
-            match done {
-                Ok(()) => {
-                    // 删掉的歌单不能再停在它的详情里
-                    editing.closed();
-                    ui.global::<Library>()
-                        .set_open_playlist_name(
-                            slint::SharedString::new(),
-                        );
-                    ui.global::<Library>()
-                        .set_open_playlist_local(false);
-                    ui.global::<Library>()
-                        .set_add_batch_text(
-                            slint::SharedString::new(),
-                        );
-                    left(&ui);
-                    refresh(&ui, &art);
-                }
-                Err(err) => report(&ui, &err, "删歌单失败"),
-            }
-        });
+        write_shelf(
+            &ui,
+            &shelf,
+            "删歌单失败",
+            async move { api::delete_playlist(&id).await },
+            move |ui| {
+                // 删掉的歌单不能再停在它的详情里
+                editing.closed();
+                let library = ui.global::<Library>();
+                library.set_open_playlist_name(
+                    slint::SharedString::new(),
+                );
+                library.set_open_playlist_local(false);
+                library.set_add_batch_text(
+                    slint::SharedString::new(),
+                );
+                left(ui);
+            },
+        );
     });
 }
 

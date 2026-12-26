@@ -280,12 +280,6 @@ pub(super) fn bind_list(ui: &MainWindow, deck: &Deck) {
                 crate::library::playlist::is_editable(source);
             ui.global::<Library>()
                 .set_open_playlist_local(editable);
-            // 详情页那张封面按标识索引 —— 名字会重复,两个歌单可以同名
-            ui.global::<Library>()
-                .set_open_playlist_id(id.as_str().into());
-            ui.global::<Library>().set_open_playlist_cover(
-                opened.artwork.get(&id).unwrap_or_default(),
-            );
             ui.global::<Library>().set_add_batch_text(
                 if editable {
                     crate::library::playlist::add_batch_text(count)
@@ -494,7 +488,7 @@ pub(super) fn load_section(
             if let Some(ui) = weak.upgrade() {
                 crate::library::playlist::refresh(
                     &ui,
-                    &deck.artwork,
+                    &deck.shelf,
                 );
             }
         }

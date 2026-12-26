@@ -1,108 +1,144 @@
-// 歌单列表。
+// 歌单架:一格格的歌单卡,一屏几列看它自己有多宽。
 //
-// 两种来源一张列表,靠 `source` 区分(见 docs/adr/0016)。「我喜欢的」在最前、
-// 不可删 —— 它就是平台的红心列表,不是本地副本。
-//
-// 每行右侧标出来源,因为同名的本地歌单与收藏来的歌单看上去一模一样,
-// 而它们能做的事不同。
+// 几种来源一张列表,靠 `source` 区分(见 docs/adr/0016)。「我的喜欢」在最前、不可删。
+// 搜到的歌单与「我的歌单」是同一个组件、不同的一份数据。
 
-import { ListView } from "std-widgets.slint";
+import { ListView } from "listview.slint";
+import { ListTail } from "tail.slint";
 import { PlaylistRow } from "types.slint";
-import { Theme, Radius, Motion, Space, TextSize } from "theme.slint";
+import { Theme, Radius, Motion, Space, TextSize, Weight } from "theme.slint";
 import { Tag } from "widgets.slint";
-import { Icon, Icons } from "icons.slint";
 import { Shell } from "globals/shell.slint";
 
+// 一张歌单卡:方封面,名字,首数与来源。只管长什么样,点它归摆它的那一层。
+component PlaylistCard inherits Rectangle {
+    in property <PlaylistRow> playlist;
+    // 来源标出来:同名的本地歌单与平台歌单看上去一样,能做的事不同。
+    in property <string> origin;
+    in property <bool> hovered;
+
+    face := Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: self.width;
+        border-radius: Radius.md;
+        clip: true;
+        // 没有封面:占位色加名字的头一个字。底只用副色板的深端,白字压在上面够清楚。
+        background: @linear-gradient(150deg,
+            Theme.hues-deep[root.playlist.hue] 0%,
+            Theme.hues-deep[root.playlist.hue].darker(0.6) 100%);
+        if root.playlist.cover.width == 0: Text {
+            width: 100%;
+            height: 100%;
+            text: root.playlist.initial;
+            color: Theme.immersive-text;
+            font-size: TextSize.poster;
+            font-weight: Weight.bold;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+        if root.playlist.cover.width > 0: Image {
+            width: 100%;
+            height: 100%;
+            image-fit: ImageFit.cover;
+            source: root.playlist.cover;
+        }
+        Rectangle {
+            background: root.hovered ? #ffffff1f : transparent;
+            animate background { duration: Motion.fast; easing: Motion.ease; }
+        }
+    }
+    Text {
+        x: 0px;
+        y: face.height + 10px;
+        width: root.width;
+        height: 20px;
+        text: root.playlist.name;
+        color: Theme.text;
+        font-size: TextSize.row;
+        font-weight: Weight.semibold;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+    HorizontalLayout {
+        x: 0px;
+        y: face.height + 33px;
+        width: root.width;
+        height: 22px;
+        spacing: Space.sm;
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.playlist.subtitle;
+            color: Theme.text-dim;
+            font-size: TextSize.small;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+        Tag { text: root.origin; }
+    }
+}
+
+// ListView 而不是整个网格一次建完:看不见的那几排不建,它们的封面也就不取。
 export component PlaylistList inherits ListView {
     in property <[PlaylistRow]> playlists;
 
     callback open(string, int);
+    // 这张卡要封面了。参数是 PlaylistRow 的 id、source 与 cover-url。
+    callback needs-cover(string, int, string);
 
-    for row[i] in root.playlists: line := Rectangle {
-        // 与曲目行同一套:行本身不画框,只在宽版式悬停时垫一层 hover。
-        // 触屏没有悬停,紧凑版式不留这一档。
-        property <bool> hovered: touch.has-hover && !Shell.compact;
-        height: Shell.compact ? 72px : 64px;
+    property <length> gap: Shell.compact ? Space.md : 18px;
+    // 至少两列。一列至少多宽只是下限,排完剩下的由各列平分。
+    property <int> columns: max(2, floor((root.width + root.gap) / (160px + root.gap)));
+    property <length> card-w: (root.width - (root.columns - 1) * root.gap) / root.columns;
+    // 封面下面两行字。
+    property <length> card-h: root.card-w + 55px;
+    property <length> line-h: root.card-h + root.gap + 6px;
+    property <int> lines: ceil(root.playlists.length / root.columns);
+    // 一排排的卡,后面跟着凑成 `tail` 的空行。
+    property <int> slots: root.lines + ListTail.rows(root.tail, root.line-h);
 
-        Rectangle {
-            border-radius: Radius.sm;
-            background: line.hovered ? Theme.hover : transparent;
-            animate background { duration: Motion.fast; easing: Motion.ease; }
-        }
+    for line in root.slots: Rectangle {
+        // 宽钉在列表宽上,理由同曲目行(tracklist.slint)。
+        width: root.width;
+        height: line < root.lines ? root.line-h : ListTail.height(root.tail, root.line-h);
 
-        touch := TouchArea {
-            accessible-role: button;
-            accessible-label: row.name;
-            accessible-action-default => { root.open(row.id, row.source); }
-            clicked => { root.open(row.id, row.source); }
-        }
+        for column in line < root.lines ? root.columns : 0: cell := Rectangle {
+            property <int> index: line * root.columns + column;
+            x: column * (root.card-w + root.gap);
+            y: 0px;
+            width: root.card-w;
+            height: root.card-h;
 
-        HorizontalLayout {
-            padding-left: Space.sm;
-            padding-right: Space.sm;
-            spacing: Space.md;
+            if cell.index < root.playlists.length: card := PlaylistCard {
+                width: 100%;
+                height: 100%;
+                playlist: root.playlists[cell.index];
+                origin: self.playlist.source == 0 ? "红心" : self.playlist.source == 2 ? "本地" : "平台";
+                hovered: touch.has-hover && !Shell.compact;
 
-            // 封面。取不到就是一块占位色 —— 留个空洞会让整列参差不齐,
-            // 而封面取不到是常态(CDN 会过期)。
-            VerticalLayout {
-                alignment: center;
-                Rectangle {
-                    width: 48px;
-                    height: 48px;
-                    border-radius: Radius.sm;
-                    background: Theme.surface;
-                    clip: true;
-
-                    if row.cover.width > 0: Image {
-                        width: 100%;
-                        height: 100%;
-                        image-fit: cover;
-                        source: row.cover;
-                    }
-                    if row.cover.width == 0: Icon {
-                        size: 22px;
-                        source: Icons.playlist;
-                        colorize: Theme.text-faint;
-                    }
+                // 报封面需求。滚动时这一格会被复用到别的歌单上,而复用不重跑 init,
+                // 只有 changed 追得上;首屏那几格是建出来的,不经过 changed。
+                property <string> wanted: self.playlist.source + "/" + self.playlist.id + "/" + self.playlist.cover-url;
+                function ask() {
+                    root.needs-cover(self.playlist.id, self.playlist.source, self.playlist.cover-url);
                 }
-            }
+                changed wanted => { self.ask(); }
+                init => { self.ask(); }
 
-            VerticalLayout {
-                horizontal-stretch: 1;
-                alignment: center;
-                spacing: 3px;
-
-                Text {
-                    text: row.name;
-                    color: Theme.text;
-                    font-size: TextSize.row;
-                    overflow: elide;
-                }
-                // 来源写在副标题里:同名的本地歌单与收藏来的歌单看上去一样,
-                // 但能做的事不同 —— 不标的话,删除键出现在哪一行全靠猜。
-                Text {
-                    text: (row.source == 0 ? "红心" : row.source == 2 ? "本地" : "平台")
-                        + " · " + row.subtitle;
-                    color: Theme.text-dim;
-                    font-size: TextSize.small;
-                    overflow: elide;
-                }
-            }
-
-            // 只读徽标。平台侧的歌单(红心与收藏)真相在平台,这边只能看
-            // (`playlist::is_editable`,docs/adr/0016)—— 摆出来,右键菜单里
-            // 少了改名/删除才不显得像坏了。本地歌单没有徽标。
-            if row.source != 2: VerticalLayout {
-                alignment: center;
-                Tag { text: "只读"; }
-            }
-
-            VerticalLayout {
-                alignment: center;
-                Icon {
-                    size: 18px;
-                    source: Icons.caret-right;
-                    colorize: Theme.text-faint;
+                touch := TouchArea {
+                    mouse-cursor: pointer;
+                    accessible-role: button;
+                    accessible-label: card.playlist.name;
+                    // 平台歌单只能看(`playlist::is_editable`):详情里没有改名与删除不是坏了。
+                    accessible-description: card.origin + " · " + card.playlist.subtitle
+                        + (card.playlist.source == 1 ? " · 只读" : "");
+                    accessible-action-default => { root.open(card.playlist.id, card.playlist.source); }
+                    clicked => { root.open(card.playlist.id, card.playlist.source); }
                 }
             }
         }

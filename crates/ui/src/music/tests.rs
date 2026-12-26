@@ -1,17 +1,27 @@
 use similar_asserts::assert_eq;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod daily;
 mod dispatch;
 #[cfg(not(target_arch = "wasm32"))]
 mod downloads;
 mod feed;
 mod group;
 #[cfg(not(target_arch = "wasm32"))]
+mod grouping;
+#[cfg(not(target_arch = "wasm32"))]
 mod lyrics;
+#[cfg(not(target_arch = "wasm32"))]
+mod radio;
+#[cfg(not(target_arch = "wasm32"))]
+mod restore;
 mod views;
 
 use super::fixtures::*;
 use super::*;
 use crate::{Shell, Viz};
+#[cfg(not(target_arch = "wasm32"))]
+use grouping::{faceted_batch, faceted_window};
 
 /// 边长 `side` 的纯色封面像素,只用来分辨是哪一张。
 fn pixels(side: u32) -> crate::viz::CoverPixels {
@@ -20,6 +30,23 @@ fn pixels(side: u32) -> crate::viz::CoverPixels {
         height: side,
         rgba: vec![0; (side * side * 4) as usize],
     }
+}
+
+/// 界面上已经摆着一句歌词的样子。
+#[cfg(not(target_arch = "wasm32"))]
+fn show_lyric(ui: &MainWindow, text: &str) {
+    ui.global::<Viz>().set_lyric_rows(slint::ModelRc::new(
+        slint::VecModel::from(vec![crate::LyricRow {
+            text: text.into(),
+            ..Default::default()
+        }]),
+    ));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn shown_lyric_rows(ui: &MainWindow) -> usize {
+    use slint::Model;
+    ui.global::<Viz>().get_lyric_rows().row_count()
 }
 
 /// 听了多久只累加正常走过的那几段:往前拖、往回拖的那一下都不算。
@@ -316,16 +343,13 @@ fn starting_a_track_wipes_what_the_previous_one_left_behind()
 
     // 上一首留下的那一摊。
     deck.media.set_art(Arc::new(pixels(2)));
-    deck.lyrics.lines.replace(vec![
-        app_core::LyricLineDto {
-            start_ms: 0,
-            end_ms: 1_000,
-            text: "上一首的词".to_owned(),
-            translation: None,
-        },
-    ]);
-    ui.global::<Viz>().set_lyric_line("上一首的词".into());
-    ui.global::<Viz>().set_lyric_translation("旧译".into());
+    deck.lyrics.settle(vec![app_core::LyricLineDto {
+        start_ms: 0,
+        end_ms: 1_000,
+        text: "上一首的词".to_owned(),
+        translation: None,
+    }]);
+    show_lyric(&ui, "上一首的词");
 
     play_current(&ui, &deck);
 
@@ -337,11 +361,7 @@ fn starting_a_track_wipes_what_the_previous_one_left_behind()
         deck.lyrics.lines.borrow().is_empty(),
         "旧歌词配新歌,比没有歌词更误导"
     );
-    assert_eq!(ui.global::<Viz>().get_lyric_line(), "");
-    assert_eq!(
-        ui.global::<Viz>().get_lyric_translation(),
-        ""
-    );
+    assert_eq!(shown_lyric_rows(&ui), 0);
     assert_eq!(
         ui.global::<Viz>().get_cover_art().size().width,
         0,
@@ -591,37 +611,7 @@ fn a_failed_refresh_keeps_the_cached_list() {
     );
 }
 
-// ── 分组条与筛选(#160)──
-
-/// 一批带歌手与标签的歌:a 甲+乙、b 甲、c 丙(标签「夜」)。
-#[cfg(not(target_arch = "wasm32"))]
-fn faceted_batch() -> TracksDto {
-    let mut a = track_with_id("a");
-    a.artists = vec!["甲".into(), "乙".into()];
-    let mut b = track_with_id("b");
-    b.artists = vec!["甲".into()];
-    let mut c = track_with_id("c");
-    c.artists = vec!["丙".into()];
-    c.facets.tags = vec!["夜".into()];
-    TracksDto {
-        tracks: vec![a, b, c],
-        unavailable: 0,
-        hidden: 0,
-    }
-}
-
-/// 摆进一个视图,并接上分组条。
-#[cfg(not(target_arch = "wasm32"))]
-fn faceted_window(
-    source: ViewSource,
-) -> (MainWindow, Deck) {
-    let (ui, deck) = deck_window();
-    super::facets::bind(&ui, &deck);
-    let (_ticket, shown) = deck.views.begin(source);
-    project(&ui, &deck, shown);
-    show(&ui, &deck, faceted_batch());
-    (ui, deck)
-}
+// ── 屏蔽之后重取当前视图(#161)──
 
 /// 屏蔽后重投影电台缓存,保留当前批次与视图,撤销后原曲重新可见。
 #[cfg(not(target_arch = "wasm32"))]
@@ -675,436 +665,6 @@ fn block_refresh_keeps_each_catalog_source() {
         );
         assert!(deck.tracks.borrow().is_empty());
     }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn headers(ui: &MainWindow) -> Vec<String> {
-    ui.global::<Player>()
-        .get_tracks()
-        .iter()
-        .filter(|row| row.header)
-        .map(|row| {
-            format!("{} {}", row.title, row.duration)
-        })
-        .collect()
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn queue_ids(deck: &Deck) -> Vec<String> {
-    deck.tracks
-        .borrow()
-        .iter()
-        .map(|track| track.id.clone())
-        .collect()
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn chip_index(ui: &MainWindow, text: &str) -> i32 {
-    ui.global::<Player>()
-        .get_chips()
-        .iter()
-        .position(|chip| {
-            format!("{} {}", chip.text, chip.count) == text
-        })
-        .map(|at| at as i32)
-        .unwrap_or_else(|| {
-            panic!("没有「{text}」这个 chip")
-        })
-}
-
-/// 按歌手分:堆数等于歌手去重数,多歌手的歌进每一堆,队列里只排一次。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn grouping_by_artist_makes_one_pile_per_artist() {
-    let (ui, deck) = faceted_window(ViewSource::Daily);
-    assert!(ui.global::<Player>().get_facets_enabled());
-
-    ui.global::<Player>().invoke_set_grouping(
-        app_core::facets::Facet::Artist.index(),
-    );
-
-    assert_eq!(
-        headers(&ui),
-        vec!["甲 2 首", "丙 1 首", "乙 1 首"],
-        "三位歌手就是三堆,按堆大小排"
-    );
-    assert_eq!(ui.global::<Player>().get_pile_count(), 3);
-    assert_eq!(queue_ids(&deck), vec!["a", "b", "c"]);
-}
-
-/// chip 筛掉的歌既不在列表上、也不进队列;换了视图,选中的 chip 清掉。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn a_chip_filters_the_rows_and_the_queue() {
-    let (ui, deck) = faceted_window(ViewSource::Daily);
-
-    ui.global::<Player>()
-        .invoke_toggle_chip(chip_index(&ui, "夜 1"));
-
-    assert_eq!(shown_ids(&ui), vec!["c"]);
-    assert_eq!(queue_ids(&deck), vec!["c"]);
-    assert_eq!(ui.global::<Player>().get_chosen_count(), 1);
-
-    let (_ticket, shown) =
-        deck.views.begin(ViewSource::Recent);
-    project(&ui, &deck, shown);
-    show(&ui, &deck, faceted_batch());
-    assert_eq!(ui.global::<Player>().get_chosen_count(), 0);
-    assert_eq!(shown_ids(&ui), vec!["a", "b", "c"]);
-}
-
-/// 折起来的堆只剩堆头;再点一次展开。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn a_collapsed_pile_keeps_only_its_header() {
-    let (ui, _deck) = faceted_window(ViewSource::Daily);
-    ui.global::<Player>().invoke_set_grouping(
-        app_core::facets::Facet::Artist.index(),
-    );
-
-    ui.global::<Player>().invoke_toggle_pile("甲".into());
-    assert_eq!(shown_ids(&ui), vec!["", "", "c", "", "a"]);
-
-    ui.global::<Player>().invoke_toggle_pile("甲".into());
-    assert_eq!(
-        shown_ids(&ui),
-        vec!["", "a", "b", "", "c", "", "a"]
-    );
-}
-
-/// 搜索结果不是歌单:不挂分组条,选着的分组也不作用在它上面。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn search_results_are_not_grouped() {
-    let (ui, deck) = faceted_window(ViewSource::Daily);
-    ui.global::<Player>().invoke_set_grouping(
-        app_core::facets::Facet::Artist.index(),
-    );
-
-    let (_ticket, shown) =
-        deck.views.begin(ViewSource::Search("x".into()));
-    project(&ui, &deck, shown);
-    show(&ui, &deck, faceted_batch());
-
-    assert!(!ui.global::<Player>().get_facets_enabled());
-    assert_eq!(shown_ids(&ui), vec!["a", "b", "c"]);
-}
-
-/// 电台在放,摆着 `source` 这个视图,选「夜」再点其中一首。返回电台还在不在放、带什么筛选。
-#[cfg(not(target_arch = "wasm32"))]
-fn pick_filtered_on(
-    source: ViewSource,
-) -> Option<Vec<app_core::FacetPickDto>> {
-    let (ui, deck) = faceted_window(source);
-    bind_play(&ui, &deck);
-    super::radio::begin(
-        &ui,
-        &deck,
-        api::RadioMode::Fm,
-        faceted_batch().tracks,
-    );
-    assert!(super::radio::taste(&deck).is_some());
-
-    ui.global::<Player>()
-        .invoke_toggle_chip(chip_index(&ui, "夜 1"));
-    ui.global::<Player>().invoke_play("c".into());
-    super::radio::taste(&deck)
-}
-
-/// 电台区里选了 chip 再点歌(#166):换出来的那一批仍是电台的,选着的筛选记下来续歌用。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn picking_on_the_radio_list_keeps_the_radio_with_its_filter()
- {
-    assert_eq!(
-        pick_filtered_on(ViewSource::Radio),
-        Some(vec![app_core::FacetPickDto {
-            facet: app_core::FacetDto::Tag,
-            label: "夜".to_owned(),
-        }])
-    );
-}
-
-/// 点的正是在放的那首(连点去重挡掉,没换批):电台仍在放这一批,筛选照样记下。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn a_deduplicated_pick_on_the_radio_list_still_takes_the_filter()
- {
-    let (ui, deck) = faceted_window(ViewSource::Radio);
-    super::radio::begin(
-        &ui,
-        &deck,
-        api::RadioMode::Fm,
-        faceted_batch().tracks,
-    );
-    ui.global::<Player>()
-        .invoke_toggle_chip(chip_index(&ui, "夜 1"));
-
-    let batch = deck.queue.borrow().batch();
-    super::radio::adopt(&deck, batch);
-
-    assert_eq!(
-        super::radio::taste(&deck),
-        Some(vec![app_core::FacetPickDto {
-            facet: app_core::FacetDto::Tag,
-            label: "夜".to_owned(),
-        }])
-    );
-}
-
-/// 在别的视图点歌,电台照旧让位。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn picking_elsewhere_still_stops_the_radio() {
-    assert_eq!(pick_filtered_on(ViewSource::Daily), None);
-}
-
-/// 电台区也是歌单视图(主路由确认):挂分组条,分组作用在它上面。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn the_radio_list_is_grouped_too() {
-    let (ui, _deck) = faceted_window(ViewSource::Radio);
-
-    assert!(ui.global::<Player>().get_facets_enabled());
-    ui.global::<Player>().invoke_set_grouping(
-        app_core::facets::Facet::Artist.index(),
-    );
-    assert_eq!(ui.global::<Player>().get_pile_count(), 3);
-}
-
-/// 开电台时用户站在哪,决定这批歌摆上屏还是只进电台自己那份。返回开完之后摆着的视图。
-///
-/// 只看 `start` 同步做完的那一段:请求在 spawn 出去的协程里,这台窗口不推进它,
-/// 不发 HTTP。
-#[cfg(not(target_arch = "wasm32"))]
-fn view_after_radio_start(
-    destination: i32,
-    open_playlist: &str,
-) -> Option<ViewSource> {
-    let (ui, deck) = deck_window();
-    ui.global::<Shell>().set_destination(destination);
-    ui.global::<crate::Library>()
-        .set_open_playlist_name(open_playlist.into());
-    super::radio::start(&ui, &deck, api::RadioMode::Fm);
-    deck.views.current_source()
-}
-
-/// 站在电台区:电台那份当场切上屏,先是加载态。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn starting_the_radio_on_its_page_shows_it() {
-    assert_eq!(
-        view_after_radio_start(Section::Radio as i32, ""),
-        Some(ViewSource::Radio)
-    );
-}
-
-/// 在别的目的地开(播放页的心动模式):眼前那页不换。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn starting_the_radio_elsewhere_keeps_the_page() {
-    assert_eq!(
-        view_after_radio_start(Section::Daily as i32, ""),
-        None
-    );
-}
-
-/// 电台区里正开着一张歌单:也不把它换掉。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn starting_the_radio_over_an_open_playlist_keeps_it() {
-    assert_eq!(
-        view_after_radio_start(Section::Radio as i32, "夜"),
-        None
-    );
-}
-
-/// 电台放空了不算完(线上症状:无歌可放之后再也不续):还是它这一批就接着等。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn a_radio_that_ran_dry_keeps_looking_for_tracks() {
-    let (ui, deck) = deck_window();
-    super::radio::begin(
-        &ui,
-        &deck,
-        api::RadioMode::Fm,
-        vec![track_with_id("a")],
-    );
-
-    super::after_advance(&ui, &deck, false);
-
-    assert!(super::radio::stalled(&deck));
-    assert!(super::radio::due(&deck, u64::MAX));
-}
-
-/// 一直等不到新歌就放弃:没人听的机器不该整夜问平台。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn a_stalled_radio_gives_up_after_its_tries() {
-    let (ui, deck) = deck_window();
-    super::radio::begin(
-        &ui,
-        &deck,
-        api::RadioMode::Fm,
-        vec![track_with_id("a")],
-    );
-    super::after_advance(&ui, &deck, false);
-
-    for _ in 0..100 {
-        super::radio::settle(&ui, &deck, 0, false, 0);
-    }
-
-    assert!(!super::radio::stalled(&deck));
-}
-
-/// 用户点了别的歌,这一批不归电台了,放空也不等。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn a_queue_that_is_not_the_radios_does_not_stall() {
-    let (ui, deck) = deck_window();
-    super::radio::begin(
-        &ui,
-        &deck,
-        api::RadioMode::Fm,
-        vec![track_with_id("a")],
-    );
-    deck.queue
-        .borrow_mut()
-        .replace(vec![track_with_id("b")], 0);
-
-    super::after_advance(&ui, &deck, false);
-
-    assert!(!super::radio::stalled(&deck));
-}
-
-// ── 日推原地刷新(用户 2026-11-10 的 3、4)──
-
-/// 日推摆着、选了「夜」:刷新时筛选留着,磁盘上那份旧的一帧都不摆。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn refreshing_the_shown_daily_keeps_chips_and_skips_the_disk_copy()
- {
-    let (ui, deck) = deck_window_pumped();
-    super::facets::bind(&ui, &deck);
-    deck.last_daily
-        .set(Some(daily_day(chrono::Utc::now())));
-    ui.global::<Shell>().set_destination(0);
-    let (ticket, shown) =
-        deck.views.begin(ViewSource::Daily);
-    project(&ui, &deck, shown);
-    deck.views.accept(&ticket, faceted_batch(), true);
-    show(&ui, &deck, faceted_batch());
-    ui.global::<Player>()
-        .invoke_toggle_chip(chip_index(&ui, "夜 1"));
-    let seen = Rc::new(RefCell::new(Vec::new()));
-    let probe = seen.clone();
-    let weak = ui.as_weak();
-
-    fetch_daily_from(
-        &ui.as_weak(),
-        &deck,
-        async { Some(batch(&["stale"])) },
-        async move {
-            if let Some(ui) = weak.upgrade() {
-                *probe.borrow_mut() = shown_ids(&ui);
-            }
-            let mut fresh = faceted_batch();
-            fresh.tracks.push(track_with_id("d"));
-            Ok(fresh)
-        },
-    );
-
-    assert_eq!(
-        *seen.borrow(),
-        vec!["c"],
-        "等网络时摆着内存里那份"
-    );
-    assert_eq!(ui.global::<Player>().get_chosen_count(), 1);
-    assert_eq!(shown_ids(&ui), vec!["c"]);
-}
-
-/// 上面少了一首(听过了挪走):眼前那一行不跟着跳。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn a_row_leaving_above_keeps_the_visible_row_in_place() {
-    let (ui, deck) = faceted_window(ViewSource::Daily);
-    let row = ui.global::<Player>().get_track_row_height();
-    // 视口顶在第三行 c
-    ui.global::<Player>().set_list_scroll_y(-2.0 * row);
-
-    let mut fresh = faceted_batch();
-    fresh.tracks.remove(0);
-    show(&ui, &deck, fresh);
-
-    assert_eq!(
-        ui.global::<Player>().get_list_scroll_to(),
-        row
-    );
-}
-
-/// 打开日推:滚到在放的那一首,上面留一行。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn opening_daily_scrolls_to_the_track_now_playing() {
-    let (ui, deck) = deck_window_pumped();
-    super::facets::bind(&ui, &deck);
-    deck.last_daily
-        .set(Some(daily_day(chrono::Utc::now())));
-    ui.global::<Shell>().set_destination(0);
-    ui.global::<Player>().set_now_id("d".into());
-    let row = ui.global::<Player>().get_track_row_height();
-
-    fetch_daily_from(
-        &ui.as_weak(),
-        &deck,
-        async { None },
-        async { Ok(batch(&["a", "b", "c", "d", "e"])) },
-    );
-
-    assert_eq!(
-        ui.global::<Player>().get_list_scroll_to(),
-        2.0 * row
-    );
-    assert!(!deck.reveal_now.get(), "只滚这一次");
-}
-
-/// 重启后先打开日推、恢复后才知道在放哪首:行先到就等它,它一到就滚过去,仍只滚一次。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn daily_scrolls_to_the_restored_track_once_it_is_known() {
-    let (ui, deck) = deck_window_pumped();
-    super::facets::bind(&ui, &deck);
-    deck.last_daily
-        .set(Some(daily_day(chrono::Utc::now())));
-    ui.global::<Shell>().set_destination(0);
-    let row = ui.global::<Player>().get_track_row_height();
-    fetch_daily_from(
-        &ui.as_weak(),
-        &deck,
-        async { None },
-        async { Ok(batch(&["x", "y", "z", "a", "b"])) },
-    );
-    assert_eq!(
-        ui.global::<Player>().get_list_scroll_to(),
-        0.0
-    );
-    assert!(
-        deck.reveal_now.get(),
-        "还不知道在放哪首,接着等"
-    );
-
-    let resume = super::resume_from(
-        &saved_head(Some(101), None),
-        saved_entries(),
-    )
-    .expect("该恢复");
-    super::apply(&ui, &deck, 9, 2, resume);
-
-    assert_eq!(
-        ui.global::<Player>().get_list_scroll_to(),
-        3.0 * row
-    );
-    assert!(!deck.reveal_now.get(), "只滚这一次");
 }
 
 // ── 自动续播跳过别处听过的(用户 2026-11-10 的 5)──
@@ -1196,295 +756,4 @@ fn heard_tracks_still_play_in_other_batches() {
 
     super::advance_auto(&ui, &deck);
     assert_eq!(queue_now(&deck).as_deref(), Some("b"));
-}
-
-// ── 独奏重启后接着上次(用户 2026-11-10 的 6)──
-
-#[cfg(not(target_arch = "wasm32"))]
-fn saved_head(
-    entry_id: Option<i64>,
-    play_order: Option<Vec<i64>>,
-) -> api::QueueHeadDto {
-    api::QueueHeadDto {
-        queue_id: 9,
-        revision: 2,
-        total: 3,
-        intent: None,
-        report: Some(api::QueueReportDto {
-            device_id: "pc".to_owned(),
-            epoch: 1,
-            state_seq: 4,
-            applied_revision: 2,
-            entry_id,
-            play_order,
-            round: 0,
-            position_ms: 61_500,
-            state: app_core::RemotePlayState::Paused,
-            operation: None,
-            play: Some(api::PlayProgressDto {
-                play_event_id: 77,
-                listened_ms: 100_000,
-            }),
-            source: None,
-        }),
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn saved_entries() -> Vec<api::QueueEntryDto> {
-    ["a", "b", "c"]
-        .into_iter()
-        .enumerate()
-        .map(|(at, id)| api::QueueEntryDto {
-            entry_id: 100 + at as i64,
-            position: at as i64,
-            track: track_with_id(id),
-        })
-        .collect()
-}
-
-/// 检查点说停在第二首的 61.5 秒:恢复成那一首那一秒;随机次序照存的那份。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn a_saved_checkpoint_resumes_at_its_track_and_second() {
-    let resume = super::resume_from(
-        &saved_head(Some(101), Some(vec![102, 101, 100])),
-        saved_entries(),
-    )
-    .expect("该恢复");
-
-    assert_eq!(resume.index, 1);
-    assert_eq!(resume.order, Some(vec![2, 1, 0]));
-    assert_eq!(
-        resume.position,
-        core::time::Duration::from_millis(61_500)
-    );
-    assert_eq!(resume.entry_ids, vec![100, 101, 102]);
-}
-
-/// 没有检查点、或检查点指的条目不在这一版里:不瞎猜。原序的次序不当成随机。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn an_unusable_checkpoint_does_not_resume() {
-    assert_eq!(
-        super::resume_from(
-            &saved_head(Some(7), None),
-            saved_entries()
-        ),
-        None
-    );
-    let natural = super::resume_from(
-        &saved_head(Some(100), Some(vec![100, 101, 102])),
-        saved_entries(),
-    )
-    .expect("该恢复");
-    assert_eq!(natural.order, None);
-}
-
-/// 恢复是停着的:装回队列、指着那一首,不自己出声。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn restoring_points_at_the_track_without_playing() {
-    let (ui, deck) = deck_window();
-    let resume = super::resume_from(
-        &saved_head(Some(101), None),
-        saved_entries(),
-    )
-    .expect("该恢复");
-
-    super::apply(&ui, &deck, 9, 2, resume);
-
-    assert_eq!(
-        deck.queue.borrow().current().map(|t| t.id.clone()),
-        Some("b".to_owned())
-    );
-    assert_eq!(deck.execution.identity().0, Some(9));
-    assert!(!ui.global::<Player>().get_is_playing());
-}
-
-/// 恢复接着停下那一段算:同一行起播事件,累计从存下的 100 秒往上加,按下播放出声时
-/// 不另记一次起播。跨着重启听够了也算听过(用户 2026-11-10)。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn restoring_continues_the_play_that_was_stopped() {
-    let (ui, deck) = deck_window();
-    let resume = super::resume_from(
-        &saved_head(Some(101), None),
-        saved_entries(),
-    )
-    .expect("该恢复");
-
-    super::apply(&ui, &deck, 9, 2, resume);
-
-    let play =
-        (*deck.current_play.borrow()).expect("接着那一行");
-    assert_eq!(play.id, 77);
-    assert!(play.continued, "出声时不另记起播");
-    let clock = deck
-        .listen_clock
-        .get()
-        .observe(core::time::Duration::from_millis(63_500));
-    assert_eq!(clock.listened_ms(), 102_000);
-}
-
-/// 日推、电台起播的那一批,重启恢复后还是日推、电台的:接着跳过听过的、接着续电台;
-/// 检查点照样报出它的来源,下一次重启也接得上。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn a_restored_daily_or_radio_queue_keeps_its_source() {
-    let (_ui, deck) = deck_window();
-    for source in [
-        api::QueueSourceDto::Daily,
-        api::QueueSourceDto::Fm,
-        api::QueueSourceDto::Heart {
-            seed: "a".to_owned(),
-        },
-    ] {
-        let mut head = saved_head(Some(101), None);
-        head.report.as_mut().expect("有检查点").source =
-            Some(source.clone());
-        let resume =
-            super::resume_from(&head, saved_entries())
-                .expect("该恢复");
-        deck.queue
-            .borrow_mut()
-            .replace(resume.tracks.clone(), resume.index);
-
-        super::heard::resume_source(
-            &deck,
-            resume.source.as_ref().expect("带着来源"),
-        );
-
-        assert!(super::heard::sourced(&deck), "{source:?}");
-        assert_eq!(
-            super::heard::source(&deck),
-            Some(source)
-        );
-    }
-}
-
-/// 检查点报听了多久,事件行留在手上:下一次检查点、这一段结束时还接着报同一行。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn a_checkpoint_reports_the_play_without_letting_it_go() {
-    let (_ui, deck) = deck_window();
-    let play = super::CurrentPlay {
-        id: 5,
-        duration_ms: 200_000,
-        continued: false,
-    };
-    deck.current_play.replace(Some(play));
-    deck.listen_clock.set(super::ListenClock::resumed(
-        30_000,
-        core::time::Duration::ZERO,
-    ));
-
-    super::checkpoint(&deck, 0);
-
-    assert_eq!(*deck.current_play.borrow(), Some(play));
-    assert_eq!(
-        super::report_listened_so_far(&deck),
-        Some(api::PlayProgressDto {
-            play_event_id: 5,
-            listened_ms: 30_000,
-        })
-    );
-}
-
-// ── 日推按推荐日分段(用户 2026-11-10 的 7)──
-
-/// 推荐日的说法:今天、昨天、几月几号,跨年带年份。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn daily_days_read_as_today_yesterday_or_a_date() {
-    let today =
-        chrono::NaiveDate::from_ymd_opt(2026, 11, 10)
-            .expect("日子");
-    let label = |day| super::facets::day_label(day, today);
-
-    assert_eq!(label("2026-11-10"), "今天");
-    assert_eq!(label("2026-11-09"), "昨天");
-    assert_eq!(label("2026-11-01"), "11月1日");
-    assert_eq!(label("2025-12-31"), "2025年12月31日");
-}
-
-/// 日推列表按推荐日分段。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn the_daily_list_is_split_by_day() {
-    let (ui, deck) = deck_window();
-    let today = daily_day(chrono::Utc::now());
-    let yesterday = today - chrono::Duration::days(1);
-    let mut picks = batch(&["a", "b", "c"]);
-    for (track, day) in picks
-        .tracks
-        .iter_mut()
-        .zip([today, today, yesterday])
-    {
-        track.facets.picked_on = Some(day.to_string());
-    }
-    let (_ticket, shown) =
-        deck.views.begin(ViewSource::Daily);
-    project(&ui, &deck, shown);
-    show(&ui, &deck, picks);
-
-    assert_eq!(
-        headers(&ui),
-        vec!["今天 2 首", "昨天 1 首"]
-    );
-    assert_eq!(queue_ids(&deck), vec!["a", "b", "c"]);
-}
-
-// ── 点开电台不打断正在放的(用户 2026-11-10 的 9)──
-
-/// 有歌在放:点开电台只摆歌单,不另开一批私人 FM。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn opening_radio_does_not_interrupt_what_is_playing() {
-    let (ui, deck) = deck_window();
-    ui.global::<Shell>().set_destination(4);
-    ui.global::<Player>().set_is_playing(true);
-
-    super::radio::open(&ui, &deck);
-
-    assert_eq!(
-        deck.views.current_source(),
-        Some(ViewSource::Radio)
-    );
-    assert!(
-        !ui.global::<Player>().get_tracks_loading(),
-        "只摆手上那份,没去取一批来放"
-    );
-}
-
-/// 暂停着(或重启后恢复)的那一首也不换掉:点开电台只摆歌单。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn opening_radio_keeps_a_paused_queue() {
-    let (ui, deck) = deck_window();
-    ui.global::<Shell>().set_destination(4);
-    deck.queue
-        .borrow_mut()
-        .replace(vec![track_with_id("a")], 0);
-    ui.global::<Player>().set_is_playing(false);
-
-    super::radio::open(&ui, &deck);
-
-    assert!(!ui.global::<Player>().get_tracks_loading());
-    assert_eq!(queue_now(&deck).as_deref(), Some("a"));
-}
-
-/// 什么都没放:点开电台开私人 FM。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn opening_radio_with_nothing_playing_starts_fm() {
-    let (ui, deck) = deck_window();
-    ui.global::<Shell>().set_destination(4);
-
-    super::radio::open(&ui, &deck);
-
-    assert!(
-        ui.global::<Player>().get_tracks_loading(),
-        "什么都没放:开私人 FM,取一批"
-    );
 }

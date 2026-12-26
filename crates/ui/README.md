@@ -16,8 +16,8 @@ src/ 下按职责分成五个目录,哪一组负责什么见 `src/README.md`;下
   覆层分层合成:流动背景 → 3D 场景(铺满整窗)→ 歌名与歌词 → 复用 `PlayerBar` 的
   功能层(`docs/adr/0010`、`docs/adr/0046`)。场景画的是用户选的那个**效果**:封面实物
   (默认)或封面点云,右上角的药丸开菜单切换,选择跟着设备落盘(`src/viz/effect.rs`,
-  `docs/adr/0041`)。主体在宽版式偏左、紧凑版式偏上,由 render3d 的相机移轴做,
-  `.slint` 不平移那张图。曾经的世界空间标注卡与遮挡层已删。
+  `docs/adr/0041`)。封面与歌词怎么分地方由 `slint/playpage.slint` 算(`docs/adr/0046`),封面的
+  中心与边长写进 `Viz.placement`,render3d 的相机照着移轴,`.slint` 不平移那张图。曾经的世界空间标注卡与遮挡层已删。
   无 GPU 端场景与流动背景都是空图,自动退回只剩糊封面的形态。
 - `slint/hero.slint`:海报。底是显卡画的一整张图(流动的底色加跟着音乐动的网点),没有显卡的端
   退回静止的网点蒙版。这里把展开时的几何与指针写进 `Poster`,渲染循环照着画
@@ -41,6 +41,9 @@ src/ 下按职责分成五个目录,哪一组负责什么见 `src/README.md`;下
   实例化之前就知道它多高(抽屉长在 `if` 里,条件子元素引用不到、也不贡献
   preferred 尺寸)。开关的开合由填充底色加右侧文字表达,不靠图标明暗 ——
   深色档下那点亮度差是不可分辨的。
+- `slint/glass.slint`:播放条与抽屉共用的那块毛玻璃;颜色在 `theme.slint` 的 `Glass`,画不出背景模糊的端底不透明。
+- `slint/listview.slint`:自家的按需列表,视口与自己一样大,带右边距里的滚动条;标准库那个右边与底下各短 12px。
+- `slint/tail.slint`:列表最后一行之后留的空怎么拆成空行,给从播放条底下滚过去的那几种列表用。
 - `slint/controls.slint`:跨形态复用的积木 —— `PlayKey`(实底播放键)与 `OutputStrip`(输出设备区,抽屉与个人页共用)。
 - `slint/progress.slint`:横向进度条与音量。两者共用「按下即拖、松手才喊」的手势
   (音量除外:每动一下就该听见)。细轨档的 `pinned` 是给触屏的:手机没有悬停,
@@ -49,10 +52,9 @@ src/ 下按职责分成五个目录,哪一组负责什么见 `src/README.md`;下
   `ListView`(而非 `Flickable` + `for`)—— 歌单详情能到近千行,全量实例化配上每行
   一张封面就是 GB 级内存。代价是 ListView 没有 `spacing`,行间那 4px 由卡片上下
   各让 2px 让出来。
-- `slint/lyrics.slint`:歌词页。整窗行由 Rust 按 `app_core::lyric::window` 选好推来,
-  这里只按 `offset` 画衰减 —— 透明度与字号随行距递减,充当景深。Slint 没有高斯模糊,
-  文字要真模糊得进 3D 走一套字形管线,为几行歌词不值得。
-  拖动只改浏览偏移,不碰播放进度;松手三秒回到跟随。
+- `slint/lyrics.slint`:歌词栏。拿到的是整首歌词与当前行号,排成一张长条,换句时整条往上走;
+  透明度与大小都从「离当前句那条线多远」算出来。远处的模糊是一行盖一块 `backdrop-blur`,只有
+  `Glass.available` 的端才叠。拖动与滚轮只是翻看,不碰播放进度;松手三秒回到跟随。
 - `src/lib.rs`:crate 门面。`build_ui` 完成绑定(头一件是接上按需渲染的唤醒入口);
   帧驱动在 `src/runtime/`:`run_with_renderers` 把渲染通知回调当帧泵,`FrameLoop`
   驱动海报的底、播放页场景与流动背景,按它们交回的需求决定要不要下一帧
@@ -63,8 +65,9 @@ src/ 下按职责分成五个目录,哪一组负责什么见 `src/README.md`;下
   进度与音量也在这里接:音量每动一下就存回本地设置(`api::settings`),
   而**跳转是异步的** —— `bind_seek` 只把请求送到解码线程并立刻挂上「缓冲中」,
   落地与失败由每秒那趟轮询从 `audio::SeekState` 上取(`push_seek_state`)。
-  `LyricFeed` 是歌词的取用口:行表随换歌整批替换并递增代际,播放页每帧问它
-  当前行,靠 (代际, 行号) 判断该不该推新值 —— 每帧无脑推是纯浪费的标脏。
+  `LyricFeed` 是歌词的取用口:行表随换歌整批替换并递增代际,`runtime/lyric_push.rs` 每帧问它,
+  代际变了才把整首推给界面,换句只推行号。新歌的歌词还在路上时它说「还不知道」,不说「没有」:
+  播放页据此决定封面要不要挪。
 - `src/theme.rs`:明暗主题那一位布尔值住在哪。颜色本身全在 `slint/theme.slint`,
   这里只负责开局从 `api::settings` 恢复、拨一下写回去 —— 跟着设备走,不跟着账号
   (与音量同一条理由)。唯一入口是设置页(unicat 日夜开关当主视觉 + 跟随系统单列,
@@ -98,11 +101,11 @@ src/ 下按职责分成五个目录,哪一组负责什么见 `src/README.md`;下
 - `src/pages/account.rs`:登录页绑定,以及"这次失败该说哪句话"。会话失效由
   `handle_session_expiry` 统一处理,任何一条路由拿到 `unauthorized` 都走它。
 - `src/imagery/cover.rs`:封面字节 → `slint::Image`。`decode` 出原分辨率(播放页那张大图
-  要它),`decode_thumbnail` 出 96px 的小图(列表一屏要几十张,只能出小的)。
+  要它),`decode_thumbnail` 按给定边长出小图(曲目行 96px,歌单卡 320px)。
   封面 CDN 会过期给回 HTML 页,失败路径按常态处理,返回 `None` 不 panic。仅原生编译。
-- `src/imagery/artwork.rs`:歌单封面表。内存 → 磁盘 → CDN 三级,键取歌单 id 而不是
-  URL(CDN 会换 URL,按 URL 键整个缓存跟着作废)。回填按 id 重扫模型,
-  不按下标 —— 图回来时列表可能已经换了一批。
+- `src/imagery/artwork.rs`:歌单封面表。内存 → 磁盘 → CDN 三级,卡片滑进可见区才取。
+  平台歌单自己的封面按歌单 id 落盘(CDN 会换 URL),借第一首歌的按 URL 落盘(歌会换)。
+  回填按来源与 id 重扫模型,不按下标 —— 图回来时列表可能已经换了一批。
 - `src/imagery/thumbnail.rs`:曲目行的缩略图。与 `artwork` 是**两套**,差别在键:这边按
   封面 URL 存,因而一张专辑封面被十几首歌共用时只取一次、只占一份。行滑进可见区
   才取(信号来自 `tracklist.slint` 的 `changed wanted`,ListView 复用实例不重跑

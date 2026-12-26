@@ -134,3 +134,72 @@ fn the_progress_strip_follows_the_download_text() {
         .set_download_text(slint::SharedString::new());
     assert!(strip().is_none(), "下载结束,带子该收掉");
 }
+
+// ── 已下载页空着的两种原因 ──
+
+fn downloads_page() -> MainWindow {
+    let ui = crate::signed_in(false);
+    ui.window()
+        .set_size(slint::LogicalSize::new(1200.0, 800.0));
+    ui.global::<Shell>().set_destination(5);
+    ui
+}
+
+/// 已下载页此刻空着的样子:没下载过,还是搜索没搜到。
+fn blanks(ui: &MainWindow) -> [bool; 2] {
+    ["no-downloads", "no-match"].map(|id| {
+        crate::present(
+            ui,
+            &format!("DownloadManager::{id}"),
+        )
+    })
+}
+
+/// 一首都没下载过:说清从哪下载,也不摆「已选择 0 首」。有歌、只是没搜到,是另一句话。
+#[test]
+fn an_empty_download_page_says_which_kind_of_empty() {
+    let ui = downloads_page();
+    let downloads = ui.global::<ui::Downloads>();
+    assert_eq!(blanks(&ui), [true, false]);
+    assert!(!crate::present(
+        &ui,
+        "DownloadManager::selection-row"
+    ));
+
+    // 总数算的是整份目录,搜索不改它
+    downloads.set_totals(slint::ModelRc::new(
+        slint::VecModel::from(vec![ui::PosterStat {
+            value: "2".into(),
+            unit: "首".into(),
+        }]),
+    ));
+    assert_eq!(blanks(&ui), [false, true]);
+    assert!(crate::present(
+        &ui,
+        "DownloadManager::selection-row"
+    ));
+
+    downloads.set_rows(slint::ModelRc::new(
+        slint::VecModel::from(vec![
+            ui::DownloadRow::default(),
+        ]),
+    ));
+    assert_eq!(blanks(&ui), [false, false]);
+}
+
+/// 没授权、目录打不开时没有读到,不说成「还没有下载过」。
+#[test]
+fn an_unreadable_folder_is_not_called_empty() {
+    let ui = downloads_page();
+    ui.global::<ui::Downloads>()
+        .set_note("无法读取已下载歌曲: 没有权限".into());
+    let title = |text: &str| {
+        testing::ElementHandle::find_by_accessible_label(
+            &ui, text,
+        )
+        .next()
+        .is_some()
+    };
+    assert!(title("没有读到已下载的歌"));
+    assert!(!title("还没有下载过歌"));
+}

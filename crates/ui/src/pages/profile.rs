@@ -9,6 +9,7 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 mod netease;
 
 use crate::Profile;
+use crate::numerals::grouped;
 use crate::{ArtistRankRow, MainWindow};
 
 pub(crate) fn bind(ui: &MainWindow) {
@@ -26,6 +27,9 @@ pub(crate) fn bind(ui: &MainWindow) {
 
 /// 取一次收听统计,摆上页面。
 fn fetch_stats(ui: &MainWindow) {
+    // 上次没取到的那句话先收走:页面回到「正在取」,重试才看得出反应。
+    ui.global::<Profile>()
+        .set_error(slint::SharedString::new());
     let weak = ui.as_weak();
     let _ = slint::spawn_local(async move {
         let result = api::stats().await;
@@ -46,13 +50,13 @@ fn show(ui: &MainWindow, stats: &api::StatsDto) {
     ui.global::<Profile>()
         .set_username(stats.username.as_str().into());
     ui.global::<Profile>().set_month_plays(
-        format!("{} 次", stats.month_plays).into(),
+        grouped(stats.month_plays.into()).into(),
     );
     ui.global::<Profile>().set_distinct_tracks(
-        format!("{} 首", stats.distinct_tracks).into(),
+        grouped(stats.distinct_tracks.into()).into(),
     );
     ui.global::<Profile>().set_streak_days(
-        format!("{} 天", stats.streak_days).into(),
+        grouped(stats.streak_days.into()).into(),
     );
 
     // 条长按榜首归一:榜单要读的是相对多少,不是绝对次数(那个在右侧数字上)。
@@ -65,8 +69,11 @@ fn show(ui: &MainWindow, stats: &api::StatsDto) {
         .iter()
         .map(|artist| ArtistRankRow {
             name: artist.name.as_str().into(),
-            plays_text: format!("{} 次", artist.plays)
-                .into(),
+            plays_text: format!(
+                "{} 次",
+                grouped(artist.plays.into())
+            )
+            .into(),
             ratio: artist.plays as f32 / most as f32,
         })
         .collect();
@@ -76,4 +83,47 @@ fn show(ui: &MainWindow, stats: &api::StatsDto) {
     ui.global::<Profile>()
         .set_error(slint::SharedString::new());
     ui.global::<Profile>().set_loaded(true);
+}
+
+#[cfg(test)]
+mod tests {
+    use similar_asserts::assert_eq;
+    use slint::Model as _;
+
+    use super::*;
+
+    /// 三个大数与榜上的次数都带千分位,和海报上的数一个写法。
+    #[test]
+    fn big_numbers_are_grouped_by_thousands() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = MainWindow::new().expect("建不出主窗口");
+        show(
+            &ui,
+            &api::StatsDto {
+                username: "yb".to_owned(),
+                month_plays: 2139,
+                distinct_tracks: 1_234_567,
+                streak_days: 23,
+                top_artists: vec![api::TopArtistDto {
+                    name: "甲".to_owned(),
+                    plays: 1080,
+                }],
+            },
+        );
+        let profile = ui.global::<Profile>();
+        assert_eq!(profile.get_month_plays(), "2,139");
+        assert_eq!(
+            profile.get_distinct_tracks(),
+            "1,234,567"
+        );
+        assert_eq!(profile.get_streak_days(), "23");
+        assert_eq!(
+            profile
+                .get_artists()
+                .row_data(0)
+                .expect("榜上有一位")
+                .plays_text,
+            "1,080 次"
+        );
+    }
 }

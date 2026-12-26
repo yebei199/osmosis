@@ -12,8 +12,8 @@ impl Scene {
     /// 按新尺寸重建离屏目标纹理,把相机的 RenderTarget 指过去,释放旧纹理。
     ///
     /// 相机的投影长宽比由 bevy 每帧依据渲染目标尺寸自动更新,无需在此处理;**距离**也不必动 ——
-    /// 点云是铺满视野的环境效果,竖视口不后撤(见 `camera::BASE_CAMERA_POS`),封面实物自己
-    /// 按视口收尺寸。移轴镜头跟着尺寸走,下一帧由 `apply_lens` 重算。
+    /// 点云是铺满视野的环境效果,竖视口不后撤(见 `camera::BASE_CAMERA_POS`),封面实物的
+    /// 尺寸由界面给。移轴镜头跟着尺寸走,下一帧由 `apply_lens` 重算。
     /// 重建后 `image` 置空,下一帧重新把新纹理导入 Slint。
     pub(crate) fn resize(
         &mut self,

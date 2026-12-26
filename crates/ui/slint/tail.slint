@@ -1,0 +1,12 @@
+// 列表最后一行之后留的空。播放条悬在列表上面,留够这一截,最后一行才滚得到条的上方。
+//
+// 空拆成几个与行差不多高的空行,不加高最后一行:ListView 按看得见的行的平均高估总长,
+// 一行特别高,滚到底时总长与滚动条就跳一截,手指一甩也停在离底还差一截的地方。
+export global ListTail {
+    public pure function rows(tail: length, row-height: length) -> int {
+        return tail <= 0px ? 0 : max(1, round(tail / row-height));
+    }
+    public pure function height(tail: length, row-height: length) -> length {
+        return tail / max(1, self.rows(tail, row-height));
+    }
+}

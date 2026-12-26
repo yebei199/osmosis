@@ -1,32 +1,117 @@
 //! 歌单封面:取一次、记住、下次直接给。
 //!
 //! 两级:进程内一张表,以及磁盘上一个目录(见 `docs/adr/0015` —— 客户端不建库,
-//! 封面落磁盘)。**按歌单标识存,不按 URL 存**:平台的 CDN 会换 URL,拿它当键
-//! 等于每换一次全部作废。
+//! 封面落磁盘)。表按歌单记;磁盘上按什么记,要看这张封面是谁的(见 [`Cover`])。
 //!
 //! 取不到就没有图 —— 封面是装饰,拿不到它不该挡住任何事(与 `crate::imagery::cover`
 //! 同一条规矩:CDN 过期后回的是 HTML 错误页,不是图)。
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use slint::ComponentHandle;
 
+use super::cover::{
+    ThumbnailPixels, from_disk, from_network,
+};
+use super::thumbnail;
 use crate::Library;
-use crate::MainWindow;
+use crate::{MainWindow, PlaylistRow};
 
-/// 进程内的封面表:歌单标识 → 已解码的图。
-///
-/// 只增不删。三十几个歌单的缩略图在内存里不值得一套淘汰策略 —— 真到了要给
-/// 每一行曲目配图那天(973 行),那时才需要可见区加载与 LRU,而那是另一件事。
+/// 歌单卡上那张方封面的边长上限。宽屏一格约 185px,手机两格各约 190px、三倍屏,
+/// 取中间:桌面上够清楚,手机上略软,一张 400KB。
+const CARD_SIZE: u32 = 320;
+
+/// 内存里最多留几张,满了丢最早取的。约 25MB;已经摆在行里的不受影响。
+const CAPACITY: usize = 64;
+
+/// 哪个歌单:来源(`PlaylistRow.source`)与标识。标识只在同一个来源里唯一,
+/// 单拿它当键,本地的 3 会顶着平台的 3 的封面。
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Owner {
+    pub source: i32,
+    pub id: String,
+}
+
+impl Owner {
+    fn of(row: &PlaylistRow) -> Self {
+        Self {
+            source: row.source,
+            id: row.id.to_string(),
+        }
+    }
+}
+
+/// 一张歌单封面的地址,以及它是谁的 —— 后者决定磁盘上按什么记。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Cover {
+    /// 平台给这个歌单的。CDN 会换地址,所以按歌单标识存。
+    Own(String),
+    /// 借它第一首歌的。歌会换,所以按地址存,和曲目缩略图放在一起:那里启动时会削。
+    Borrowed(String),
+}
+
+impl Cover {
+    fn url(&self) -> &str {
+        match self {
+            Self::Own(url) | Self::Borrowed(url) => url,
+        }
+    }
+
+    fn file(&self, owner: &Owner) -> Option<File> {
+        match self {
+            Self::Own(_) => {
+                cache_name(&owner.id).map(|name| {
+                    File::Playlist(format!("{name}-card"))
+                })
+            }
+            Self::Borrowed(url) => {
+                thumbnail::cache_name(url).map(|name| {
+                    File::Track(format!("{name}-card"))
+                })
+            }
+        }
+    }
+}
+
+/// 磁盘上的一份。名字带着「-card」:同一个目录里还有 96px 的缩略图。
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum File {
+    Playlist(String),
+    Track(String),
+}
+
+impl File {
+    fn load(&self) -> Option<Vec<u8>> {
+        match self {
+            Self::Playlist(name) => api::load_artwork(name),
+            Self::Track(name) => {
+                api::load_track_artwork(name)
+            }
+        }
+    }
+
+    fn save(&self, bytes: &[u8]) {
+        match self {
+            Self::Playlist(name) => {
+                api::save_artwork(name, bytes);
+            }
+            Self::Track(name) => {
+                api::save_track_artwork(name, bytes);
+            }
+        }
+    }
+}
+
+/// 进程内的封面表。克隆出来的是同一份。
 #[derive(Clone, Default)]
 pub struct Artwork {
-    memory: Rc<RefCell<HashMap<String, slint::Image>>>,
+    pictures: Rc<RefCell<VecDeque<(Owner, slint::Image)>>>,
     /// 已经在取的那些,免得同一个歌单被连点几次就发几次请求。
-    inflight: Rc<RefCell<HashMap<String, ()>>>,
-    /// 平台给的封面地址。海报要自己取一张大的(见 `music::poster`)。
-    urls: Rc<RefCell<HashMap<String, String>>>,
+    inflight: Rc<RefCell<HashSet<Owner>>>,
+    /// 每个歌单此刻该用哪张。海报要照它取一张大的(见 `music::poster`)。
+    covers: Rc<RefCell<HashMap<Owner, Cover>>>,
 }
 
 /// 歌单标识变成一个安全的文件名。
@@ -58,89 +143,113 @@ pub fn cache_name(playlist_id: &str) -> Option<String> {
 
 impl Artwork {
     /// 已经有的那一张。
-    pub fn get(
-        &self,
-        playlist_id: &str,
-    ) -> Option<slint::Image> {
-        self.memory.borrow().get(playlist_id).cloned()
+    fn get(&self, owner: &Owner) -> Option<slint::Image> {
+        self.pictures
+            .borrow()
+            .iter()
+            .find(|(known, _)| known == owner)
+            .map(|(_, picture)| picture.clone())
     }
 
-    /// 这个平台歌单的封面地址;没有封面、或列表里还没见过它就是 `None`。
-    pub fn url(&self, playlist_id: &str) -> Option<String> {
-        self.urls.borrow().get(playlist_id).cloned()
+    /// 这个歌单的封面地址;没有封面、或者还没人要过就是 `None`。
+    pub fn url(&self, owner: &Owner) -> Option<String> {
+        self.covers
+            .borrow()
+            .get(owner)
+            .map(|cover| cover.url().to_owned())
     }
 
     /// 记住一张。
-    fn put(&self, playlist_id: &str, image: slint::Image) {
-        self.memory
-            .borrow_mut()
-            .insert(playlist_id.to_owned(), image);
+    fn put(&self, owner: Owner, picture: slint::Image) {
+        self.drop_picture(&owner);
+        let mut pictures = self.pictures.borrow_mut();
+        pictures.push_back((owner, picture));
+        while pictures.len() > CAPACITY {
+            pictures.pop_front();
+        }
     }
 
-    /// 这个歌单的封面是不是已经在路上了。
-    fn claim(&self, playlist_id: &str) -> bool {
-        self.inflight
+    fn drop_picture(&self, owner: &Owner) {
+        self.pictures
             .borrow_mut()
-            .insert(playlist_id.to_owned(), ())
-            .is_none()
+            .retain(|(known, _)| known != owner);
     }
 
-    fn release(&self, playlist_id: &str) {
-        self.inflight.borrow_mut().remove(playlist_id);
+    /// 占住「在取」的名额;已经在路上了就是 `false`。
+    fn claim(&self, owner: &Owner) -> bool {
+        self.inflight.borrow_mut().insert(owner.clone())
+    }
+
+    fn release(&self, owner: &Owner) {
+        self.inflight.borrow_mut().remove(owner);
+    }
+
+    /// 这张图还是不是这个歌单此刻该用的。取图的路上封面可能已经换了。
+    fn still_wants(
+        &self,
+        owner: &Owner,
+        cover: &Cover,
+    ) -> bool {
+        self.covers.borrow().get(owner) == Some(cover)
     }
 }
 
 /// 确保某个歌单的封面在手上,拿到之后把列表里对应那一行填上。
 ///
 /// 三步依次问:内存里有吗 → 磁盘上有吗 → 向 CDN 要。只有第一步在 UI 线程上
-/// 答;后两步的读盘与解码都在后台(#117 —— 歌单列表一刷新,三十几张封面
-/// 在 UI 线程上逐张按原分辨率解码,界面就冻一下)。
+/// 答;后两步的读盘与解码都在后台(#117)。
 pub fn ensure(
     ui: &MainWindow,
     art: &Artwork,
-    playlist_id: &str,
-    url: &str,
+    owner: &Owner,
+    cover: Cover,
 ) {
-    if url.is_empty() {
+    if cover.url().is_empty() {
         return;
     }
-    art.urls
+    let was = art
+        .covers
         .borrow_mut()
-        .insert(playlist_id.to_owned(), url.to_owned());
-    if art.get(playlist_id).is_some()
-        || !art.claim(playlist_id)
+        .insert(owner.clone(), cover.clone());
+    // 借来的那张换了一首歌:手上的是上一首的
+    if let (
+        Some(Cover::Borrowed(old)),
+        Cover::Borrowed(new),
+    ) = (&was, &cover)
+        && old != new
     {
+        art.drop_picture(owner);
+    }
+    if art.get(owner).is_some() {
+        // 行可能是刚建的(又搜了一次),图却早就在手上
+        apply(ui, art);
         return;
     }
-
-    let _ = slint::spawn_local(load(
-        ui.as_weak(),
-        art.clone(),
-        playlist_id.to_owned(),
-        url.to_owned(),
-    ));
+    if art.claim(owner) {
+        let _ = slint::spawn_local(load(
+            ui.as_weak(),
+            art.clone(),
+            owner.clone(),
+            cover,
+        ));
+    }
 }
 
 /// 先问磁盘,没有再上网;拿到了摆上。
-///
-/// 解成与曲目行同一档的缩略图:列表那格 40px、详情页那张 28px,
-/// 原分辨率解出来一个像素也用不上,只白占内存。
 async fn load(
     weak: slint::Weak<MainWindow>,
     art: Artwork,
-    playlist_id: String,
-    url: String,
+    owner: Owner,
+    cover: Cover,
 ) {
-    let name = cache_name(&playlist_id);
-
-    let on_disk = name.clone();
+    let file = cover.file(&owner);
+    let on_disk = file.clone();
     let cached = api::off_thread(move || {
-        let name = on_disk?;
-        let bytes = api::load_artwork(&name)?;
+        let file = on_disk?;
         let (pixels, rewrite) =
-            crate::imagery::cover::from_disk(&bytes)?;
+            from_disk(&file.load()?, CARD_SIZE)?;
         if let Some(png) = rewrite {
-            api::save_artwork(&name, &png);
+            file.save(&png);
         }
         Some(pixels)
     })
@@ -149,25 +258,31 @@ async fn load(
 
     let pixels = match cached {
         Some(pixels) => Some(pixels),
-        None => download(&url, name).await,
+        None => download(cover.url(), file).await,
     };
-    art.release(&playlist_id);
+    art.release(&owner);
 
+    let Some(ui) = weak.upgrade() else { return };
+    if !art.still_wants(&owner, &cover) {
+        // 取图的路上封面换了,而名额一直占着:现在替它去取新的那张
+        let now = art.covers.borrow().get(&owner).cloned();
+        if let Some(now) = now {
+            ensure(&ui, &art, &owner, now);
+        }
+        return;
+    }
     let Some(pixels) = pixels else {
         return;
     };
-    art.put(&playlist_id, slint::Image::from_rgba8(pixels));
-
-    if let Some(ui) = weak.upgrade() {
-        apply(&ui, &art);
-    }
+    art.put(owner, slint::Image::from_rgba8(pixels));
+    apply(&ui, &art);
 }
 
 /// 向 CDN 要一张,后台解码并落盘。
 async fn download(
     url: &str,
-    name: Option<String>,
-) -> Option<crate::imagery::cover::ThumbnailPixels> {
+    file: Option<File>,
+) -> Option<ThumbnailPixels> {
     let Ok(bytes) = api::fetch_bytes(url).await else {
         // 封面取不到是常态,不是故障:CDN 会过期,也会挡住不常见的 UA
         log::debug!("取封面失败: {url}");
@@ -176,11 +291,11 @@ async fn download(
 
     api::off_thread(move || {
         let (pixels, store) =
-            crate::imagery::cover::from_network(&bytes)?;
-        if let Some(name) = name
+            from_network(&bytes, CARD_SIZE)?;
+        if let Some(file) = file
             && let Some(png) = store
         {
-            api::save_artwork(&name, &png);
+            file.save(&png);
         }
         Some(pixels)
     })
@@ -203,25 +318,15 @@ pub fn apply(ui: &MainWindow, art: &Artwork) {
             let Some(mut row) = rows.row_data(i) else {
                 continue;
             };
-            let Some(image) = art.get(row.id.as_str())
+            let Some(picture) = art.get(&Owner::of(&row))
             else {
                 continue;
             };
-            if row.cover.size().width == 0 {
-                row.cover = image;
+            if row.cover != picture {
+                row.cover = picture;
                 rows.set_row_data(i, row);
             }
         }
-    }
-
-    // 详情页那张大的:当前打开的歌单如果有图,一并推上去
-    if let Some(image) = art.get(
-        ui.global::<Library>()
-            .get_open_playlist_id()
-            .as_str(),
-    ) {
-        ui.global::<Library>()
-            .set_open_playlist_cover(image);
     }
 }
 
@@ -264,13 +369,28 @@ mod tests {
         );
     }
 
-    /// 空标识没有缓存文件。
-    ///
-    /// 「我喜欢的」就是空标识(它是账号的属性,不是一个歌单实体),
-    /// 不特判的话它会和别的空串挤在同一个文件上。
+    /// 空标识没有缓存文件,不特判的话它会和别的空串挤在同一个文件上。
     #[test]
     fn an_empty_id_has_no_cache_file() {
         assert_eq!(cache_name(""), None);
+    }
+
+    /// 平台歌单换了 CDN 地址还是那一份;借来的封面换了一首歌就是另一份。
+    #[test]
+    fn a_borrowed_cover_is_filed_by_its_address() {
+        let owner = platform("163");
+        let own = |url: &str| {
+            Cover::Own(url.to_owned()).file(&owner)
+        };
+        let borrowed = |url: &str| {
+            Cover::Borrowed(url.to_owned()).file(&owner)
+        };
+
+        assert!(own("a").is_some());
+        assert_eq!(own("a"), own("b"));
+        assert!(borrowed("a").is_some());
+        assert_ne!(borrowed("a"), borrowed("b"));
+        assert_ne!(own("a"), borrowed("a"));
     }
 
     // ── 取一次的那道闸([`ensure`] 与 [`apply`])──
@@ -280,7 +400,24 @@ mod tests {
 
     use slint::{Model as _, ModelRc, VecModel};
 
-    use crate::{PlaylistRow, Session, Shell};
+    use crate::{Session, Shell};
+
+    const LOCAL: i32 = 2;
+
+    fn platform(id: &str) -> Owner {
+        Owner {
+            source: 1,
+            id: id.to_owned(),
+        }
+    }
+
+    fn own(url: &str) -> Cover {
+        Cover::Own(url.to_owned())
+    }
+
+    fn borrowed(url: &str) -> Cover {
+        Cover::Borrowed(url.to_owned())
+    }
 
     /// 一张 1×1 的图。有没有图才是被测的东西,画的什么无关紧要。
     fn image() -> slint::Image {
@@ -291,14 +428,13 @@ mod tests {
         )
     }
 
-    /// 一行歌单,封面槽空着。
+    /// 一行平台歌单,封面槽空着。
     fn row(id: &str) -> PlaylistRow {
         PlaylistRow {
             id: id.into(),
             name: "歌单".into(),
-            subtitle: "1 首".into(),
-            source: 0,
-            cover: slint::Image::default(),
+            source: 1,
+            ..Default::default()
         }
     }
 
@@ -314,6 +450,17 @@ mod tests {
         ui
     }
 
+    /// 第几行的封面有多宽,没有就是 0。
+    fn cover_width(ui: &MainWindow, index: usize) -> u32 {
+        ui.global::<Library>()
+            .get_playlists()
+            .row_data(index)
+            .expect("这一行该在")
+            .cover
+            .size()
+            .width
+    }
+
     /// 平台没给封面时不占「正在取」的名额。
     ///
     /// 占了的话,以后这个歌单**真的**有封面了也再取不到 —— 那张表只增不减,
@@ -323,107 +470,118 @@ mod tests {
         let ui = window_with(vec![row("163")]);
         let art = Artwork::default();
 
-        ensure(&ui, &art, "163", "");
+        ensure(&ui, &art, &platform("163"), own(""));
 
         assert!(
-            art.claim("163"),
+            art.claim(&platform("163")),
             "空 URL 什么都没发出去,不该把这个歌单占住"
         );
+        assert_eq!(art.url(&platform("163")), None);
     }
 
-    /// 内存里已经有的那张不再取一遍。
+    /// 内存里已经有的那张不再取一遍,而且当场摆进行里。
     ///
-    /// 列表每次刷新都会把每一行都问一遍(见 `playlist::fetch_covers`),
-    /// 不认这一步就是每刷新一次把三十几张封面全下一遍。
+    /// 卡片每次滑进来都会问一遍;又搜一次时行是新建的,图却早就在手上。
     #[test]
     fn a_cover_already_in_memory_is_not_fetched_again() {
         let ui = window_with(vec![row("163")]);
         let art = Artwork::default();
-        art.put("163", image());
+        let owner = platform("163");
+        art.put(owner.clone(), image());
 
-        ensure(&ui, &art, "163", "https://cdn/163.jpg");
+        ensure(&ui, &art, &owner, own("https://cdn/1.jpg"));
 
         assert!(
-            art.claim("163"),
+            art.claim(&owner),
             "手上已经有图了,不该再发一次请求"
         );
+        assert_eq!(cover_width(&ui, 0), 1);
     }
 
-    /// 同一个歌单连点几次只发一次请求。
+    /// 同一个歌单连着问几次只发一次请求。
     ///
-    /// 点开歌单、返回、再点开,每一下都会走到这里 —— 没有这道闸就是几条
+    /// 卡片滑出去又滑回来,每一下都会走到这里 —— 没有这道闸就是几条
     /// 并发的下载抢同一张图,而它们最后写进的是同一格。
     #[test]
     fn a_cover_already_on_its_way_is_not_asked_for_twice() {
         let ui = window_with(vec![row("163")]);
         let art = Artwork::default();
+        let owner = platform("163");
 
-        ensure(&ui, &art, "163", "https://cdn/163.jpg");
-        ensure(&ui, &art, "163", "https://cdn/163.jpg");
+        ensure(&ui, &art, &owner, own("https://cdn/1.jpg"));
+        ensure(&ui, &art, &owner, own("https://cdn/1.jpg"));
 
         assert!(
-            !art.claim("163"),
+            !art.claim(&owner),
             "第一次就该把这个歌单占住,后面几次才有东西可挡"
         );
         assert!(
-            art.get("163").is_none(),
+            art.get(&owner).is_none(),
             "图还在路上,这时不该有任何东西被摆进内存表"
         );
     }
 
-    /// 手上的封面按标识回填到行里,而不是按下标。
-    ///
-    /// 行会因为刷新、搜索、改名而换位置 —— 记下的下标随时会指向另一个歌单,
-    /// 而那时列表里显示的就是别人的封面,两边都不报错。
+    /// 本地歌单的第一首换了:借来的旧封面作废,路上那张旧的回来也不要。
     #[test]
-    fn covers_are_filled_in_by_id_not_by_position() {
-        let ui =
-            window_with(vec![row("163"), row("24381616")]);
+    fn a_new_first_track_replaces_the_borrowed_cover() {
+        let ui = window_with(Vec::new());
         let art = Artwork::default();
-        art.put("24381616", image());
+        let owner = Owner {
+            source: LOCAL,
+            id: "3".to_owned(),
+        };
+        ensure(&ui, &art, &owner, borrowed("old"));
+        art.put(owner.clone(), image());
+
+        ensure(&ui, &art, &owner, borrowed("new"));
+
+        assert!(art.get(&owner).is_none());
+        assert_eq!(art.url(&owner).as_deref(), Some("new"));
+        assert!(!art.still_wants(&owner, &borrowed("old")));
+        assert!(art.still_wants(&owner, &borrowed("new")));
+    }
+
+    /// 手上的封面按来源与标识回填到行里,而不是按下标。
+    ///
+    /// 行会因为刷新、搜索、改名而换位置;本地歌单又会撞上平台歌单的标识 ——
+    /// 认错了,列表里显示的就是别人的封面,两边都不报错。
+    #[test]
+    fn covers_are_filled_in_by_owner_not_by_position() {
+        let ui = window_with(vec![
+            row("163"),
+            PlaylistRow {
+                source: LOCAL,
+                ..row("24381616")
+            },
+            row("24381616"),
+        ]);
+        let art = Artwork::default();
+        art.put(platform("24381616"), image());
 
         apply(&ui, &art);
 
-        let rows = ui.global::<Library>().get_playlists();
         assert_eq!(
-            rows.row_data(0)
-                .expect("第一行该在")
-                .cover
-                .size()
-                .width,
+            cover_width(&ui, 0),
             0,
             "手上没有这个歌单的图,第一行不该被填上别人的"
         );
         assert_eq!(
-            rows.row_data(1)
-                .expect("第二行该在")
-                .cover
-                .size()
-                .width,
-            1
+            cover_width(&ui, 1),
+            0,
+            "同一个标识的本地歌单是另一个歌单"
         );
+        assert_eq!(cover_width(&ui, 2), 1);
     }
 
-    /// 当前打开的那个歌单,详情页那张大图也一并推上去。
-    ///
-    /// 详情页按标识索引而不是名字 —— 两个歌单可以同名,而封面挂错了
-    /// 只有人眼看得出来。
+    /// 表有上限:搜了很多次歌单,最早那几张先走。
     #[test]
-    fn the_open_playlist_gets_its_own_big_cover() {
-        let ui = window_with(vec![row("163")]);
+    fn the_oldest_pictures_are_dropped_past_the_capacity() {
         let art = Artwork::default();
-        art.put("163", image());
-        ui.global::<Library>()
-            .set_open_playlist_id("163".into());
-
-        apply(&ui, &art);
-
-        assert_eq!(
-            ui.global::<Library>()
-                .get_open_playlist_cover()
-                .size()
-                .width,
-            1
-        );
+        for index in 0..=CAPACITY {
+            art.put(platform(&index.to_string()), image());
+        }
+        assert_eq!(art.pictures.borrow().len(), CAPACITY);
+        assert!(art.get(&platform("0")).is_none());
+        assert!(art.get(&platform("1")).is_some());
     }
 }

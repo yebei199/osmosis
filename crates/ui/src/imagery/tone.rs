@@ -57,11 +57,16 @@ pub fn tones_of(hues: &[Hue]) -> Option<ToneSet> {
         .get(1)
         .copied()
         .unwrap_or_else(|| lead.turned(COMPANION));
-    Some(ToneSet {
+    Some(duotone(lead, mate))
+}
+
+/// 双色印刷的两种颜色定出的一整套:`lead` 铺底,`mate` 印网点。
+pub fn duotone(lead: Hue, mate: Hue) -> ToneSet {
+    ToneSet {
         tinted: true,
         light: tone(lead, mate, &LIGHT),
         dark: tone(lead, mate, &DARK),
-    })
+    }
 }
 
 fn tone(lead: Hue, mate: Hue, scheme: &Scheme) -> Tone {

@@ -156,3 +156,45 @@ fn only_our_playlists_are_sortable() {
     assert!(is_sortable(Source::Local));
     assert!(!is_sortable(Source::Platform));
 }
+
+fn row_named(id: &str, name: &str) -> PlaylistRow {
+    to_row(&PlaylistDto {
+        source: PlaylistSource::Local,
+        id: id.to_owned(),
+        name: name.to_owned(),
+        cover: None,
+        track_count: 1,
+    })
+}
+
+/// 没有封面的歌单印名字的头一个字;空格不算字,没有名字就空着。
+#[test]
+fn a_bare_playlist_shows_its_first_letter() {
+    for (name, initial) in [
+        ("睡前", "睡"),
+        (" jazz", "J"),
+        ("🎧 通勤", "🎧"),
+        ("", ""),
+    ] {
+        assert_eq!(row_named("1", name).initial, initial);
+    }
+}
+
+/// 占位色按标识定:改名不换色,挨着的几个歌单不撞色,永远落在副色板里。
+#[test]
+fn the_placeholder_colour_belongs_to_the_playlist() {
+    assert_eq!(
+        row_named("7", "旧名").hue,
+        row_named("7", "新名").hue
+    );
+    let hues: std::collections::HashSet<i32> = (1..=9)
+        .map(|id: i32| row_named(&id.to_string(), "").hue)
+        .collect();
+    assert_eq!(hues.len(), 9);
+    for id in ["", "24381616", "123456789012", "é"] {
+        assert!(
+            (0..12).contains(&row_named(id, "").hue),
+            "{id}"
+        );
+    }
+}
