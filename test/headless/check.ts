@@ -32,8 +32,8 @@ function focusedId(windows: NiriWindow[]): number | undefined {
   return windows.find((w) => w.is_focused)?.id;
 }
 
-// Unique colours and the share of non-black pixels in the central band, where
-// the Home nebula slot and the card wall sit. A missing GPU texture leaves it flat.
+// Unique colours and the share of non-black pixels in the central band, where the
+// page content sits. A missing GPU texture leaves it flat.
 function pixelStats(png: string): { colors: number; lit: number } {
   const crop = ["-gravity", "center", "-crop", "80%x60%+0+0"];
   const colors = spawnSync(["magick", png, ...crop, "-format", "%k", "info:"], { stdout: "pipe" });

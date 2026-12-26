@@ -27,6 +27,10 @@ mod downloads;
 mod updater;
 
 #[cfg(target_os = "android")]
+#[path = "../../viz_seam.rs"]
+mod viz_seam;
+
+#[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 fn android_main(app: slint::android::AndroidApp) {
     android_logger::init_once(
@@ -87,118 +91,9 @@ fn android_main(app: slint::android::AndroidApp) {
     slint::android::init(app)
         .expect("slint android init failed");
 
-    // 下面这段渲染器分派与 apps/desktop **逐字相同**,故意不抽:签名漂移编译器会一起报错。
-    // 曾抽成 render3d::run(scene) 试过,划不来:重复的只有这几行闭包,却要给 render3d
-    // 加 ui 依赖、把它从「产帧的 3D 桥」抬成「驱动整个 app」,越过 SRP。入口 crate 本就
-    // 同时依赖 ui 与 render3d,是接 seam 的天然组合根。
-    let scene = render3d::Scene::new();
-    // 导航选中器的独立 wgpu pass,复用 scene 的共享 device/queue。
-    let mut nav = render3d::NavGlassPass::new(
-        scene.device(),
-        scene.queue(),
-    );
-    // 点云、卡墙与卡墙预热三个闭包共用同一个 Scene(同线程,RefCell 即可)。
-    let scene =
-        std::rc::Rc::new(std::cell::RefCell::new(scene));
-    let wall_scene = scene.clone();
-    let prewarm_scene = scene.clone();
-    // seam:把 ui 的 NavGlassControls / VizControls 平凡拷成 render3d 的镜像参数。
-    // 两个闭包分别驱动导航选中器与播放页视觉。
+    let mut scene = render3d::Scene::new();
     ui::run_with_renderers(
-        move |n| {
-            Some(nav.render_frame(&render3d::NavParams {
-                strip_w: n.strip_w,
-                strip_h: n.strip_h,
-                lead: n.lead,
-                lag: n.lag,
-                cross: n.cross,
-                slot: n.slot,
-                thick: n.thick,
-                horizontal: n.horizontal,
-                scale: n.scale,
-                dark: n.dark,
-            }))
-        },
-        move |v, w, h| {
-            // 场景那一趟只在播放页开着时走(#87):它是一整帧 bevy 全绘,
-            // 而且进门就把卡墙的相机关掉 —— 常驻会把音乐页的墙渲没。
-            if !v.needs_scene {
-                return Some(slint::Image::default());
-            }
-            Some(scene.borrow_mut().render_viz_frame(
-                &render3d::VizFrame {
-                    time: v.time,
-                    audio: &v.audio,
-                    cover: match &v.cover {
-                        ui::CoverUpdate::Unchanged => {
-                            render3d::CoverUpdate::Unchanged
-                        }
-                        ui::CoverUpdate::Clear => {
-                            render3d::CoverUpdate::Clear
-                        }
-                        ui::CoverUpdate::Show(c) => {
-                            render3d::CoverUpdate::Show(
-                                c.width,
-                                c.height,
-                                c.rgba.as_slice(),
-                            )
-                        }
-                    },
-                    pointer: render3d::Pointer {
-                        x: v.pointer.x,
-                        y: v.pointer.y,
-                        down: v.pointer.down,
-                        active: v.pointer.active,
-                    },
-                    effect: v.effect,
-                    compact: v.compact,
-                    width: w,
-                    height: h,
-                },
-            ))
-        },
-        // 卡墙(#66):同一个 seam 模式,位姿与封面逐字段平凡拷。
-        move |c| {
-            Some(
-                wall_scene.borrow_mut().render_wall_frame(
-                    &render3d::WallFrame {
-                        width: c.width,
-                        height: c.height,
-                        cam: render3d::WallCamera {
-                            dolly: c.dolly,
-                            perspective: c.perspective,
-                        },
-                        foil: c.foil,
-                        cards: c
-                            .cards
-                            .iter()
-                            .map(|k| render3d::WallCard {
-                                x: k.x,
-                                y: k.y,
-                                z: k.z,
-                                rot_y: k.rot_y,
-                                rot_x: k.rot_x,
-                                dim: k.dim,
-                                size: k.size,
-                            })
-                            .collect(),
-                        covers: c
-                            .covers
-                            .iter()
-                            .map(|k| render3d::WallCover {
-                                slot: k.slot,
-                                width: k.width,
-                                height: k.height,
-                                rgba: k.rgba.clone(),
-                                blank: k.blank,
-                            })
-                            .collect(),
-                    },
-                ),
-            )
-        },
-        // 卡墙预热(#121):墙露面之前在后台把管线排进异步编译。
-        move || prewarm_scene.borrow_mut().prewarm_wall(),
+        move |v, w, h| viz_seam::frame(&mut scene, v, w, h),
         // 系统媒体控件:锁屏与通知栏那条播放条由 SystemUI 画,我们只负责报
         // 状态与接按键(见 docs/adr/0020)。`app` 是 JavaVM 的唯一来源。
         move |hooks| controls::start(&media_app, hooks),

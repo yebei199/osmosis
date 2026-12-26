@@ -4,7 +4,8 @@
 修订:首页已删,控制条由窗口持有、跨目的地常驻,决定本身不变。环形播放键的彩虹圈由
 [`0038`](0038-the-play-key-is-a-cover-lens-not-a-shader.md) 换成封面透镜。播放页效果的入口由
 [`0041`](0041-the-cover-as-an-object-is-the-default-effect.md) 改到播放页右上角,不进抽屉(下文「加回第二档时入口进抽屉」一句作废)。
-2026-12-26 主条改成宽条、播放键改成实底([`0044`](0044-each-page-is-a-poster-coloured-by-its-cover.md)),「一根条加一层抽屉」不变。
+2026-12-26 主条改成宽条、播放键改成实底([`0044`](0044-each-page-is-a-poster-coloured-by-its-cover.md)):条宽到摆得下随机、循环、音量时它们归条,抽屉里不再摆;
+「一根条加一层抽屉」、每一页都一样不变。
 
 ## 背景
 

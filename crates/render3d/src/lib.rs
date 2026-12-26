@@ -20,18 +20,9 @@
 // AsBindGroup 的 SystemParam 推导经 wgpu 的 Send/Sync 链超过默认的 128 层。
 #![recursion_limit = "256"]
 
-mod navglass;
-pub use navglass::{NavGlassPass, NavParams};
-
 mod cloud;
 mod effect;
 mod sleeve;
-
-mod foil;
-mod wall;
-pub use wall::{
-    WallCamera, WallCard, WallCover, WallFrame,
-};
 
 mod camera;
 mod scene;

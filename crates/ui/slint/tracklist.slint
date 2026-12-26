@@ -8,7 +8,7 @@
 
 import { ListView } from "std-widgets.slint";
 import { TrackRow } from "types.slint";
-import { Theme, Glass, Radius, Motion, Space, TextSize, Type, Layout, Weight, Tracking } from "theme.slint";
+import { Theme, Radius, Motion, Space, TextSize, Type, Layout, Weight, Tracking } from "theme.slint";
 import { Player } from "globals/player.slint";
 import { Shell } from "globals/shell.slint";
 import { Icon, Icons } from "icons.slint";
@@ -24,6 +24,8 @@ export component TrackList inherits ListView {
     // 时间轴档:最近播放用。左侧一条竖线,每行一个圆点,最新那条
     // (第一行)是 accent 实心加光晕 —— 列表还是同一个列表,只多一列装饰。
     in property <bool> timeline: false;
+    // 整批都没有专辑名:宽版式把歌手从歌名底下挪出来单独成列,不留一片空白。
+    property <bool> artist-column: Shell.wide && !Player.albums-known;
     // 正在放的是哪一行,按 `TrackRow.id` 认。空串 = 不标(别的页面都不标)。
     //
     // 与 `loading` 分开:那一位说的是「点下去了、正在办」,这一位说的是
@@ -63,15 +65,18 @@ export component TrackList inherits ListView {
     changed content-height => { root.apply-scroll(); }
 
     vertical-stretch: 1;
+    // 滚动条由摆列表的页面画(widgets.slint 的 ScrollThumb):自带那根是个空心框。
+    vertical-scrollbar-policy: ScrollBarPolicy.always-off;
 
     // 一行(docs/design.md「曲目行」):不再是一格一格的卡片,只在悬停时铺一层淡底。
     // 宽版式:序号 | 封面 | 歌名/歌手 | 专辑 | 红心 | 时长 | 更多;紧凑版式:
-    // 封面 | 歌名/歌手 | 红心与更多。正在放的那一行歌名换强调色,封面变成透镜。
+    // 封面 | 歌名/歌手 | 红心与更多。正在放的那一行歌名换强调色,封面压暗、叠上电平条。
     for row[i] in root.tracks: line := Rectangle {
         height: row.header ? Player.pile-row-height : Player.track-row-height;
-        // 行宽钉在可见宽度上。ListView 按行的 preferred 宽排视口,宽屏多列的
-        // preferred 归零之后,不钉的话整行缩成文字最小宽(MEO-1878)。
-        width: root.visible-width;
+        // 行宽钉在列表宽上。ListView 按行的 preferred 宽排视口,宽屏多列的
+        // preferred 归零之后,不钉的话整行缩成文字最小宽(MEO-1878)。不取 visible-width:
+        // 关掉自带滚动条之后它仍替那根条让出 12px,行就比表头短一截。
+        width: root.width;
 
         // 就是它在响 —— 与 root.current 绑的那一首比对,空串不算(见上面
         // `current` 的注释)。
@@ -226,21 +231,10 @@ export component TrackList inherits ListView {
                         image-fit: cover;
                         source: row.cover;
                     }
-                    // 正在放:封面压暗成透镜,上面三根强调色的电平条。电平条是静态的 ——
+                    // 正在放:封面压暗,上面三根电平条。电平条是静态的 ——
                     // 循环动画会让空闲时也在出帧(docs/adr/0035)。暂停时三根都落到底。
                     if line.is-current: Rectangle {
-                        background: #040a066b;
-                        border-radius: Radius.xs;
-                        border-width: 1px;
-                        border-color: Glass.rim;
-                        Rectangle {
-                            x: 2px;
-                            y: -3px - (self.width - 12px) / 2;
-                            width: 34px;
-                            height: self.width;
-                            transform-scale-y: 12px / 34px;
-                            background: @radial-gradient(circle, #ffffff5c 0%, transparent 70%);
-                        }
+                        background: #0000008c;
                         HorizontalLayout {
                             alignment: center;
                             spacing: 2.5px;
@@ -250,7 +244,7 @@ export component TrackList inherits ListView {
                                     width: 3px;
                                     height: Player.is-playing ? bar : 3px;
                                     border-radius: Radius.pill;
-                                    background: Theme.accent;
+                                    background: Theme.page.solid;
                                 }
                             }
                         }
@@ -275,22 +269,49 @@ export component TrackList inherits ListView {
                     font-weight: line.is-current ? Weight.semibold : Weight.regular;
                     overflow: elide;
                 }
-                Text {
+                if !root.artist-column: Text {
                     text: row.artists;
                     color: Theme.text-dim;
                     font-size: TextSize.small;
                     overflow: elide;
                 }
             }
-            if Shell.wide: album-cell := Text {
+            if Shell.wide && (Player.albums-known || root.artist-column): album-cell := Text {
                 horizontal-stretch: 2;
                 min-width: 0px;
                 preferred-width: 0px;
-                text: row.album;
+                text: root.artist-column ? row.artists : row.album;
                 color: Theme.text-dim;
                 font-size: TextSize.small;
                 vertical-alignment: center;
                 overflow: elide;
+            }
+
+            // 听过几次:一道小横条加次数,横条的长短是和这一批里听得最多的那首比。
+            if Shell.wide && Player.plays-known: HorizontalLayout {
+                width: Layout.plays-col;
+                spacing: 10px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 64px;
+                        height: 4px;
+                        border-radius: Radius.pill;
+                        background: Theme.line;
+                        Rectangle {
+                            x: 0px;
+                            width: row.plays > 0 ? max(4px, parent.width * row.heat) : 0px;
+                            border-radius: Radius.pill;
+                            background: Theme.accent;
+                        }
+                    }
+                }
+                Text {
+                    text: row.plays > 0 ? row.plays : "";
+                    color: Theme.text-dim;
+                    font-size: TextSize.small;
+                    vertical-alignment: center;
+                }
             }
 
             // 红心。宽版式:红了常亮,没红只在悬停时出现;紧凑版式只摆红了的。
@@ -363,6 +384,8 @@ export component TrackList inherits ListView {
 
 // 宽版式列表的表头:与行同一套列宽,只有序号、标题、专辑与时钟图标四格有字。
 export component TrackHeader inherits Rectangle {
+    // 行里多一格「移出歌单」时,表头也让出同样一格。
+    in property <bool> removable: false;
     height: 34px;
     Rectangle {
         y: parent.height - 1px;
@@ -385,6 +408,7 @@ export component TrackHeader inherits Rectangle {
         Rectangle { width: 40px; }
         Text {
             horizontal-stretch: 3;
+            min-width: 0px;
             preferred-width: 0px;
             text: "标题";
             vertical-alignment: center;
@@ -395,8 +419,18 @@ export component TrackHeader inherits Rectangle {
         }
         Text {
             horizontal-stretch: 2;
+            min-width: 0px;
             preferred-width: 0px;
-            text: "专辑";
+            text: Player.albums-known ? "专辑" : "歌手";
+            vertical-alignment: center;
+            font-size: TextSize.micro;
+            font-weight: Weight.semibold;
+            letter-spacing: Tracking.cjk-label;
+            color: Theme.text-faint;
+        }
+        if Player.plays-known: Text {
+            width: Layout.plays-col;
+            text: "听过";
             vertical-alignment: center;
             font-size: TextSize.micro;
             font-weight: Weight.semibold;
@@ -404,6 +438,7 @@ export component TrackHeader inherits Rectangle {
             color: Theme.text-faint;
         }
         Rectangle { width: 32px; }
+        if root.removable: Rectangle { width: 28px; }
         HorizontalLayout {
             width: Layout.duration-col;
             alignment: end;
@@ -450,8 +485,10 @@ export component FacetBar inherits Rectangle {
     in property <bool> daily-heard-toggle: false;
     // 分组那颗选择型 chip 展开着:几种分法就地摆在它后面。
     in-out property <bool> grouping-open: false;
+    // 筛选那颗展开着:各个取值就地摆在它后面。
+    in-out property <bool> filters-open: false;
 
-    height: Shell.compact ? 44px : 32px;
+    height: Shell.compact ? 44px : 34px;
 
     // 这一排探进页面右边距，一直滑到页面边缘才被切：手机上最后一颗被屏幕边切开，
     // 一看就知道还能往左划(MEO-1878)。不盖渐隐：页头底色是一道竖向渐变，
@@ -534,9 +571,20 @@ export component FacetBar inherits Rectangle {
                     }
                 }
             }
-            if root.show-groups: HorizontalLayout {
+            // 筛选:平时只有这一颗,点开才把取值摆出来;选着的那几颗一直摆着,不然看不出
+            // 列表为什么变短了。
+            if root.show-groups: filter-select := Chip {
+                kind: ChipKind.select;
+                touch-tall: Shell.compact;
+                text: "筛选";
+                count: Player.chosen-count > 0 ? Player.chosen-count : "";
+                checkable: false;
+                clicked => { root.filters-open = !root.filters-open; }
+            }
+            if root.show-groups && (root.filters-open || Player.chosen-count > 0): HorizontalLayout {
                 spacing: Space.sm;
                 for chip[i] in Player.chips: chip-pill := Chip {
+                    visible: root.filters-open || chip.chosen;
                     touch-tall: Shell.compact;
                     text: chip.text;
                     count: chip.count;

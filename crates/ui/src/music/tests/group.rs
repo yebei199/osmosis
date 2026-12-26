@@ -121,24 +121,6 @@ fn silent_member_projection_stays_global() {
     }
 }
 
-/// 投影需要已校时的信令钟；只提供时钟输入，不替代Group的投影结果。
-fn projection_window() -> (MainWindow, Deck) {
-    let (ui, mut deck) = deck_window();
-    let client =
-        std::sync::Arc::new(syncplay::Client::detached());
-    let now = audio::clock::monotonic_ns();
-    client.clock().lock().expect("test clock lock").add(
-        1,
-        now,
-        u64::try_from(now / 1_000)
-            .expect("monotonic clock is nonnegative"),
-        now,
-    );
-    deck.group = crate::sync::group::new(&ui, "me");
-    deck.group.attach(&client);
-    (ui, deck)
-}
-
 /// 把控制条、输出设备那一排、队列页接到窗口上。
 fn wire(ui: &MainWindow, deck: &Deck) {
     bind_play(ui, deck);
@@ -162,7 +144,10 @@ fn batch_of(deck: &Deck, ids: &[&str]) -> Vec<TrackDto> {
 }
 
 /// 组的一版状态:成员是本机(`me`)与 pc,出声的是 `outputs`,在放第 12 条、200 秒长。
-fn state(outputs: &[&str], playing: bool) -> GroupStateDto {
+pub(super) fn state(
+    outputs: &[&str],
+    playing: bool,
+) -> GroupStateDto {
     let mut track = track_with_id("x");
     track.duration_ms = 200_000;
     GroupStateDto {

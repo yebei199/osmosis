@@ -3,6 +3,7 @@
 //! 这几条毛病肉眼看是「压住了」「多一条缝」「标题全是…」,落到数上都是
 //! 某个元素的边没对上另一个元素的边 —— 所以断言的是边,不是截图。
 
+use crate::{element, show_tracks, track_row};
 use i_slint_backend_testing as testing;
 use slint::ComponentHandle as _;
 use slint::{ModelRc, VecModel};
@@ -28,31 +29,7 @@ fn music_page(
 }
 
 fn one_track(ui: &MainWindow) {
-    ui.global::<Player>().set_tracks(ModelRc::new(
-        VecModel::from(vec![TrackRow {
-            id: "1".into(),
-            title: "甜甜的".into(),
-            artists: "本兮".into(),
-            album: "Hello World".into(),
-            duration: "3:41".into(),
-            loading: false,
-            liked: false,
-            cover_url: String::new().into(),
-            cover: slint::Image::default(),
-            header: false,
-            collapsed: false,
-            number: 1,
-        }]),
-    ));
-}
-
-fn element(
-    ui: &MainWindow,
-    id: &str,
-) -> testing::ElementHandle {
-    testing::ElementHandle::find_by_element_id(ui, id)
-        .next()
-        .unwrap_or_else(|| panic!("找不到 {id}"))
+    show_tracks(ui, vec![track_row("1")]);
 }
 
 fn top(e: &testing::ElementHandle) -> f32 {
@@ -92,8 +69,7 @@ fn the_new_playlist_row_holds_its_input() {
     );
 }
 
-/// 非每日推荐分区,列表一直铺到竖栏底 —— 中间没有卡墙那格空占位
-/// 多吃的 12px 间距。
+/// 非每日推荐分区,列表一直铺到页底,中间不多出一格间距。
 #[test]
 fn the_list_layer_reaches_the_bottom_outside_the_daily_section()
  {
@@ -142,10 +118,10 @@ fn the_track_list_spans_the_column_in_landscape() {
 
     let content = element(&ui, "MainWindow::content");
     let list = element(&ui, "MusicPage::track-list");
-    // 宽版式的内容面板右边让出 8px 的 gutter,页面再有 32px 的页边距。
+    // 宽版式页面右边留 32px 的页边距。
     assert_eq!(
         right(&list),
-        right(&content) - 8.0 - 32.0,
+        right(&content) - 32.0,
         "曲目列表宽 {},没铺满内容列",
         list.size().width
     );
@@ -169,6 +145,30 @@ fn wide_layout_splits_the_row_into_columns() {
         right(&title) < album.absolute_position().x,
         "专辑列该在歌名列右边"
     );
+}
+
+/// 整批都没有专辑名:那一列改写歌手,不留一整列「—」。
+#[test]
+fn artists_take_the_column_when_no_album_is_known() {
+    let ui = music_page(1400.0, 900.0, 0);
+    ui.global::<Shell>().set_wide(true);
+    show_tracks(
+        &ui,
+        vec![TrackRow {
+            artists: "甲".into(),
+            album: "乙".into(),
+            ..track_row("1")
+        }],
+    );
+    let shown = || {
+        element(&ui, "TrackList::album-cell")
+            .accessible_label()
+            .map(|label| label.to_string())
+    };
+
+    assert_eq!(shown().as_deref(), Some("乙"));
+    ui.global::<Player>().set_albums_known(false);
+    assert_eq!(shown().as_deref(), Some("甲"));
 }
 
 /// 中等宽度没有多列,仍是歌名上、歌手下。
@@ -201,9 +201,9 @@ fn music_page_is_capped_and_centered() {
         "宽 {}",
         page.size().width
     );
-    // 侧栏 224 宽;内容面板右边让出 8px 的 gutter。
+    // 侧栏 224 宽。
     let left_gap = page.absolute_position().x - 224.0;
-    let right_gap = 1900.0 - 8.0 - right(&page);
+    let right_gap = 1900.0 - right(&page);
     assert!(
         (left_gap - right_gap).abs() < 1.0,
         "左 {left_gap} 右 {right_gap}"
@@ -214,8 +214,7 @@ fn music_page_is_capped_and_centered() {
 fn assert_column_centered(dest: i32, id: &str) {
     let ui = music_page(1900.0, 900.0, dest);
     let column = element(&ui, id);
-    let page_left =
-        224.0 + (1900.0 - 224.0 - 8.0 - 1400.0) / 2.0;
+    let page_left = 224.0 + (1900.0 - 224.0 - 1400.0) / 2.0;
     let left_gap = column.absolute_position().x - page_left;
     let right_gap = page_left + 1400.0 - right(&column);
     assert!(
@@ -240,14 +239,12 @@ fn profile_page_centers_its_column() {
 fn wide_columns_follow_the_ratio_not_the_text() {
     let ui = music_page(1400.0, 900.0, 0);
     ui.global::<Shell>().set_wide(true);
-    ui.global::<Player>().set_tracks(ModelRc::new(VecModel::from(vec![TrackRow {
-        id: "1".into(),
+    show_tracks(&ui, vec![TrackRow {
         title: "一首名字非常非常长的歌,长到足够把整列都撑开还要再多出一截来".into(),
         artists: "歌手甲 / 歌手乙 / 歌手丙 / 歌手丁 / 歌手戊 / 歌手己".into(),
         album: "—".into(),
-        duration: "3:41".into(),
-        ..Default::default()
-    }])));
+        ..track_row("1")
+    }]);
 
     let album = element(&ui, "TrackList::album-cell");
     let title = element(&ui, "TrackList::title-cell");

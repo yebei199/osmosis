@@ -3,12 +3,12 @@ import { Palette } from "std-widgets.slint";
 
 import { Theme, Type, Space, TextSize, Radius, Layout, Weight, Tracking } from "theme.slint";
 import { TrackRow, PlaylistRow, ArtistRow } from "types.slint";
-import { Button, ButtonKind, Chip, ChipKind, IconButton, Sheet, TextField, FactsLine, EmptyState } from "widgets.slint";
+import { Button, ButtonKind, Chip, ChipKind, IconButton, Sheet, TextField, FactsLine, EmptyState, ScrollThumb } from "widgets.slint";
 import { Destinations, SearchTabBar } from "musicnav.slint";
 import { FacetBar, FilteredEmpty, TrackList, TrackHeader } from "tracklist.slint";
 import { PlaylistList } from "playlists.slint";
 import { ArtistList } from "artists.slint";
-import { WallView, WallToggle } from "wallview.slint";
+import { PageHero, HeroButton } from "hero.slint";
 import { Library } from "globals/library.slint";
 import { Player } from "globals/player.slint";
 import { Shell } from "globals/shell.slint";
@@ -174,13 +174,13 @@ export component DownloadManager inherits Rectangle {
     }
 }
 
-// 音乐页:每日推荐到已下载这七个目的地共用的一页 —— 搜索、歌单详情、卡墙与列表。
+// 音乐页:每日推荐到已下载这七个目的地共用的一页 —— 搜索、歌单详情与列表。
 // 导航不在这里,它在窗口那一层(musicnav.slint,MEO-1876)。
 //
 // 属性面全在 global 里,这一页因此不从窗口根接一个字段 —— 拆出来时
 // 一处转发都不必写(见 docs/adr/0027)。
 //
-// 版式(docs/design.md「页面」):页头是大标题 + 一行事实 + 右边的动作(卡墙/列表、播放),
+// 版式(docs/design.md「页面」):页头是大标题 + 一行事实 + 右边的动作(播放),
 // 下面一排 chips,再下面是列表;宽版式多一行表头。
 export component MusicPage inherits VerticalLayout {
     padding-left: Shell.compact ? Layout.page-x-compact : Layout.page-x;
@@ -201,7 +201,7 @@ export component MusicPage inherits VerticalLayout {
     // 已下载的列表由切过来那一下的 load_section 刷新,这里不重复喊。
     init => { if (!Downloads.active) { Player.music-shown(); } }
 
-    // 这一页摆不摆一列歌(列表或卡墙)。页头的「播放」、表头、chips 都看它。
+    // 这一页摆不摆一列歌。页头的「播放」、表头、chips 都看它。
     property <bool> detail: Library.open-playlist-name != "";
     property <bool> song-view: root.detail
         || Shell.destination == 0
@@ -209,7 +209,26 @@ export component MusicPage inherits VerticalLayout {
         || Shell.destination == 4
         || Shell.destination == 6
         || (Shell.destination == 2 && Library.search-tab == 0);
-    property <bool> list-shown: Player.tracks.length > 0 && root.song-view && !Shell.wall-visible;
+    property <bool> list-shown: Player.tracks.length > 0 && root.song-view;
+    // 页头是不是海报。
+    property <bool> postered: root.detail || Shell.destination == 6;
+    // 两个名字对得上才算歌手页 —— 点开歌单时标题就换了。
+    property <bool> artist-page: Library.open-artist-name != ""
+        && Library.open-artist-name == Library.open-playlist-name;
+    property <bool> poster-compact: Shell.compact || root.width < 640px;
+    // 四颗带字的按钮排不下时,改名与删除只留图标。
+    property <bool> tight: root.width < 960px;
+    // 海报收成一条没有。往下滚就收,回到顶上才展开。
+    property <bool> folded: false;
+    // 收起之后列表多出来的那一截也滚得动才收:刚好装得下的列表,收起后会被夹回顶上,
+    // 又展开,来回跳。
+    function follow-scroll(y: length, spare: length) {
+        if (y < -48px && spare > 280px) {
+            root.folded = true;
+        } else if (y > -4px) {
+            root.folded = false;
+        }
+    }
     // 页头那一行事实:几首、日推几点换批、此刻在放什么。
     property <bool> counted: root.song-view && Player.track-count > 0;
     property <string> count-fact: Player.track-count + " 首";
@@ -221,43 +240,78 @@ export component MusicPage inherits VerticalLayout {
             : [];
 
     // ── 页头 ──
-    // 搜索页没有大标题,搜索框就是它的页头。
-    if Shell.destination != 2 || root.detail: page-header := HorizontalLayout {
-        spacing: Space.xl;
+    // 讲一份具体内容的页(我喜欢、某个歌单、某位歌手)是一张海报。
+    if root.postered: hero := PageHero {
+        // 看海报自己有多宽:窗口刚过紧凑线时,侧栏又占掉一截,摆不下宽的那种。
+        compact: root.poster-compact;
+        folded: root.folded;
+        // 窗口矮就矮一些,列表至少露出几行。
+        full-height: root.poster-compact ? 208px : clamp(root.height * 0.38, 272px, 332px);
+        title: root.detail ? Library.open-playlist-name : Destinations.label-of(Shell.destination);
+        kicker: !root.detail ? "收藏" : root.artist-page ? "歌手 · 热门曲目" : "歌单";
+        badge: Icons.heart-fill;
+        badged: !root.detail;
+        back-shown: root.detail;
+        back => { Library.close-playlist(); }
+        playable: Player.tracks.length > 0;
+        play => { Player.play-all(); }
+        shuffle => { Player.shuffle-all(); }
+        // 改名时标题就地变成输入框。另开一层对话框的话,
+        // 那一层要盖住的正是「原来叫什么」。
+        renaming: Library.renaming;
+        renamed(name) => {
+            Library.rename-playlist(name);
+            Library.renaming-for = "";
+        }
 
-        // 详情那一层(歌单、歌手)左边一颗返回键。
-        if root.detail: VerticalLayout {
-            alignment: center;
-            back := IconButton {
-                icon: Icons.caret-left;
-                label: "返回";
-                icon-size: 22px;
-                clicked => { Library.close-playlist(); }
+        // 改名与删除只给本地歌单 —— 平台那两种的真相
+        // 不在这边,摆上去只会让人点了才知道。
+        if Library.open-playlist-local: rename-button := HeroButton {
+            text: Library.renaming ? "取消" : root.tight ? "" : "改名";
+            label: Library.renaming ? "取消" : "改名";
+            icon: Icons.pencil-simple;
+            clicked => {
+                Library.renaming-for =
+                    Library.renaming ? "" : Library.open-playlist-name;
+                Library.confirming-for = "";
             }
         }
-        // 详情页那张封面。比列表里那张大一档,但不铺满 —— 这一层的主体是曲目,不是图。
-        if root.detail && Library.open-playlist-cover.width > 0 && !Shell.compact: Rectangle {
-            width: 72px;
-            height: 72px;
-            border-radius: Radius.md;
-            clip: true;
-            Image {
-                width: 100%;
-                height: 100%;
-                image-fit: cover;
-                source: Library.open-playlist-cover;
+        if Library.open-playlist-local: delete-button := HeroButton {
+            // 点两下才真删:一下就删的话,手指滑一下
+            // 就没了一个歌单,而歌单没有回收站。
+            text: Library.confirming-delete ? "确认删除?" : root.tight ? "" : "删除";
+            label: Library.confirming-delete ? "确认删除?" : "删除";
+            icon: Icons.trash;
+            clicked => {
+                if (Library.confirming-delete) {
+                    Library.delete-playlist();
+                    Library.confirming-for = "";
+                } else {
+                    Library.confirming-for =
+                        Library.open-playlist-name;
+                    Library.renaming-for = "";
+                }
             }
         }
+        // 按名字屏蔽(#161):曲目上只带歌手名,不带 id。
+        if root.artist-page: block-artist-button := HeroButton {
+            text: "屏蔽该歌手";
+            icon: Icons.prohibit;
+            clicked => { Library.block-artist(Library.open-artist-name); }
+        }
+    }
+
+    // 其余的页还是大标题加一行事实。搜索页没有大标题,搜索框就是它的页头。
+    if !root.postered && Shell.destination != 2: page-header := HorizontalLayout {
+        spacing: Space.xl;
 
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
             spacing: Shell.compact ? 6px : Space.sm;
 
-            // 改名时标题就地变成输入框。另开一层对话框的话,
-            // 那一层要盖住的正是「原来叫什么」。
-            if !Library.renaming: page-title := Text {
-                text: root.detail ? Library.open-playlist-name : Destinations.label-of(Shell.destination);
+            page-title := Text {
+                text: Destinations.label-of(Shell.destination);
                 accessible-role: text;
                 accessible-label: self.text;
                 font-size: Shell.compact ? TextSize.display-compact : TextSize.display;
@@ -266,88 +320,22 @@ export component MusicPage inherits VerticalLayout {
                 color: Theme.text;
                 overflow: elide;
             }
-            if Library.renaming: rename-box := TextField {
-                text: Library.open-playlist-name;
-                accepted => {
-                    Library.rename-playlist(self.text);
-                    Library.renaming-for = "";
-                }
-            }
             if root.facts.length > 0: FactsLine { facts: root.facts; }
         }
 
-        // 动作区:卡墙/列表、播放;详情页的改名、删除、屏蔽歌手。
-        HorizontalLayout {
+        if Player.tracks.length > 0 && root.song-view: VerticalLayout {
             alignment: end;
-            spacing: 10px;
-            if Shell.wall-supported
-                && Shell.destination == 0
-                && !root.detail
-                && Player.tracks.length > 0: VerticalLayout {
-                alignment: end;
-                WallToggle { }
+            if !Shell.compact: play-all := Button {
+                kind: ButtonKind.primary;
+                text: "播放";
+                icon: Icons.play-fill;
+                clicked => { Player.play-all(); }
             }
-            // 改名与删除只给本地歌单 —— 平台那两种的真相
-            // 不在这边,摆上去只会让人点了才知道。
-            if Library.open-playlist-local: VerticalLayout {
-                alignment: end;
-                rename-button := Button {
-                    kind: ButtonKind.ghost;
-                    text: Library.renaming ? "取消" : "改名";
-                    icon: Icons.pencil-simple;
-                    clicked => {
-                        Library.renaming-for =
-                            Library.renaming ? "" : Library.open-playlist-name;
-                        Library.confirming-for = "";
-                    }
-                }
-            }
-            if Library.open-playlist-local: VerticalLayout {
-                alignment: end;
-                delete-button := Button {
-                    kind: ButtonKind.ghost;
-                    // 点两下才真删:一下就删的话,手指滑一下
-                    // 就没了一个歌单,而歌单没有回收站。
-                    text: Library.confirming-delete ? "确认删除?" : "删除";
-                    icon: Icons.trash;
-                    clicked => {
-                        if (Library.confirming-delete) {
-                            Library.delete-playlist();
-                            Library.confirming-for = "";
-                        } else {
-                            Library.confirming-for =
-                                Library.open-playlist-name;
-                            Library.renaming-for = "";
-                        }
-                    }
-                }
-            }
-            // 歌手页才有(#161)。按名字屏蔽:曲目上只带歌手名,不带 id。
-            // 两个名字对得上才算歌手页 —— 点开歌单时标题就换了。
-            if Library.open-artist-name != ""
-                && Library.open-artist-name == Library.open-playlist-name: VerticalLayout {
-                alignment: end;
-                block-artist-button := Button {
-                    kind: ButtonKind.ghost;
-                    text: "屏蔽该歌手";
-                    icon: Icons.prohibit;
-                    clicked => { Library.block-artist(Library.open-artist-name); }
-                }
-            }
-            if Player.tracks.length > 0 && root.song-view: VerticalLayout {
-                alignment: end;
-                if !Shell.compact: play-all := Button {
-                    kind: ButtonKind.primary;
-                    text: "播放";
-                    icon: Icons.play-fill;
-                    clicked => { Player.play-all(); }
-                }
-                if Shell.compact: play-all-compact := IconButton {
-                    solid: true;
-                    icon: Icons.play-fill;
-                    label: "播放";
-                    clicked => { Player.play-all(); }
-                }
+            if Shell.compact: play-all-compact := IconButton {
+                solid: true;
+                icon: Icons.play-fill;
+                label: "播放";
+                clicked => { Player.play-all(); }
             }
         }
         // 紧凑版式里播放组胶囊收起后落在这一行的右端,有组时让出它那一块
@@ -513,8 +501,7 @@ export component MusicPage inherits VerticalLayout {
             }
 
             // 分组条与筛选(#160):凡是摆一批歌单类曲目的地方都有 —— 日推、最近、
-            // 电台、某个歌单、某位歌手。搜索结果不是歌单,不挂。卡墙在它下面,
-            // 于是卡墙也能筛;选了分组 Rust 会把卡墙切回列表。
+            // 电台、某个歌单、某位歌手。搜索结果不是歌单,不挂。
             // 日推的「已听过」开关排在这一行的最前面(与电台那颗同一个用法)。
             if (Player.facets-enabled
                 && (root.detail
@@ -581,45 +568,55 @@ export component MusicPage inherits VerticalLayout {
                 }
             }
 
-            // 墙只在每日推荐分区才有东西可摆。别处也实例化的话,
-            // 空的它仍占一格间距,列表底下凭空多一条缝(#130)。
-            if Shell.wall-supported
-                && Shell.destination == 0
-                && !root.detail:
-            WallView { }
-
             // 宽版式的表头,与行同一套列宽。
-            if root.list-shown && Shell.wide: TrackHeader { }
-
-            // 它们都是「一批歌」。墙可见时列表让位 ——
-            // 同一批卡的两种摆法,不同时出现。一首都没有时让位给上面的
-            // 空状态:两个都在的话各分一截,下半页是一张空列表(#116)。
-            if root.list-shown:
-            track-list := TrackList {
-                vertical-stretch: 1;
-                tracks: Player.tracks;
-                current: Player.now-id;
-                // 换模型时钉住眼前那一行、打开日推时滚到在放那一行(见 ui/src/music/list.rs)
-                scroll-to-y: Player.list-scroll-to;
-                scroll-seq: Player.list-scroll-seq;
-                scroll-done <=> Player.list-scroll-done;
-                changed content-y => { Player.list-scroll-y = self.content-y; }
-                init => { Player.list-scroll-y = self.content-y; }
-                // 只有本地歌单的内容能移出去
+            if root.list-shown && Shell.wide: TrackHeader {
                 removable: Library.open-playlist-local;
-                play(id) => { Player.play(id); }
-                toggle-liked(id, liked) => {
-                    Library.toggle-liked(id, liked);
+            }
+
+            // 一首都没有时让位给上面的
+            // 空状态:两个都在的话各分一截,下半页是一张空列表(#116)。
+            if root.list-shown: Rectangle {
+                vertical-stretch: 1;
+                track-list := TrackList {
+                    width: 100%;
+                    height: 100%;
+                    tracks: Player.tracks;
+                    current: Player.now-id;
+                    // 换模型时钉住眼前那一行、打开日推时滚到在放那一行(见 ui/src/music/list.rs)
+                    scroll-to-y: Player.list-scroll-to;
+                    scroll-seq: Player.list-scroll-seq;
+                    scroll-done <=> Player.list-scroll-done;
+                    changed content-y => {
+                        Player.list-scroll-y = self.content-y;
+                        root.follow-scroll(self.content-y, self.content-height - self.visible-height);
+                    }
+                    init => {
+                        Player.list-scroll-y = self.content-y;
+                        root.folded = false;
+                    }
+                    // 只有本地歌单的内容能移出去
+                    removable: Library.open-playlist-local;
+                    play(id) => { Player.play(id); }
+                    toggle-liked(id, liked) => {
+                        Library.toggle-liked(id, liked);
+                    }
+                    remove(id) => { Library.remove-track(id); }
+                    long-press(id, title) => {
+                        Library.track-menu-id = id;
+                        Library.track-menu-title = title;
+                    }
+                    needs-cover(url) => {
+                        Player.needs-cover(url);
+                    }
+                    toggle-pile(label) => { Player.toggle-pile(label); }
                 }
-                remove(id) => { Library.remove-track(id); }
-                long-press(id, title) => {
-                    Library.track-menu-id = id;
-                    Library.track-menu-title = title;
+                ScrollThumb {
+                    x: parent.width + (Shell.compact ? 1px : 9px);
+                    height: 100%;
+                    content-height: track-list.content-height;
+                    visible-height: track-list.visible-height;
+                    content-y <=> track-list.content-y;
                 }
-                needs-cover(url) => {
-                    Player.needs-cover(url);
-                }
-                toggle-pile(label) => { Player.toggle-pile(label); }
             }
         }
     }

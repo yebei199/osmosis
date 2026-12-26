@@ -4,7 +4,7 @@ import { Library } from "library.slint";
 import { Player } from "player.slint";
 import { Session } from "session.slint";
 
-// 窗口级的状态面:当前目的地、调试读数、GPU 纹理槽、设备名册、卡墙、动效开关与横幅。
+// 窗口级的状态面:当前目的地、调试读数、GPU 纹理槽、设备名册、动效开关与横幅。
 //
 // **不含导航几何**(nav-* 那一整簇) —— 它们要读
 // root.width / root.height / safe-area-insets,global 拿不到窗口上下文,
@@ -78,40 +78,10 @@ export global Shell {
     // 开关只喊一声 motion-toggled,值由 Rust 翻好再推回来。
     in-out property <bool> motion-on: true;
     callback motion-toggled();
-    // 设置页「动效定格」那四格的当前档:0 十秒、1 三十秒(默认)、2 一分钟、3 放歌时一直动。
-    // 真相在 api::settings,Rust(runtime/pace.rs)恢复并写回;这里点下只喊一声。
-    in-out property <int> ambient-idle: 1;
-    callback ambient-idle-chosen(int);
-    // #66 卡墙(adr/0025):每日推荐分区的一种视图,列表是另一种。
-    // wall-supported 由 Rust 在 GPU 构建里置真;view-wall 是用户意图,
-    // wall-showing 是显示态 —— 切列表要等塌回动画落地才熄,由
-    // wall_drive.rs 写。默认列表(#144,用户 2026-09-26 定;不持久化),
-    // 手动切到卡墙、再切回都正常。
-    in-out property <bool> wall-supported: false;
-    in-out property <bool> view-wall: false;
-    in-out property <bool> wall-showing: false;
-    in property <image> wall-bg;
-    // 墙可见的总判据。列表与开关都照它排布。
-    out property <bool> wall-visible: wall-supported
-        && wall-showing
-        && destination == 0
-        && Library.open-playlist-name == ""
-        && Player.tracks.length > 0;
-    // 指针镜像(逻辑像素,换算物理在 Rust);场区尺寸由元素回写。
-    in-out property <bool> wall-pressed: false;
-    in-out property <length> wall-px: 0px;
-    in-out property <length> wall-py: 0px;
-    in-out property <length> wall-field-w: 0px;
-    in-out property <length> wall-field-h: 0px;
-    callback wall-tap(length, length);
-    callback wall-double(length, length);
-    callback wall-wheel(length);
-    // 不经指针的那条路:挪选中、播选中的那张。读屏与 MCP 脚本走它 ——
-    // 指针那条要在 3D 里命中,浮起后同一坐标未必还点得中同一张(#113)。
-    callback wall-step(int);
-    callback wall-confirm();
-    // 列表 ⇄ 卡墙。目标由 Rust 记,塌回插值走完才真正换视图。
-    callback set-view-wall(bool);
+    // 设置页「动效停止时间」的分钟数,0 表示一直动。
+    // 真相在 api::settings,Rust(runtime/pace.rs)恢复并写回;界面改了只喊一声。
+    in-out property <int> ambient-stop-minutes;
+    callback ambient-stop-chosen(int);
 
     // 当前在哪个一级目的地。编号见 musicnav.slint 的 Destinations;
     // 启动落在每日推荐(MEO-1876)。

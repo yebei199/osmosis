@@ -97,8 +97,8 @@ for h in query(root, matchElementAccessibleRole="Button"):
 nav = by_id("MusicPage::music-bar") or by_id("MusicPage::music-rail")
 cells = query(nav[0], matchElementTypeNameOrBase="TouchArea")
 click(cells[1] if by_id("MusicPage::music-bar") else cells[2])
-if by_id("MusicPage::back"):
-    click(by_id("MusicPage::back")[0])
+if by_id("PageHero::back"):
+    click(by_id("PageHero::back")[0])
 
 ok = expect("MusicPage::playlist-list", BARE + SPACING)
 if on_phone:
@@ -115,7 +115,7 @@ else:
 ok = expect("MusicPage::track-list", BARE + SPACING) and ok
 if on_phone:
     ok = painted("MusicPage::track-list") and ok
-click(by_id("MusicPage::back")[0])
+click(by_id("PageHero::back")[0])
 
 sys.exit(0 if ok else 1)
 PY

@@ -4,11 +4,11 @@
 //! 「摆了哪几项、什么顺序、点了去哪」—— 顺序与命名是用户在 MEO-1884 拍的板。
 //! 标签一律断言全名:读屏念的、MCP 脚本按名字找的都是它,底栏上显示简称也一样。
 
+use crate::{present, signed_in};
 use i_slint_backend_testing as testing;
 use slint::ComponentHandle as _;
 use ui::MainWindow;
 use ui::Player;
-use ui::Session;
 use ui::Shell;
 use ui::Viz;
 
@@ -35,12 +35,6 @@ const MORE_ORDER: [&str; 6] = [
     "设置",
 ];
 
-fn present(ui: &MainWindow, id: &str) -> bool {
-    testing::ElementHandle::find_by_element_id(ui, id)
-        .next()
-        .is_some()
-}
-
 fn labels(ui: &MainWindow, id: &str) -> Vec<String> {
     testing::ElementHandle::find_by_element_id(ui, id)
         .filter_map(|e| {
@@ -65,10 +59,7 @@ fn find(
 
 /// 登录之后的主窗口,摆一首歌:曲目列表只在有歌时出现(#116)。
 fn window(compact: bool) -> MainWindow {
-    testing::init_no_event_loop();
-    let ui = MainWindow::new().expect("建不出主窗口");
-    ui.global::<Session>().set_logged_in(true);
-    ui.global::<Shell>().set_compact(compact);
+    let ui = signed_in(compact);
     ui.global::<Player>().set_tracks(slint::ModelRc::new(
         slint::VecModel::from(
             vec![ui::TrackRow::default()],
@@ -189,7 +180,7 @@ fn more_opens_a_flat_panel_that_jumps_and_closes() {
         .invoke_accessible_default_action();
     assert_eq!(ui.global::<Shell>().get_destination(), 8);
     assert!(!present(&ui, "MorePanel::item"), "点完该收起");
-    assert!(present(&ui, "SettingsPage::logout-button"));
+    assert!(present(&ui, "SettingsPage::follow-toggle"));
     assert_eq!(
         find(&ui, "NavItem::touch", "更多")
             .accessible_checked(),
@@ -301,4 +292,33 @@ fn the_blocked_page_lists_rules_by_reason_and_restores_them()
     .invoke_accessible_default_action();
 
     assert_eq!(*restored.borrow(), "2");
+}
+
+/// 沉底那两行报得出自己开着还是关着 —— 它们是 tab,读屏软件得念出「已选中」;
+/// 点一下切到那一页。
+#[test]
+fn the_bottom_rows_are_checkable_tabs() {
+    let ui = window(false);
+
+    let row = || {
+        testing::ElementHandle::find_by_element_id(
+            &ui,
+            "SideNavRow::touch",
+        )
+        .find(|e| {
+            e.accessible_label()
+                .is_some_and(|s| s == "个人")
+        })
+        .expect("侧栏底部找不到「个人」")
+    };
+    assert_eq!(row().accessible_checkable(), Some(true));
+    assert_eq!(row().accessible_checked(), Some(false));
+
+    row().invoke_accessible_default_action();
+    assert_eq!(
+        ui.global::<Shell>().get_destination(),
+        7,
+        "点一下该切到个人"
+    );
+    assert_eq!(row().accessible_checked(), Some(true));
 }

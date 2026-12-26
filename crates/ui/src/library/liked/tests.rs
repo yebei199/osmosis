@@ -280,15 +280,8 @@ fn track_row(id: &str) -> crate::TrackRow {
         id: id.into(),
         title: "曲".into(),
         artists: "人".into(),
-        album: String::new().into(),
         duration: "03:00".into(),
-        loading: false,
-        liked: false,
-        cover_url: String::new().into(),
-        cover: slint::Image::default(),
-        header: false,
-        collapsed: false,
-        number: 0,
+        ..Default::default()
     }
 }
 

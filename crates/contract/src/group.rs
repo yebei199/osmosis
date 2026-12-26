@@ -110,7 +110,7 @@ pub struct GroupPlayDto {
 )]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum GroupPickDto {
-    /// 歌单、卡墙、搜索:用户眼前这一批,点的是第 `index` 首。服务端把它冻成组队列的
+    /// 歌单、搜索:用户眼前这一批,点的是第 `index` 首。服务端把它冻成组队列的
     /// 新一版(同一批不重复发布),再切过去。
     Tracks { tracks: Vec<TrackDto>, index: usize },
     /// 队列页:切到组队列里已有的一条。

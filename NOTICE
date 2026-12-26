@@ -16,3 +16,13 @@ Additional terms under section 7 of the GNU AGPL v3:
 
   (c) Modified versions must be marked as changed from the original and must
       not be represented as the original Osmosis.
+
+Third-party notices:
+
+  Twilight Echo - https://github.com/Px-asen/Twilight_Echo
+  Licensed under the Apache License, Version 2.0
+  (https://www.apache.org/licenses/LICENSE-2.0).
+  The cover palette extraction, tone derivation and halftone screening in
+  crates/ui/src/imagery/palette.rs, crates/ui/src/imagery/tone.rs and
+  crates/ui/src/imagery/halftone.rs are ported from its echo_kit.rs and
+  modified.

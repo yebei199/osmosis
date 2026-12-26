@@ -29,11 +29,8 @@ fn each_source_has_its_own_way_in() {
 /// 进歌单那一刻列表已经换掉了 —— 不说清是哪一批,用户点下去才知道加了什么。
 #[test]
 fn add_batch_label_says_how_many() {
-    assert_eq!(
-        add_batch_text(30),
-        "+ 把刚才那 30 首加进来"
-    );
-    assert_eq!(add_batch_text(1), "+ 把刚才那 1 首加进来");
+    assert_eq!(add_batch_text(30), "把刚才那 30 首加进来");
+    assert_eq!(add_batch_text(1), "把刚才那 1 首加进来");
     assert_eq!(
         add_batch_text(0),
         "",

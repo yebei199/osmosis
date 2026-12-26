@@ -1,0 +1,27 @@
+// 海报的数据面(docs/adr/0044):这一页展示的那张封面,以及算得出来的几个数。
+// **只有 Rust 写它**(music/poster.rs);颜色另在 Theme.page。
+
+// 海报上的一个数:「1,019」「首」。两段分开,数字画大、单位画小。
+export struct PosterStat {
+    value: string,
+    unit: string,
+}
+
+// 这一批里听得最多的那首。`plays` 空串 = 一首都没听过,那一行不摆。
+export struct PosterFavourite {
+    title: string,
+    artists: string,
+    plays: string,
+}
+
+export global Poster {
+    // 叠在一起的三张封面,第一张在最前面,页面的颜色由它定。没有、还没到、解不出都是空图
+    // (width == 0):第一张空着画占位,后两张空着就不画。
+    in property <image> cover;
+    in property <image> second;
+    in property <image> third;
+    // 第一张封面印成的网点:白点的蒙版,2:1,左边散尽。颜色由界面上。
+    in property <image> halftone;
+    in property <[PosterStat]> stats: [];
+    in property <PosterFavourite> favourite;
+}

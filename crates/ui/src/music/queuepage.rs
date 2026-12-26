@@ -374,6 +374,8 @@ fn row(
             .unwrap_or_default(),
         header: false,
         collapsed: false,
+        plays: 0,
+        heat: 0.0,
     }
 }
 

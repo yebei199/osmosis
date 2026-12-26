@@ -2,12 +2,15 @@
 
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
+use bevy::render::RenderApp;
+use bevy::render::render_asset::RenderAssets;
+use bevy::render::texture::GpuImage;
 // BSN(next-gen 场景系统,bevy_scene feature)的 bsn! 宏、Scene/SceneList、
 // World::spawn_scene 都已在 bevy::prelude 里,无需额外 use。见 rebuild_content。
 // 0.19 起相机相关类型拆到 bevy_camera,facade 以 `bevy::camera` 再导出。
 
+use super::PERF_WINDOW;
 use super::Scene;
-use super::{PERF_WINDOW, extract_texture};
 use crate::camera::lens;
 use crate::cloud;
 use crate::effect::Effect;
@@ -45,17 +48,6 @@ impl Scene {
             && (width, height) != self.size
         {
             self.resize(width, height);
-        }
-
-        // 播放页与卡墙互斥:播放页开着就不该有人渲卡墙,反之亦然。
-        // 各自的入口把对方的相机关掉,谁也不会白渲一整面。
-        self.wall.set_active(&mut self.app, false);
-        if let Some(mut cam) = self
-            .app
-            .world_mut()
-            .get_mut::<Camera>(self.camera)
-        {
-            cam.is_active = true;
         }
 
         if !self.cloud_built {
@@ -259,11 +251,8 @@ impl Scene {
     }
 
     /// update 一帧并把离屏纹理(按身份缓存)包装成 Image 交回。
-    pub(crate) fn drive_and_finish(
-        &mut self,
-    ) -> slint::Image {
-        self.perf +=
-            super::probed_update(&mut self.app, "播放页");
+    fn drive_and_finish(&mut self) -> slint::Image {
+        self.perf += super::probed_update(&mut self.app);
         self.frames += 1;
 
         let Some(tex) = self.extract_texture(&self.target)
@@ -312,10 +301,17 @@ impl Scene {
     }
 
     /// 从 bevy 的渲染子世界里取出某张离屏目标图对应的 `wgpu::Texture`。
-    pub(crate) fn extract_texture(
+    fn extract_texture(
         &self,
         handle: &Handle<Image>,
     ) -> Option<SharedTexture> {
-        extract_texture(&self.app, handle)
+        let gpu_images = self
+            .app
+            .get_sub_app(RenderApp)?
+            .world()
+            .get_resource::<RenderAssets<GpuImage>>()?;
+        let gpu_image = gpu_images.get(handle)?;
+        // GpuImage.texture: render_resource::Texture, Deref 到 wgpu::Texture。
+        Some((*gpu_image.texture).clone())
     }
 }

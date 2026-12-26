@@ -4,6 +4,7 @@
 //! 而这些 `if` 决定的是「此刻用户在哪一层」。后者写错的话,返回键该收哪一层
 //! 就说不清了。
 
+use crate::present;
 use i_slint_backend_testing as testing;
 use slint::ComponentHandle as _;
 use ui::Library;
@@ -11,12 +12,6 @@ use ui::MainWindow;
 use ui::Player;
 use ui::Session;
 use ui::Shell;
-
-fn present(ui: &MainWindow, id: &str) -> bool {
-    testing::ElementHandle::find_by_element_id(ui, id)
-        .next()
-        .is_some()
-}
 
 /// 停在「我的歌单」这一节。
 fn playlists_section() -> MainWindow {
@@ -37,11 +32,11 @@ fn the_list_and_the_detail_are_never_both_shown() {
 
     // 没打开任何歌单 = 停在列表层
     assert!(present(&ui, "MusicPage::playlist-list"));
-    assert!(!present(&ui, "MusicPage::back"));
+    assert!(!present(&ui, "PageHero::back"));
 
     ui.global::<Library>()
         .set_open_playlist_name("睡前".into());
-    assert!(present(&ui, "MusicPage::back"));
+    assert!(present(&ui, "PageHero::back"));
     assert!(
         !present(&ui, "MusicPage::playlist-list"),
         "进了详情就不该还摆着列表"
@@ -57,7 +52,7 @@ fn opening_a_playlist_shows_its_name() {
 
     let title = testing::ElementHandle::find_by_element_id(
         &ui,
-        "MusicPage::page-title",
+        "PageHero::title",
     )
     .next()
     .expect("歌单标题");
@@ -65,7 +60,7 @@ fn opening_a_playlist_shows_its_name() {
         title.accessible_label().as_deref(),
         Some("华语经典")
     );
-    assert!(present(&ui, "MusicPage::back"));
+    assert!(present(&ui, "PageHero::back"));
     // 详情里摆的是曲目,与别的分区同一个列表组件。曲目到了才摆列表,
     // 一首都没有时是空状态(#116)。
     ui.global::<Player>().set_tracks(slint::ModelRc::new(
@@ -92,7 +87,7 @@ fn going_back_returns_to_the_list() {
         "返回是退一层,不是换一节"
     );
     assert!(present(&ui, "MusicPage::playlist-list"));
-    assert!(!present(&ui, "MusicPage::back"));
+    assert!(!present(&ui, "PageHero::back"));
 }
 
 /// 歌单分区停在列表层时不摆曲目列表 —— 那一层摆的是歌单。

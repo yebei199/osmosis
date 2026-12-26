@@ -12,9 +12,31 @@ mod downloads;
 mod log_file;
 mod mpris;
 mod single_instance;
+#[path = "../../viz_seam.rs"]
+mod viz_seam;
 
 /// 与 `assets/io.github.osmosis.desktop` 的文件名 stem 同名(xdg 约定)。
 const APP_ID: &str = "io.github.osmosis";
+
+/// 入口装好落点后，共享下载链路才接受桌面下载请求。
+fn install_downloads() {
+    match downloads::Store::new() {
+        Ok(store) => {
+            ui::install_download_store(Box::new(store))
+        }
+        Err(err) => {
+            log::warn!("桌面下载落点初始化失败: {err}")
+        }
+    }
+}
+
+/// 建窗口前报 app_id:窗口管理器靠它认出窗口、对上 .desktop。平台由 `Scene::new` 选定,
+/// 所以排在它后面。
+fn announce_app_id() {
+    if let Err(err) = slint::set_xdg_app_id(APP_ID) {
+        log::warn!("设置 xdg app_id 失败: {err}");
+    }
+}
 
 fn main() {
     // 这里占下 log 的全局 logger 之后,bevy 的 LogPlugin 就装不上它那个 log 到
@@ -44,130 +66,13 @@ fn main() {
         std::process::exit(1);
     };
 
-    // 入口装好落点后，共享下载链路才接受桌面下载请求。
-    match downloads::Store::new() {
-        Ok(store) => {
-            ui::install_download_store(Box::new(store))
-        }
-        Err(err) => {
-            log::warn!("桌面下载落点初始化失败: {err}")
-        }
-    }
+    install_downloads();
 
     // Scene::new 会配置 Slint 的 wgpu 后端,必须在 ui 建窗口之前发生 —— 故先建它。
-    let scene = render3d::Scene::new();
-    // 平台由 Scene::new 选定,建窗口前报 app_id:窗口管理器靠它认出窗口、对上 .desktop。
-    if let Err(err) = slint::set_xdg_app_id(APP_ID) {
-        log::warn!("设置 xdg app_id 失败: {err}");
-    }
-    // 下面这段与 apps/android **逐字相同**,故意不抽(理由见 android 那边)。
-    // 导航选中器的独立 wgpu pass,复用 scene 的共享 device/queue。
-    let mut nav = render3d::NavGlassPass::new(
-        scene.device(),
-        scene.queue(),
-    );
-    // 点云、卡墙与卡墙预热三个闭包共用同一个 Scene(同线程,RefCell 即可)。
-    let scene =
-        std::rc::Rc::new(std::cell::RefCell::new(scene));
-    let wall_scene = scene.clone();
-    let prewarm_scene = scene.clone();
-    // seam:把 ui 的 NavGlassControls / VizControls 平凡拷成 render3d 的镜像参数。
-    // 两个闭包分别驱动导航选中器与播放页视觉。
+    let mut scene = render3d::Scene::new();
+    announce_app_id();
     ui::run_with_renderers(
-        move |n| {
-            Some(nav.render_frame(&render3d::NavParams {
-                strip_w: n.strip_w,
-                strip_h: n.strip_h,
-                lead: n.lead,
-                lag: n.lag,
-                cross: n.cross,
-                slot: n.slot,
-                thick: n.thick,
-                horizontal: n.horizontal,
-                scale: n.scale,
-                dark: n.dark,
-            }))
-        },
-        move |v, w, h| {
-            // 场景那一趟只在播放页开着时走(#87):它是一整帧 bevy 全绘,
-            // 而且进门就把卡墙的相机关掉 —— 常驻会把音乐页的墙渲没。
-            if !v.needs_scene {
-                return Some(slint::Image::default());
-            }
-            Some(scene.borrow_mut().render_viz_frame(
-                &render3d::VizFrame {
-                    time: v.time,
-                    audio: &v.audio,
-                    cover: match &v.cover {
-                        ui::CoverUpdate::Unchanged => {
-                            render3d::CoverUpdate::Unchanged
-                        }
-                        ui::CoverUpdate::Clear => {
-                            render3d::CoverUpdate::Clear
-                        }
-                        ui::CoverUpdate::Show(c) => {
-                            render3d::CoverUpdate::Show(
-                                c.width,
-                                c.height,
-                                c.rgba.as_slice(),
-                            )
-                        }
-                    },
-                    pointer: render3d::Pointer {
-                        x: v.pointer.x,
-                        y: v.pointer.y,
-                        down: v.pointer.down,
-                        active: v.pointer.active,
-                    },
-                    effect: v.effect,
-                    compact: v.compact,
-                    width: w,
-                    height: h,
-                },
-            ))
-        },
-        // 卡墙(#66):同一个 seam 模式,位姿与封面逐字段平凡拷。
-        move |c| {
-            Some(
-                wall_scene.borrow_mut().render_wall_frame(
-                    &render3d::WallFrame {
-                        width: c.width,
-                        height: c.height,
-                        cam: render3d::WallCamera {
-                            dolly: c.dolly,
-                            perspective: c.perspective,
-                        },
-                        foil: c.foil,
-                        cards: c
-                            .cards
-                            .iter()
-                            .map(|k| render3d::WallCard {
-                                x: k.x,
-                                y: k.y,
-                                z: k.z,
-                                rot_y: k.rot_y,
-                                rot_x: k.rot_x,
-                                dim: k.dim,
-                                size: k.size,
-                            })
-                            .collect(),
-                        covers: c
-                            .covers
-                            .iter()
-                            .map(|k| render3d::WallCover {
-                                slot: k.slot,
-                                width: k.width,
-                                height: k.height,
-                                rgba: k.rgba.clone(),
-                                blank: k.blank,
-                            })
-                            .collect(),
-                    },
-                ),
-            )
-        },
-        // 卡墙预热(#121):墙露面之前在后台把管线排进异步编译。
-        move || prewarm_scene.borrow_mut().prewarm_wall(),
+        move |v, w, h| viz_seam::frame(&mut scene, v, w, h),
         // 系统媒体控件:Linux 上是 MPRIS,别的桌面还没有(见 docs/adr/0020)。
         mpris::start,
     );
@@ -176,7 +81,7 @@ fn main() {
     // (exit 134,见 issue #15)。
     //
     // 链路:Slint 把它的 `SlintContext` 放在一个 thread_local 里,窗口、渲染器、以及我们
-    // 挂上去的渲染通知闭包(连同 bevy `Scene` 与两条 wgpu pass)都吊在它下面。main 返回后
+    // 挂上去的渲染通知闭包(连同 bevy `Scene`)都吊在它下面。main 返回后
     // glibc 跑 `__call_tls_dtors`,这棵图才开始析构,于是 `wgpu::Queue::drop` 落在 TLS
     // 析构阶段;它要取 `SnatchLock`,而那把锁的递归检测(wgpu-core 29 `snatch.rs`,
     // `#[cfg(debug_assertions)]`)自己也存在一个 thread_local 里,**那时已经析构了** ——

@@ -76,28 +76,15 @@ pub(in crate::music) fn play_current(
     ui.global::<Viz>().set_now_artists(
         join_artists(&track.artists).into(),
     );
-    ui.global::<Viz>()
-        .set_cover_art(slint::Image::default());
-    ui.global::<Viz>()
-        .set_cover_blur(slint::Image::default());
+    crate::imagery::cover::clear_playing(ui);
 
     // 歌词也随歌换:先清空(旧歌词配新歌比空着更误导),取到再整批换上。
     // 取不到不影响播放 —— 没歌词是正常状态,不是故障(见 crates/contract)。
-    deck.lyrics.replace(Vec::new());
-    ui.global::<Viz>()
-        .set_lyric_line(slint::SharedString::new());
-    ui.global::<Viz>()
-        .set_lyric_translation(slint::SharedString::new());
-    {
-        let lyrics = deck.lyrics.clone();
-        let id = track.id.clone();
-        slint::spawn_local(async move {
-            if let Ok(dto) = api::lyric(&id).await {
-                lyrics.replace(dto.lines);
-            }
-        })
-        .expect("event loop must be running");
-    }
+    clear_lyrics(ui, deck);
+    let id = track.id.clone();
+    fetch_lyrics(deck, track.id.clone(), async move {
+        api::lyric(&id).await
+    });
 
     // 点云也跟着清:与上面那两样同一条原则。少了这一步,取封面的那几百毫秒里
     // 点云仍是上一首;而封面取不到时(CDN 会过期、有的歌根本没有封面)它会
@@ -142,15 +129,13 @@ pub(in crate::music) fn play_current(
                 {
                     return;
                 }
-                ui.global::<Viz>().set_cover_art(
-                    slint::Image::from_rgba8(decoded.full),
-                );
-                ui.global::<Viz>().set_cover_blur(
-                    slint::Image::from_rgba8(decoded.blurred),
-                );
                 // 一张图三个去处:封面卡、点云、媒体控件。
                 // `Arc` 免掉后面几个各拷一份兆级字节。
-                let pixels = Arc::new(decoded.pixels);
+                let pixels = Arc::new(
+                    crate::imagery::cover::show_playing(
+                        &ui, decoded,
+                    ),
+                );
                 cover.replace(&ui, pixels.clone());
                 media.set_art(pixels);
                 crate::media::push(&ui, &playback, &media);
@@ -254,6 +239,40 @@ pub(in crate::music) fn play_current(
     .expect("event loop must be running");
 }
 
+/// 撤下手上的歌词,连同已经推给界面的那一行。
+#[cfg(not(target_arch = "wasm32"))]
+fn clear_lyrics(ui: &MainWindow, deck: &Deck) {
+    deck.lyrics.replace(Vec::new());
+    ui.global::<Viz>()
+        .set_lyric_line(slint::SharedString::new());
+    ui.global::<Viz>()
+        .set_lyric_translation(slint::SharedString::new());
+}
+
+/// 等 `id` 这首的歌词回来再换上。回来时当前曲目已经不是它就整份丢掉:
+/// 连按下一首时,先发的请求可能后回来。
+#[cfg(not(target_arch = "wasm32"))]
+pub(in crate::music) fn fetch_lyrics(
+    deck: &Deck,
+    id: String,
+    request: impl core::future::Future<
+        Output = Result<app_core::LyricDto, api::ApiError>,
+    > + 'static,
+) {
+    let lyrics = deck.lyrics.clone();
+    let playback = deck.playback.clone();
+    slint::spawn_local(async move {
+        if let Ok(dto) = request.await
+            && current_id(playback.borrow().state())
+                == Some(id.as_str())
+        {
+            lyrics
+                .replace(app_core::shown_lyric(dto.lines));
+        }
+    })
+    .expect("event loop must be running");
+}
+
 /// 本机停下,不接着往下放:退出组、只当遥控器时用。
 ///
 /// 只按停,不清队列 —— 用户按一下播放键就能从这里接着听,而那一下是他自己按的。
@@ -278,6 +297,8 @@ pub(in crate::music) fn rest_local(
 #[cfg(not(target_arch = "wasm32"))]
 fn push_stopped(ui: &MainWindow, deck: &Deck) {
     if deck.group.is_member() {
+        // 控制条画的是远端那首,本机上一首的歌词不能挂在它下面。
+        clear_lyrics(ui, deck);
         deck.group.push_playback(ui);
         return;
     }
@@ -290,17 +311,9 @@ fn push_stopped(ui: &MainWindow, deck: &Deck) {
     let track = queue.current();
     let id = track.map_or("", |track| track.id.as_str());
     if ui.global::<Player>().get_now_id().as_str() != id {
-        ui.global::<Viz>()
-            .set_cover_art(slint::Image::default());
-        ui.global::<Viz>()
-            .set_cover_blur(slint::Image::default());
+        crate::imagery::cover::clear_playing(ui);
         deck.cover.clear(ui);
-        deck.lyrics.replace(Vec::new());
-        ui.global::<Viz>()
-            .set_lyric_line(slint::SharedString::new());
-        ui.global::<Viz>().set_lyric_translation(
-            slint::SharedString::new(),
-        );
+        clear_lyrics(ui, deck);
     }
     ui.global::<Player>().set_has_track(track.is_some());
     ui.global::<Player>().set_now_id(id.into());

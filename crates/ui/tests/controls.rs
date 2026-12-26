@@ -4,18 +4,12 @@
 //! 条身本身摆得对不对(在哪几页、翻不翻得动、尺寸回写)归 player_bar.rs ——
 //! #81 把条收成一个组件之后,那些断言跟着搬去了条自己的测试里。
 
+use crate::{count_shuffles, present, signed_in, tally};
 use i_slint_backend_testing as testing;
 use slint::ComponentHandle;
 use ui::MainWindow;
 use ui::Player;
-use ui::Session;
 use ui::Shell;
-
-fn present(ui: &MainWindow, id: &str) -> bool {
-    testing::ElementHandle::find_by_element_id(ui, id)
-        .next()
-        .is_some()
-}
 
 /// 控制条上那颗随机键。
 ///
@@ -34,11 +28,8 @@ fn shuffle_key(ui: &MainWindow) -> testing::ElementHandle {
 /// 登录、有歌、宽版式。#81 起整条只在手上有歌时才摆 —— 没歌时连条身都不在,
 /// 于是这些断言全要先有一首歌垫着。
 fn wide_page() -> MainWindow {
-    testing::init_no_event_loop();
-    let ui = MainWindow::new().expect("建不出主窗口");
-    ui.global::<Session>().set_logged_in(true);
+    let ui = signed_in(false);
     ui.global::<Shell>().set_destination(0);
-    ui.global::<Shell>().set_compact(false);
     ui.global::<Player>().set_has_track(true);
     ui
 }
@@ -80,11 +71,7 @@ fn the_shuffle_button_asks_without_setting_the_property() {
     let ui = wide_page();
     ui.global::<Player>().set_shuffle_on(false);
 
-    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
-    let counter = asked.clone();
-    ui.global::<Player>().on_shuffle_toggled(move || {
-        counter.set(counter.get() + 1);
-    });
+    let asked = count_shuffles(&ui);
 
     shuffle_key(&ui).invoke_accessible_default_action();
 
@@ -135,11 +122,8 @@ fn the_loop_button_asks_without_setting_the_property() {
     let ui = wide_page();
     ui.global::<Player>().set_loop_mode(0);
 
-    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
-    let counter = asked.clone();
-    ui.global::<Player>().on_loop_cycled(move || {
-        counter.set(counter.get() + 1);
-    });
+    let (asked, count) = tally();
+    ui.global::<Player>().on_loop_cycled(count);
 
     loop_key(&ui, "循环: 关")
         .expect("找不到循环键")
@@ -191,11 +175,8 @@ fn the_ring_play_key_still_toggles_playback() {
     let ui = wide_page();
     ui.global::<Player>().set_is_playing(false);
 
-    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
-    let counter = asked.clone();
-    ui.global::<Player>().on_toggle_play(move || {
-        counter.set(counter.get() + 1);
-    });
+    let (asked, count) = tally();
+    ui.global::<Player>().on_toggle_play(count);
 
     testing::ElementHandle::find_by_accessible_label(
         &ui, "播放",

@@ -1,0 +1,409 @@
+// 海报:一页顶上那一整块颜色(docs/adr/0044)。左边是标题、几个数和主按钮;右边叠着这一批里的
+// 三张封面,底下那片网点是最前面那张封面印出来的,从右往左散开。
+//
+// 颜色全部来自 Theme.page,封面与数来自 Poster。组件自己不认识「我喜欢」还是「歌单」,
+// 差别由外面给的标题、角标和按钮说清。
+//
+// 两种高度:停在列表顶上时完整展开;往下滚就收成一条,把地方让给列表,标题和播放键留着。
+// 收放由摆它的页面决定(musicpage.slint),因为只有那里知道列表滚到了哪。
+
+import { Theme, Motion, Radius, Space, TextSize, Weight, Tracking, Layout } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Poster } from "globals/poster.slint";
+import { TextField } from "widgets.slint";
+
+// 海报上的药丸按钮:主按钮是浅色实底,其余是比海报底亮一档的实底。字给空串就只剩图标,
+// 那时读屏念的 label 必须给。
+export component HeroButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> primary: false;
+    in property <string> label: root.text;
+    callback clicked;
+
+    property <color> ink: root.primary ? Theme.page.solid-text : Theme.page.field-text;
+
+    height: 44px;
+    preferred-width: row.preferred-width;
+    border-radius: Radius.pill;
+    background: root.primary ? Theme.page.solid : Theme.page.field-soft;
+    animate background { duration: Motion.medium; easing: Motion.ease; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    // 悬停提亮一层,两种底共用。
+    Rectangle {
+        border-radius: parent.border-radius;
+        background: touch.has-hover ? #ffffff1f : transparent;
+        animate background { duration: Motion.fast; easing: Motion.ease; }
+    }
+    content := Rectangle {
+        transform-scale: touch.pressed ? 0.95 : 1.0;
+        animate transform-scale { duration: Motion.press; easing: Motion.press-ease; }
+        row := HorizontalLayout {
+            padding-left: root.text == "" ? 13px : 20px;
+            padding-right: root.text == "" ? 13px : 22px;
+            spacing: 10px;
+            alignment: center;
+            if root.icon.width > 0: VerticalLayout {
+                alignment: center;
+                Icon {
+                    source: root.icon;
+                    size: 18px;
+                    colorize: root.ink;
+                }
+            }
+            if root.text != "": Text {
+                text: root.text;
+                color: root.ink;
+                font-size: TextSize.body;
+                font-weight: Weight.bold;
+                vertical-alignment: center;
+            }
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// 压在海报上的圆形图标键(返回、收起时的播放)。
+component HeroIconButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> primary: false;
+    callback clicked;
+    width: 44px;
+    height: 44px;
+    border-radius: Radius.pill;
+    background: root.primary ? Theme.page.solid
+        : touch.has-hover ? Theme.page.field-soft : transparent;
+    animate background { duration: Motion.fast; easing: Motion.ease; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Icon {
+        source: root.icon;
+        size: 20px;
+        colorize: root.primary ? Theme.page.solid-text : Theme.page.field-text;
+        transform-scale: touch.pressed ? 0.88 : 1.0;
+        animate transform-scale { duration: Motion.press; easing: Motion.press-ease; }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// 叠着的一张封面。
+component Sleeve inherits Rectangle {
+    in property <image> cover;
+    in property <length> side;
+    width: root.side;
+    height: root.side;
+    border-radius: root.side * 0.06;
+    background: Theme.page.field-soft;
+    drop-shadow-offset-y: root.side * 0.05;
+    drop-shadow-blur: root.side * 0.16;
+    drop-shadow-color: #00000066;
+    Rectangle {
+        border-radius: parent.border-radius;
+        clip: true;
+        if root.cover.width > 0: Image {
+            width: 100%;
+            height: 100%;
+            image-fit: ImageFit.cover;
+            source: root.cover;
+        }
+        @children
+    }
+}
+
+export component PageHero inherits Rectangle {
+    in property <string> title;
+    // 标题上面那行小字:这是一份什么(「收藏」「歌单」)。
+    in property <string> kicker;
+    // 封面左下角那枚圆章里的图标。
+    in property <image> badge;
+    in property <bool> badged: false;
+    in property <bool> compact: false;
+    in property <bool> folded: false;
+    in property <bool> back-shown: false;
+    in property <bool> playable: false;
+    // 正在改名:标题就地变成输入框。
+    in property <bool> renaming: false;
+    // 展开时多高,由页面按窗口高给。
+    in property <length> full-height: 300px;
+    callback back();
+    callback play();
+    callback shuffle();
+    callback renamed(string);
+
+    property <length> pad: root.compact ? 18px : root.full-height < 300px ? 24px : 32px;
+    property <length> art-pad: root.compact ? 20px : root.full-height < 300px ? 32px : 40px;
+    property <length> cover-side: root.compact ? 108px : root.full-height - 2 * root.art-pad;
+    // 后面两张各往右错开多少。
+    property <length> fan: root.compact ? 15px : 46px;
+    property <length> art-w: root.cover-side + 2 * root.fan;
+    // 封面左边那一段。宽版式再往左收一截:网点从那里开始变密,大字不压在上面。
+    property <length> free-w: root.width - root.pad * 2 - root.art-w - (root.compact ? 14px : 48px);
+    property <length> text-w: root.compact ? root.free-w : max(min(root.free-w, 420px), root.free-w * 0.78);
+
+    // 标题按一行放得下的大小收,收到底还放不下就折成两行。
+    // 标题那一格多高:其余几行都定死,剩下的归它;字号再按这一格收,折成两行也放得下。
+    property <length> title-box: root.compact ? 40px : min(98px, root.full-height - 2 * root.pad - 157px);
+    property <length> title-most: root.compact ? TextSize.poster-compact : min(TextSize.poster, root.title-box / 1.25);
+    property <length> title-least: root.compact ? TextSize.poster-compact-min : min(TextSize.poster-min, root.title-box / 2.45);
+    property <length> title-size: clamp(
+        root.title-most * 0.98 * (root.text-w / max(1px, measure.preferred-width)),
+        root.title-least, root.title-most);
+    measure := Text {
+        visible: false;
+        accessible-role: none;
+        text: root.title;
+        font-size: root.title-most;
+        font-weight: Weight.bold;
+        letter-spacing: root.compact ? Tracking.display-compact : Tracking.hero;
+    }
+
+    height: root.folded ? 76px : root.full-height;
+    animate height { duration: Motion.medium; easing: Motion.ease; }
+    border-radius: root.compact ? Radius.lg : Radius.xl;
+    clip: true;
+    background: Theme.page.field;
+    animate background { duration: Motion.medium; easing: Motion.ease; }
+
+    // ── 底下:封面印成的网点,铺满右边,被海报的边切断 ──
+    if !root.folded: Image {
+        // 窄了往右挪一截:左半边是字,网点只在封面这一侧。
+        x: root.width - self.width + (root.compact ? 90px : 0px);
+        width: root.full-height * 2;
+        height: root.full-height;
+        source: Poster.halftone;
+        colorize: Theme.page.print;
+        opacity: Poster.halftone.width > 0 ? 1 : 0;
+        animate opacity { duration: Motion.medium; easing: Motion.ease; }
+    }
+
+    // ── 右边:叠着的三张封面,后面的往右错开、多转几度、小一点 ──
+    if !root.folded: art := Rectangle {
+        x: root.width - root.pad - root.art-w;
+        y: root.art-pad;
+        width: root.art-w;
+        height: root.cover-side;
+
+        if Poster.third.width > 0: Sleeve {
+            side: root.cover-side * 0.84;
+            x: root.cover-side + 2 * root.fan - self.width - (root.compact ? 4px : 10px);
+            y: (parent.height - self.height) / 2;
+            transform-rotation: 14deg;
+            cover: Poster.third;
+            Rectangle { background: Theme.page.field.with-alpha(0.35); }
+        }
+        if Poster.second.width > 0: Sleeve {
+            side: root.cover-side * 0.92;
+            x: root.cover-side + root.fan - self.width;
+            y: (parent.height - self.height) / 2;
+            transform-rotation: 7deg;
+            cover: Poster.second;
+            Rectangle { background: Theme.page.field.with-alpha(0.15); }
+        }
+        cover := Sleeve {
+            x: 0px;
+            side: root.cover-side;
+            cover: Poster.cover;
+            if Poster.cover.width == 0: Icon {
+                size: 24px;
+                source: Icons.music-notes;
+                colorize: Theme.page.field-dim;
+            }
+        }
+        if root.badged: Rectangle {
+            // 贴在封面左下角外面一点,像一枚贴纸。
+            x: root.compact ? -8px : -16px;
+            y: parent.height - self.height - self.x;
+            width: root.compact ? 34px : 56px;
+            height: self.width;
+            border-radius: Radius.pill;
+            background: Theme.page.solid;
+            Icon {
+                size: root.compact ? 18px : 28px;
+                source: root.badge;
+                colorize: Theme.page.solid-text;
+            }
+        }
+    }
+
+    // ── 左边:标题、数、按钮 ──
+    // @children 不能放在条件元素里,所以收起时藏而不删;高度按展开算,收放途中只被裁掉。
+    VerticalLayout {
+        visible: !root.folded;
+        x: root.pad;
+        y: root.pad;
+        width: root.text-w;
+        height: root.full-height - self.y - root.pad;
+        spacing: 0px;
+
+        HorizontalLayout {
+            height: 20px;
+            alignment: start;
+            spacing: Space.sm;
+            // 热区 44px,比这一行高:往四周探出去,箭头仍与标题左缘、小字中线对齐。
+            if root.back-shown: Rectangle {
+                width: 24px;
+                back := HeroIconButton {
+                    x: -12px;
+                    y: (parent.height - self.height) / 2;
+                    icon: Icons.arrow-left;
+                    label: "返回";
+                    clicked => { root.back(); }
+                }
+            }
+            Text {
+                text: root.kicker;
+                color: Theme.page.field-dim;
+                font-size: TextSize.small;
+                font-weight: Weight.semibold;
+                letter-spacing: Tracking.cjk-label;
+                vertical-alignment: center;
+            }
+        }
+        Rectangle { height: root.compact ? 2px : 6px; }
+        if !root.renaming: title := Text {
+            text: root.title;
+            accessible-role: text;
+            accessible-label: self.text;
+            color: Theme.page.field-text;
+            height: root.title-box;
+            font-size: root.title-size;
+            font-weight: Weight.bold;
+            letter-spacing: root.compact ? Tracking.display-compact : Tracking.hero;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            overflow: elide;
+        }
+        if root.renaming: rename-box := TextField {
+            max-width: 420px;
+            text: root.title;
+            accepted => { root.renamed(self.text); }
+        }
+        Rectangle { height: root.compact ? 4px : 10px; }
+        HorizontalLayout {
+            alignment: start;
+            spacing: root.compact ? Space.md : Space.xl;
+            for stat in Poster.stats: HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: stat.value;
+                    color: Theme.page.field-text;
+                    font-size: root.compact ? TextSize.title : TextSize.display;
+                    font-weight: Weight.bold;
+                }
+                // 单位与数字同一条基线:两种字号的下伸部差这么多。
+                VerticalLayout {
+                    padding-bottom: root.compact ? 2px : 6px;
+                    alignment: end;
+                    Text {
+                        text: stat.unit;
+                        color: Theme.page.field-dim;
+                        font-size: TextSize.small;
+                    }
+                }
+            }
+        }
+        // 这一批里听得最多的那首。窄版式没地方,不写。
+        if !root.compact && Poster.favourite.plays != "": HorizontalLayout {
+            padding-top: 12px;
+            spacing: Space.sm;
+            Text {
+                text: "听得最多";
+                color: Theme.page.field-dim;
+                font-size: TextSize.small;
+            }
+            favourite := Text {
+                horizontal-stretch: 0;
+                min-width: 0px;
+                text: Poster.favourite.title + " · " + Poster.favourite.artists;
+                color: Theme.page.field-text;
+                font-size: TextSize.small;
+                font-weight: Weight.semibold;
+                overflow: elide;
+            }
+            Text {
+                text: Poster.favourite.plays;
+                color: Theme.page.field-dim;
+                font-size: TextSize.small;
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout {
+            alignment: start;
+            spacing: Space.sm;
+            if root.playable: play-all := HeroButton {
+                primary: true;
+                icon: Icons.play-fill;
+                text: "播放";
+                clicked => { root.play(); }
+            }
+            if root.playable && !root.compact: shuffle-all := HeroButton {
+                icon: Icons.shuffle;
+                text: "随机播放";
+                clicked => { root.shuffle(); }
+            }
+            @children
+        }
+    }
+
+    // ── 收起:一条 ──
+    if root.folded: HorizontalLayout {
+        padding-left: Space.lg;
+        padding-right: Space.lg;
+        spacing: Space.md;
+        if root.back-shown: VerticalLayout {
+            alignment: center;
+            fold-back := HeroIconButton {
+                icon: Icons.arrow-left;
+                label: "返回";
+                clicked => { root.back(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 48px;
+                height: 48px;
+                border-radius: Radius.sm;
+                clip: true;
+                background: Theme.page.field-soft;
+                if Poster.cover.width > 0: Image {
+                    width: 100%;
+                    height: 100%;
+                    image-fit: ImageFit.cover;
+                    source: Poster.cover;
+                }
+            }
+        }
+        fold-title := Text {
+            horizontal-stretch: 1;
+            text: root.title;
+            color: Theme.page.field-text;
+            font-size: TextSize.headline;
+            font-weight: Weight.bold;
+            letter-spacing: Tracking.headline;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.playable: VerticalLayout {
+            alignment: center;
+            fold-play := HeroIconButton {
+                primary: true;
+                icon: Icons.play-fill;
+                label: "播放";
+                clicked => { root.play(); }
+            }
+        }
+    }
+}

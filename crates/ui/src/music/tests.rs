@@ -5,6 +5,8 @@ mod dispatch;
 #[cfg(not(target_arch = "wasm32"))]
 mod downloads;
 mod group;
+#[cfg(not(target_arch = "wasm32"))]
+mod lyrics;
 mod views;
 
 use super::fixtures::*;
@@ -819,26 +821,6 @@ fn grouping_by_artist_makes_one_pile_per_artist() {
     assert_eq!(queue_ids(&deck), vec!["a", "b", "c"]);
 }
 
-/// 选了分组就把卡墙切回列表(用户 2026-09-27 定)。
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn choosing_a_grouping_leaves_the_wall() {
-    let (ui, _deck) = faceted_window(ViewSource::Daily);
-    let asked = Rc::new(RefCell::new(Vec::new()));
-    let probe = asked.clone();
-    ui.global::<Shell>().on_set_view_wall(move |to| {
-        probe.borrow_mut().push(to)
-    });
-
-    ui.global::<Player>().invoke_set_grouping(0);
-    assert!(asked.borrow().is_empty(), "不分组不碰卡墙");
-
-    ui.global::<Player>().invoke_set_grouping(
-        app_core::facets::Facet::Tag.index(),
-    );
-    assert_eq!(*asked.borrow(), vec![false]);
-}
-
 /// chip 筛掉的歌既不在列表上、也不进队列;换了视图,选中的 chip 清掉。
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
@@ -1515,12 +1497,11 @@ fn daily_days_read_as_today_yesterday_or_a_date() {
     assert_eq!(label("2025-12-31"), "2025年12月31日");
 }
 
-/// 日推列表按推荐日分段,卡墙那一摆不分(墙上一行是一张卡)。
+/// 日推列表按推荐日分段。
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn the_daily_list_is_split_by_day_but_not_on_the_wall() {
+fn the_daily_list_is_split_by_day() {
     let (ui, deck) = deck_window();
-    super::facets::bind(&ui, &deck);
     let today = daily_day(chrono::Utc::now());
     let yesterday = today - chrono::Duration::days(1);
     let mut picks = batch(&["a", "b", "c"]);
@@ -1541,10 +1522,6 @@ fn the_daily_list_is_split_by_day_but_not_on_the_wall() {
         vec!["今天 2 首", "昨天 1 首"]
     );
     assert_eq!(queue_ids(&deck), vec!["a", "b", "c"]);
-
-    ui.global::<Shell>().set_view_wall(true);
-    ui.global::<Player>().invoke_rows_reshaped();
-    assert!(headers(&ui).is_empty());
 }
 
 // ── 点开电台不打断正在放的(用户 2026-11-10 的 9)──

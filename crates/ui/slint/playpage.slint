@@ -24,7 +24,7 @@ export component PlayPage inherits FocusScope {
     in property <length> safe-top;
     in property <length> safe-bottom;
     // 控制条内缩,由窗口根给 —— 全应用一个数。
-    in property <length> bar-inset: 24px;
+    in property <length> bar-w;
 
     property <length> text-x: Shell.compact ? root.safe-left + 20px : root.width * 0.585;
     property <length> text-w: Shell.compact
@@ -124,6 +124,8 @@ export component PlayPage inherits FocusScope {
             Viz.viz-pointer-y = self.mouse-y / root.height;
             Viz.viz-pointer-down = self.pressed;
             Viz.viz-pointer-active = event.kind != PointerEventKind.up;
+            // 按住不动后松手没有指针挪动,不报的话暂停时回弹不出帧。
+            Shell.user-input();
         }
     }
 
@@ -346,7 +348,7 @@ export component PlayPage inherits FocusScope {
         x: (parent.width - self.width) / 2;
         y: parent.height - self.height - root.safe-bottom - BarMetrics.bottom-gap;
         // 与壳里那根同一个内缩常量,不再各给各的(docs/adr/0029)。
-        width-cap: parent.width - root.bar-inset * 2;
+        width-cap: root.bar-w;
     }
 
     // 效果菜单:挂在右上角那枚药丸下面,一档一行、带字,当前那一档用强调绿加一个勾

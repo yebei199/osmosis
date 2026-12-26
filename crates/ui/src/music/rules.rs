@@ -269,6 +269,9 @@ pub(super) fn to_rows(
             cover: slint::Image::default(),
             header: false,
             collapsed: false,
+            // 听过几次由 facets 填:小横条的长短要和整批里最多的那首比。
+            plays: 0,
+            heat: 0.0,
         })
         .collect()
 }

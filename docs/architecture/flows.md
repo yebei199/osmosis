@@ -21,9 +21,9 @@
 
 ## 画一帧
 
-1. Slint 的渲染通知回调调用平台入口注入的各个渲染闭包。
-2. `render3d` 让 Bevy 在共享的 wgpu device 上离屏画出播放页效果和卡墙,交回 `slint::Image`。
-3. Slint 把它们和界面合成一张画面。
+1. Slint 的渲染通知回调调用平台入口注入的渲染闭包。
+2. `render3d` 让 Bevy 在共享的 wgpu device 上离屏画出播放页效果,交回 `slint::Image`。
+3. Slint 把它和界面合成一张画面。
 
 有东西在动才要下一帧。不经 Slint 属性的变化(例如封面异步到货)都从 `crates/ui/src/runtime/pace.rs`
 叫醒循环([0035](../adr/0035-render-on-demand-with-one-wake-path.md))。

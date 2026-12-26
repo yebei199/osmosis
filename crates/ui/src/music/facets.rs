@@ -14,7 +14,7 @@ use std::rc::Rc;
 use app_core::facets::{self, Chip, Chosen, Facet, Line};
 
 use super::*;
-use crate::{FacetChip, Shell};
+use crate::FacetChip;
 
 /// 分组条此刻的状态。
 #[derive(Default)]
@@ -28,7 +28,7 @@ pub(super) struct FacetState {
     /// 按摆出来的次序;`toggle-chip` 的下标指它。
     chips: Vec<Chip>,
     collapsed: HashSet<String>,
-    /// 日推按推荐日分段摆。卡墙摆着时不分:墙上一行就是一张卡,堆头没有卡可当。
+    /// 日推按推荐日分段摆;「已听过」按时间排时不分。
     days: bool,
     /// 上一次推上去几行(堆头也算)。只改加载态时拿它判断模型还是不是这一份。
     rows: Cell<usize>,
@@ -100,6 +100,11 @@ impl FacetState {
         }
     }
 
+    /// 当前视图的整批:没筛过、没分组,次序就是服务端给的。
+    pub(super) fn whole(&self) -> &[TrackDto] {
+        &self.all
+    }
+
     /// 选着的筛选。
     pub(super) fn chosen(&self) -> &Chosen {
         &self.chosen
@@ -138,14 +143,25 @@ impl FacetState {
         loading: Option<&str>,
     ) -> Vec<TrackRow> {
         let mut number = 0;
+        let most = self
+            .all
+            .iter()
+            .map(|track| track.facets.play_count)
+            .max()
+            .unwrap_or_default();
         let rows: Vec<TrackRow> = self
             .arranged()
             .into_iter()
             .map(|line| match line {
                 Line::Track(index) => {
                     number += 1;
+                    let plays =
+                        self.all[index].facets.play_count;
                     TrackRow {
                         number,
+                        plays: i32::try_from(plays)
+                            .unwrap_or(i32::MAX),
+                        heat: heat(plays, most),
                         ..to_rows(
                             std::slice::from_ref(
                                 &self.all[index],
@@ -247,23 +263,48 @@ fn header_row(
     }
 }
 
+/// 小横条的长短,`0..=1`。开方:一首单曲循环过几百遍的歌不该把别的都压成零。
+fn heat(plays: u32, most: u32) -> f32 {
+    if most == 0 {
+        return 0.0;
+    }
+    (plays as f32 / most as f32).sqrt()
+}
+
 /// 按当前状态重排一遍:队列那一批、列表的行、分组条。
 pub(super) fn relayout(ui: &MainWindow, deck: &Deck) {
-    deck.facets.borrow_mut().days = !ui
-        .global::<Shell>()
-        .get_view_wall()
-        && !ui.global::<Player>().get_heard_sort_visible();
+    deck.facets.borrow_mut().days =
+        !ui.global::<Player>().get_heard_sort_visible();
     let batch = deck.facets.borrow().batch();
     // 页头那句「N 首」:筛过之后、折起的堆也算(与点播排进队列的是同一批)。
     ui.global::<Player>().set_track_count(
         i32::try_from(batch.len()).unwrap_or(i32::MAX),
     );
+    project_columns(ui, deck.facets.borrow().whole());
     *deck.tracks.borrow_mut() = batch;
     let loading =
         loading_id(deck.playback.borrow().state())
             .map(str::to_owned);
     push_rows(ui, deck, loading.as_deref());
     deck.facets.borrow().project(ui);
+}
+
+/// 专辑与听过几次这两列摆不摆:整批都没有这个数,那一列就不摆。
+///
+/// 看筛选之前的整批:筛一下就多出、少掉一列的话,整张表会跳。
+fn project_columns(ui: &MainWindow, whole: &[TrackDto]) {
+    let player = ui.global::<Player>();
+    player.set_albums_known(whole.iter().any(|track| {
+        track
+            .album
+            .as_ref()
+            .is_some_and(|album| !album.name.is_empty())
+    }));
+    player.set_plays_known(
+        whole
+            .iter()
+            .any(|track| track.facets.play_count > 0),
+    );
 }
 
 /// 接上分组条的三个回调。
@@ -307,11 +348,6 @@ pub(super) fn bind(ui: &MainWindow, deck: &Deck) {
             state.grouping = grouping;
             state.collapsed.clear();
         }
-        // 卡墙只筛选、不分组(#160,用户 2026-09-27 定):一选分组就切回列表
-        if grouping.is_some() {
-            ui.global::<Shell>()
-                .invoke_set_view_wall(false);
-        }
         relayout(&ui, &grouped);
     });
 
@@ -333,15 +369,6 @@ pub(super) fn bind(ui: &MainWindow, deck: &Deck) {
             }
         }
         relayout(&ui, &chipped);
-    });
-
-    // 列表 ⇄ 卡墙:日推的日子堆头只在列表里摆,换了摆法就重排
-    let reshaped = deck.clone();
-    let weak = ui.as_weak();
-    ui.global::<Player>().on_rows_reshaped(move || {
-        if let Some(ui) = weak.upgrade() {
-            relayout(&ui, &reshaped);
-        }
     });
 
     let folded = deck.clone();

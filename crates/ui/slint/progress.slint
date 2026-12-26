@@ -60,7 +60,7 @@ export component ProgressBar inherits Rectangle {
                 x: 0;
                 width: parent.width * clamp(root.shown, 0.0, 1.0);
                 height: parent.height;
-                background: Theme.accent;
+                background: Theme.playing.accent;
                 border-radius: Radius.pill;
             }
             // 把手:悬停或拖着时才出现,9px 的圆点。
@@ -81,7 +81,7 @@ export component ProgressBar inherits Rectangle {
             text: root.buffering ? "缓冲中…" : root.text;
             // 缓冲时提亮:这一行在别的时候是背景信息,那一刻却是唯一
             // 说明「还在动」的东西。
-            color: root.buffering ? Theme.accent : Theme.text-dim;
+            color: root.buffering ? Theme.playing.accent : Theme.text-dim;
             font-size: TextSize.caption;
             horizontal-alignment: center;
         }

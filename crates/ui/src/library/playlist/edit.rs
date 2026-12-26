@@ -10,18 +10,20 @@ use super::*;
 /// 接上本地歌单的写操作。
 ///
 /// `reload` 由 `music` 传进来:改完之后要把当前歌单的曲目重取一遍,而那要用到
-/// 播放队列,队列归那边。
-pub fn bind_edit<R>(
+/// 播放队列,队列归那边。`left` 同理:删掉歌单就离开了它的详情,海报要跟着换。
+pub fn bind_edit<R, L>(
     ui: &MainWindow,
     editing: &Editing,
     art: &crate::imagery::artwork::Artwork,
     reload: R,
+    left: L,
 ) where
     R: Fn(&MainWindow) + Clone + 'static,
+    L: Fn(&MainWindow) + Clone + 'static,
 {
     bind_create(ui, art);
     bind_rename(ui, editing, art);
-    bind_delete(ui, editing, art);
+    bind_delete(ui, editing, art, left);
     bind_add_batch(ui, editing, reload.clone());
     bind_remove(ui, editing, reload);
 }
@@ -119,11 +121,14 @@ pub(super) fn bind_rename(
 }
 
 /// 删除。二次确认由界面那一层管(见 app.slint),到这里已经是确定要删了。
-pub(super) fn bind_delete(
+pub(super) fn bind_delete<L>(
     ui: &MainWindow,
     editing: &Editing,
     art: &crate::imagery::artwork::Artwork,
-) {
+    left: L,
+) where
+    L: Fn(&MainWindow) + Clone + 'static,
+{
     let art = art.clone();
     let editing = editing.clone();
     let weak = ui.as_weak();
@@ -135,6 +140,7 @@ pub(super) fn bind_delete(
         let editing = editing.clone();
         let art = art.clone();
         let weak = weak.clone();
+        let left = left.clone();
 
         let _ = slint::spawn_local(async move {
             let done = api::delete_playlist(&id).await;
@@ -153,6 +159,7 @@ pub(super) fn bind_delete(
                         .set_add_batch_text(
                             slint::SharedString::new(),
                         );
+                    left(&ui);
                     refresh(&ui, &art);
                 }
                 Err(err) => report(&ui, &err, "删歌单失败"),

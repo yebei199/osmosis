@@ -10,6 +10,9 @@
 //! 分叉只在这个 crate 里有一份(见 `platform` 模块)。再造一份的代价比
 //! 归属稍微不正更大。
 
+use core::num::NonZeroU16;
+use core::time::Duration;
+
 use serde::{Deserialize, Serialize};
 
 /// 音量的默认值:满。
@@ -61,30 +64,63 @@ pub enum VizEffect {
     Cloud,
 }
 
-/// 多久没碰界面,常驻的环境动效(播放页、播放键光环、星云)就定格。
+/// 动效停止时间的默认值,单位分钟(用户 2026-12-26 定)。
+pub const AMBIENT_STOP_DEFAULT_MINUTES: u16 = 60;
+
+/// 动效停止时间的上限:一天。
+pub const AMBIENT_STOP_MAX_MINUTES: u16 = 1440;
+
+/// 多久没有操作,播放页的环境动效就停下。
 ///
-/// 落盘写名字不写编号,理由同 [`VizEffect`]。默认 30 秒(用户 2026-11-13 从 10 秒放宽)。
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Default,
-    Serialize,
-    Deserialize,
-)]
-pub enum AmbientIdle {
-    #[serde(rename = "10s")]
-    Seconds10,
-    #[default]
-    #[serde(rename = "30s")]
-    Seconds30,
-    #[serde(rename = "60s")]
-    Seconds60,
-    /// 放歌时播放页一直动,暂停才定格;其余环境动效按默认的 30 秒。
-    #[serde(rename = "while_playing")]
-    WhilePlaying,
+/// 落盘是分钟数,0 表示 [`AmbientStop::Never`]。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(into = "u16")]
+pub enum AmbientStop {
+    /// 这么多分钟没有操作就停。
+    After(NonZeroU16),
+    /// 不按无操作时间停;暂停等别的门控照旧。
+    Never,
+}
+
+impl AmbientStop {
+    /// 分钟数 → 值:0 是一直动,超过上限夹到上限。
+    pub fn from_minutes(minutes: u64) -> Self {
+        let capped = u16::try_from(minutes)
+            .unwrap_or(AMBIENT_STOP_MAX_MINUTES)
+            .min(AMBIENT_STOP_MAX_MINUTES);
+
+        NonZeroU16::new(capped)
+            .map_or(Self::Never, Self::After)
+    }
+
+    /// 无操作多久之后停;一直动时没有这个时长。
+    pub fn idle(self) -> Option<Duration> {
+        match self {
+            Self::After(minutes) => {
+                Some(Duration::from_secs(
+                    u64::from(minutes.get()) * 60,
+                ))
+            }
+            Self::Never => None,
+        }
+    }
+}
+
+impl Default for AmbientStop {
+    fn default() -> Self {
+        Self::from_minutes(u64::from(
+            AMBIENT_STOP_DEFAULT_MINUTES,
+        ))
+    }
+}
+
+impl From<AmbientStop> for u16 {
+    fn from(stop: AmbientStop) -> Self {
+        match stop {
+            AmbientStop::After(minutes) => minutes.get(),
+            AmbientStop::Never => 0,
+        }
+    }
 }
 
 /// 这台设备上的设置。
@@ -97,13 +133,15 @@ pub struct Settings {
     /// 与音量同一条理由跟着设备走:同一个账号在办公室的亮屏和床上的暗屏,
     /// 想要的不是同一套。
     pub theme: ThemeMode,
-    /// 动态效果。关掉就是减弱动效:弹簧临界阻尼不回弹、封面透镜静止;
+    /// 动态效果。关掉就是减弱动效:弹簧临界阻尼不回弹;
     /// 跟着设备走 —— 这是台性能与口味偏好,不是账号偏好。
     pub motion: bool,
     /// 播放页的效果。跟着设备走:手机上可能想要轻一点的那个,桌面上未必。
     pub viz_effect: VizEffect,
-    /// 环境动效多久不碰就定格。跟着设备走:手机上省电,桌面上可以一直动。
-    pub ambient_idle: AmbientIdle,
+    /// 环境动效多久不碰就停。跟着设备走:手机上省电,桌面上可以一直动。
+    // 换过键名:旧键 `ambient_idle` 里多半存着旧默认值,沿用会让新默认不生效。
+    #[serde(rename = "ambient_stop_minutes")]
+    pub ambient_stop: AmbientStop,
 }
 
 impl Default for Settings {
@@ -113,7 +151,7 @@ impl Default for Settings {
             theme: ThemeMode::Dark,
             motion: true,
             viz_effect: VizEffect::Object,
-            ambient_idle: AmbientIdle::Seconds30,
+            ambient_stop: AmbientStop::default(),
         }
     }
 }
@@ -134,8 +172,8 @@ struct RawSettings {
     /// 按字符串收,不直接收枚举:哪天删掉一个效果,老文件里那个名字不该让整份
     /// 设置解析失败、把音量一起冲回默认。认不得的名字落默认效果。
     viz_effect: Option<String>,
-    /// 同 `viz_effect`:按字符串收,认不得落默认,不连带冲掉别的设置。
-    ambient_idle: Option<String>,
+    /// 收任意 JSON 值:认不得的只让这一项落默认,不连带冲掉别的设置。
+    ambient_stop_minutes: Option<serde_json::Value>,
 }
 
 /// 把文本解析成设置。**任何解析不了的东西都退回默认值**。
@@ -170,15 +208,13 @@ pub fn parse(raw: &str) -> Settings {
                 .ok()
             })
             .unwrap_or_default(),
-        ambient_idle: raw
-            .ambient_idle
-            .and_then(|name| {
-                serde_json::from_value(
-                    serde_json::Value::String(name),
-                )
-                .ok()
-            })
-            .unwrap_or_default(),
+        ambient_stop: raw
+            .ambient_stop_minutes
+            .and_then(|value| value.as_u64())
+            .map_or_else(
+                AmbientStop::default,
+                AmbientStop::from_minutes,
+            ),
     }
 }
 
@@ -331,35 +367,83 @@ mod tests {
         );
     }
 
-    /// 定格时长四档都存得住;老文件没有这个字段、或写着认不得的名字时落 30 秒,
-    /// 别的设置原样保住。
+    /// 默认一小时。
     #[test]
-    fn the_ambient_idle_survives_and_defaults_to_thirty_seconds()
-     {
-        for idle in [
-            AmbientIdle::Seconds10,
-            AmbientIdle::Seconds30,
-            AmbientIdle::Seconds60,
-            AmbientIdle::WhilePlaying,
-        ] {
+    fn the_ambient_stop_defaults_to_an_hour() {
+        let hour = AmbientStop::After(
+            NonZeroU16::new(60).expect("非零"),
+        );
+        assert_eq!(Settings::default().ambient_stop, hour);
+        assert_eq!(
+            parse(r#"{"volume":0.3}"#).ambient_stop,
+            hour
+        );
+    }
+
+    /// 旧键里存着的旧默认值不算数,别的设置照读。
+    #[test]
+    fn the_old_ambient_idle_key_is_ignored() {
+        let parsed = parse(
+            r#"{"volume":0.3,"ambient_idle":"seconds30"}"#,
+        );
+        assert_eq!(
+            u16::from(parsed.ambient_stop),
+            60,
+            "旧键不该盖过新默认"
+        );
+        assert!((parsed.volume - 0.3).abs() < f32::EPSILON);
+    }
+
+    /// 任意分钟数与「一直动」都存得住。
+    #[test]
+    fn the_ambient_stop_survives_a_round_trip() {
+        for minutes in [1, 45, 1440, 0] {
             let settings = Settings {
-                ambient_idle: idle,
+                ambient_stop: AmbientStop::from_minutes(
+                    minutes,
+                ),
                 ..Settings::default()
             };
             assert_eq!(parse(&render(&settings)), settings);
         }
+        assert!(
+            render(&Settings::default())
+                .contains(r#""ambient_stop_minutes":60"#)
+        );
+    }
+
+    /// 0 是一直动,超上限夹到一天。
+    #[test]
+    fn zero_means_never_and_large_values_are_capped() {
+        let read = |raw: &str| parse(raw).ambient_stop;
         assert_eq!(
-            parse(r#"{"volume":0.3}"#).ambient_idle,
-            AmbientIdle::Seconds30
+            read(r#"{"ambient_stop_minutes":0}"#),
+            AmbientStop::Never
         );
-        let parsed = parse(
-            r#"{"volume":0.3,"ambient_idle":"forever"}"#,
-        );
-        assert_eq!(
-            parsed.ambient_idle,
-            AmbientIdle::Seconds30
-        );
-        assert!((parsed.volume - 0.3).abs() < f32::EPSILON);
+        for raw in [
+            r#"{"ambient_stop_minutes":1441}"#,
+            r#"{"ambient_stop_minutes":70000}"#,
+        ] {
+            assert_eq!(u16::from(read(raw)), 1440, "{raw}");
+        }
+    }
+
+    /// 认不得的值只让这一项落默认。
+    #[test]
+    fn an_invalid_ambient_stop_falls_back_alone() {
+        for value in ["-5", "1.5", "\"forever\"", "null"] {
+            let parsed = parse(&format!(
+                r#"{{"volume":0.3,"ambient_stop_minutes":{value}}}"#
+            ));
+            assert_eq!(
+                u16::from(parsed.ambient_stop),
+                60,
+                "{value}"
+            );
+            assert!(
+                (parsed.volume - 0.3).abs() < f32::EPSILON
+            );
+        }
     }
 
     /// **边界:认不得的效果名。** 只落回默认效果,别的设置原样保住 ——

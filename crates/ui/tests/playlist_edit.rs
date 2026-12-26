@@ -4,20 +4,13 @@
 //! 决定的是**用户看得见哪个键** —— 后者写松了,平台歌单上会出现一个删除键,
 //! 点下去才知道改不动。
 
+use crate::{present, show_tracks, track_row};
 use i_slint_backend_testing as testing;
 use slint::ComponentHandle as _;
-use slint::{ModelRc, VecModel};
 use ui::Library;
-use ui::Player;
+use ui::MainWindow;
 use ui::Session;
 use ui::Shell;
-use ui::{MainWindow, TrackRow};
-
-fn present(ui: &MainWindow, id: &str) -> bool {
-    testing::ElementHandle::find_by_element_id(ui, id)
-        .next()
-        .is_some()
-}
 
 /// 停在「我的歌单」那一层。
 fn playlist_page() -> MainWindow {
@@ -39,22 +32,7 @@ fn opened_local(ui: &MainWindow) {
 /// 列表里摆一首歌。行上的键长在 `for` 里 —— 一首都没有的话,
 /// 「有没有移除键」这个问题根本问不出来。
 fn one_track(ui: &MainWindow) {
-    ui.global::<Player>().set_tracks(ModelRc::new(
-        VecModel::from(vec![TrackRow {
-            id: "1".into(),
-            title: "甜甜的".into(),
-            artists: "本兮".into(),
-            album: String::new().into(),
-            duration: "3:41".into(),
-            loading: false,
-            liked: false,
-            cover_url: String::new().into(),
-            cover: slint::Image::default(),
-            header: false,
-            collapsed: false,
-            number: 0,
-        }]),
-    ));
+    show_tracks(ui, vec![track_row("1")]);
 }
 
 /// 「新建歌单」只在我的歌单那一层出现。
@@ -177,9 +155,8 @@ fn the_add_batch_row_needs_both_a_local_playlist_and_a_batch()
     ui.global::<Library>().set_add_batch_text("".into());
     assert!(!present(&ui, "MusicPage::add-batch-row"));
 
-    ui.global::<Library>().set_add_batch_text(
-        "+ 把刚才那 30 首加进来".into(),
-    );
+    ui.global::<Library>()
+        .set_add_batch_text("把刚才那 30 首加进来".into());
     assert!(present(&ui, "MusicPage::add-batch-row"));
 
     // 平台歌单收不了东西

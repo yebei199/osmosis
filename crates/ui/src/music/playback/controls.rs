@@ -35,6 +35,23 @@ pub(in crate::music) fn bind_play(
         ui.global::<Player>().invoke_play(id.into());
     });
 
+    let any = deck.clone();
+    let weak = ui.as_weak();
+    ui.global::<Player>().on_shuffle_all(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let Some(id) =
+            any_of(&any.tracks.borrow(), shuffle_seed())
+        else {
+            return;
+        };
+        let player = ui.global::<Player>();
+        // 先开随机再放:换进来的新一批按开着的随机洗
+        if !player.get_shuffle_on() {
+            player.invoke_shuffle_toggled();
+        }
+        player.invoke_play(id.into());
+    });
+
     let deck = deck.clone();
     let weak = ui.as_weak();
 
@@ -298,4 +315,14 @@ fn group_loop(deck: &Deck) -> app_core::LoopMode {
         Some(LoopModeDto::One) => LoopMode::One,
         _ => LoopMode::Off,
     }
+}
+
+/// 这一批里随便一首,由 `seed` 定。空批没有。
+#[cfg(not(target_arch = "wasm32"))]
+fn any_of(
+    tracks: &[TrackDto],
+    seed: u64,
+) -> Option<String> {
+    let index = seed.checked_rem(tracks.len() as u64)?;
+    tracks.get(index as usize).map(|track| track.id.clone())
 }

@@ -9,7 +9,6 @@ use bevy::prelude::*;
 use bevy::platform::time::Instant;
 use bevy::render::RenderApp;
 use bevy::render::RenderPlugin;
-use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::{
     CachedPipelineState, PipelineCache, PipelineDescriptor,
     TextureFormat,
@@ -19,14 +18,12 @@ use bevy::render::renderer::{
     RenderInstance, RenderQueue, WgpuWrapper,
 };
 use bevy::render::settings::RenderCreation;
-use bevy::render::texture::GpuImage;
 use bevy::window::{ExitCondition, WindowPlugin};
 use slint::wgpu_29::wgpu;
 
 use crate::camera::{Lens, spawn_camera};
 use crate::effect::Effect;
-use crate::seam::SharedTexture;
-use crate::{cloud, sleeve, wall};
+use crate::{cloud, sleeve};
 
 mod cover;
 mod input;
@@ -49,10 +46,6 @@ pub(crate) const PERF_WINDOW: u32 = 120;
 /// [`render_viz_frame`](Scene::render_viz_frame) 驱动。
 pub struct Scene {
     app: App,
-    /// 共享 wgpu 的 device/queue 句柄(clone,廉价 Arc)。留着好让导航选中器的
-    /// 独立 pass([`NavGlassPass`])在同一块 device 上起管线 —— 见 apps/* 的 seam。
-    device: wgpu::Device,
-    queue: wgpu::Queue,
     target: Handle<Image>,
     /// 点云实体。首帧 despawn 占位实体后重建。
     root: Entity,
@@ -93,11 +86,6 @@ pub struct Scene {
     /// bevy `app.update()` 的耗时累加器(毫秒)。每 [`PERF_WINDOW`] 帧算一次均值打日志
     /// 再清零 —— 帧率掉下来时,要先知道是不是 bevy 这一段吃掉的。
     perf: f64,
-    /// 卡墙那一摊(自己的相机、目标纹理、卡实体池),见 `wall.rs`。
-    wall: wall::WallScene,
-    /// 卡墙预热从什么时候开始、那时已有几条管线(见 `prewarm_wall`)。
-    /// 没开始过为 `None`。
-    prewarm: Option<(Instant, usize)>,
 }
 
 impl Scene {
@@ -115,7 +103,6 @@ impl Scene {
     /// wasm 上 `Backends::PRIMARY` 只含 BrowserWebGpu:浏览器没有 WebGPU 就在
     /// `request_adapter` 处 panic,不做 WebGL 降级(bevy 的渲染管线在 WebGL 下受限,不接)。
     pub async fn new_async() -> Self {
-        let started = Instant::now();
         // 1) 自建一套 wgpu。经 slint 的 wgpu_29 再导出拿到 wgpu,保证和 bevy 是同一份 crate。
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::PRIMARY,
@@ -184,11 +171,7 @@ impl Scene {
         let plugins = DefaultPlugins
             .set(RenderPlugin {
                 render_creation,
-                // 管线编译:原生异步,wasm 同步。
-                //
-                // 原生上同步编译的代价是卡墙第一次亮相那一帧在主线程上现编三十多条
-                // 管线,真机冻 200+480ms(#121);异步编译把它们丢进 bevy 的任务池,
-                // 再由 ui 在首页期间调 `prewarm_wall` 提前排进队列。
+                // 管线编译:原生异步,不占主线程;wasm 同步。
                 // wasm 是单线程:异步任务迟迟不完成,渲染就一直画不出东西(纹理有、
                 // 内容空),所以那边只能同步。
                 synchronous_pipeline_compilation: cfg!(
@@ -221,12 +204,6 @@ impl Scene {
         app.add_plugins(MaterialPlugin::<
             sleeve::SleeveMaterial,
         >::default());
-        // 卡墙上「正在放的那一张」的闪卡材质,同一套内嵌路数。
-        bevy::asset::embedded_asset!(app, "foil.wgsl");
-        app.add_plugins(MaterialPlugin::<
-            crate::foil::FoilMaterial,
-        >::default());
-
         // 4) 造初始离屏目标图。UI 传来的窗口尺寸会触发按需重建(动态分辨率,见 render_viz_frame)。
         let target = make_target(&mut app, WIDTH, HEIGHT);
 
@@ -237,19 +214,13 @@ impl Scene {
             .world_mut()
             .spawn(Transform::default())
             .id();
-        // 6) 封面实物:几百个顶点,建一次不再动。不挂 RenderLayers,于是在默认层上:
-        //    播放页的相机看得见,卡墙那台(layer 1)看不见。
+        // 6) 封面实物:几百个顶点,建一次不再动。
         let sleeve = sleeve::Sleeve::spawn(&mut app);
-        // 7) 卡墙:自己的相机与目标,初始不激活(见 wall.rs)。
-        let wall_scene = wall::WallScene::new(&mut app);
-
         // 手动驱动模式下,首帧前要走完插件的 finish/cleanup(平时由 App::run 的 runner 负责)。
         app.finish();
         app.cleanup();
-        let mut scene = Self {
+        Self {
             app,
-            device: device.clone(),
-            queue: queue.clone(),
             target,
             root,
             sleeve,
@@ -271,39 +242,13 @@ impl Scene {
             image_key: None,
             perf: 0.0,
             frames: 0,
-            wall: wall_scene,
-            prewarm: None,
-        };
-        // 卡墙预热的第一步放在这里(#121):建窗口之前,不落在任何一页上。
-        // 第一次开着相机渲网格那一帧要建视图纹理、缓冲、绑定组,再加 bevy
-        // 自己第一次 update 的建表,真机上 140–160ms,异步编译也省不掉;
-        // 挪到首页上就是一次看得见的卡顿。其余几步只是把后台编好的管线收进来,
-        // 每步十几毫秒,留给 ui 在首页期间接着调。
-        let warm = Instant::now();
-        scene.prewarm_wall();
-        log::info!(
-            "render3d: 初始化 {}ms(含卡墙预热第一步 {}ms)",
-            started.elapsed().as_millis(),
-            warm.elapsed().as_millis(),
-        );
-        scene
-    }
-
-    /// 共享 wgpu 的 device 句柄(clone,廉价 Arc)。供导航选中器的 [`NavGlassPass`]
-    /// 在同一块 device 上起管线 —— 纹理才和 Slint 是同一份,采样得出来。
-    pub fn device(&self) -> wgpu::Device {
-        self.device.clone()
-    }
-
-    /// 共享 wgpu 的 queue 句柄(clone)。理由同 [`device`](Scene::device)。
-    pub fn queue(&self) -> wgpu::Queue {
-        self.queue.clone()
+        }
     }
 }
 
 /// 造一张 bevy 离屏渲染目标图(Rgba8Unorm,满足 Slint 导入要求:格式 +
 /// TEXTURE_BINDING|RENDER_ATTACHMENT),返回其资源句柄。
-pub(crate) fn make_target(
+fn make_target(
     app: &mut App,
     width: u32,
     height: u32,
@@ -323,14 +268,8 @@ pub(crate) fn make_target(
 const SLOW_UPDATE_MS: u128 = 30;
 
 /// 跑一次 `app.update()`;这一帧慢了、或者新建了渲染管线,就记一行:
-/// 花了多久、新建了哪几条(#121)。
-///
-/// 卡墙首帧那一下冻 200+500ms,疑是同步编着色器 —— 管线建好的那一帧与
-/// 慢的那一帧对不对得上,就看这一行。`what` 是哪一路在渲(卡墙 / 播放页)。
-pub(crate) fn probed_update(
-    app: &mut App,
-    what: &str,
-) -> f64 {
+/// 花了多久、新建了哪几条 —— 卡顿与现编管线对不对得上,看这一行(#121)。
+fn probed_update(app: &mut App) -> f64 {
     let before = ready_pipelines(app);
     let started = Instant::now();
     app.update();
@@ -344,7 +283,7 @@ pub(crate) fn probed_update(
             .filter(|id| before.binary_search(id).is_err())
             .collect();
         log::info!(
-            "render3d: {what} app.update() {}ms,新建管线 {} 条 {:?}",
+            "render3d: app.update() {}ms,新建管线 {} 条 {:?}",
             took.as_millis(),
             built.len(),
             pipeline_labels(app, &built),
@@ -353,15 +292,8 @@ pub(crate) fn probed_update(
     took.as_secs_f64() * 1000.0
 }
 
-/// 还在排队或编译中的管线条数。预热靠它判断「编完没有」。
-pub(crate) fn waiting_pipelines(app: &App) -> usize {
-    pipeline_cache(app).map_or(0, |cache| {
-        cache.waiting_pipelines().count()
-    })
-}
-
 /// 渲染子世界里已经建好的管线,按编号升序。
-pub(crate) fn ready_pipelines(app: &App) -> Vec<usize> {
+fn ready_pipelines(app: &App) -> Vec<usize> {
     let Some(cache) = pipeline_cache(app) else {
         return Vec::new();
     };
@@ -406,21 +338,6 @@ fn pipeline_cache(app: &App) -> Option<&PipelineCache> {
     app.get_sub_app(RenderApp)?
         .world()
         .get_resource::<PipelineCache>()
-}
-
-/// 从 bevy 的渲染子世界里取出某张离屏目标图对应的 `wgpu::Texture`。
-/// 自由函数版:卡墙的 `WallScene` 也要用,而它拿不到整个 `Scene`。
-pub(crate) fn extract_texture(
-    app: &App,
-    handle: &Handle<Image>,
-) -> Option<SharedTexture> {
-    let gpu_images =
-        app.get_sub_app(RenderApp)?
-            .world()
-            .get_resource::<RenderAssets<GpuImage>>()?;
-    let gpu_image = gpu_images.get(handle)?;
-    // GpuImage.texture: render_resource::Texture, Deref 到 wgpu::Texture。
-    Some((*gpu_image.texture).clone())
 }
 
 impl Default for Scene {

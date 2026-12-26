@@ -3,11 +3,11 @@
 //! 这一组管的是「一根条到处一样、抽屉装得下、开关看得出」。
 //! 进度算得对不对仍由 progress::ratio 那边证。
 
+use crate::{count_shuffles, signed_in, tally};
 use i_slint_backend_testing as testing;
 use slint::ComponentHandle;
 use ui::MainWindow;
 use ui::Player;
-use ui::Session;
 use ui::Shell;
 
 /// 除播放页外的各类页面,按目的地编号取代表:每日推荐、我的歌单、我喜欢
@@ -47,10 +47,7 @@ fn narrow(ui: &MainWindow) {
 
 /// 登录、有歌、宽版式。条要这三样齐了才摆得出来。
 fn playing_app() -> MainWindow {
-    testing::init_no_event_loop();
-    let ui = MainWindow::new().expect("建不出主窗口");
-    ui.global::<Session>().set_logged_in(true);
-    ui.global::<Shell>().set_compact(false);
+    let ui = signed_in(false);
     ui.global::<Player>().set_has_track(true);
     ui
 }
@@ -120,12 +117,26 @@ fn click_at(ui: &MainWindow, h: &testing::ElementHandle) {
     );
 }
 
-/// 抽屉此刻的样子:高度,加上逐行的无障碍标签。
-/// 抽屉开合是每根条各记各的,所以这里自己先开一次。
-fn drawer_shape(ui: &MainWindow) -> (f32, Vec<String>) {
+/// 点抽屉键,展开抽屉。
+fn open_drawer(ui: &MainWindow) {
     key(ui, "更多")
         .expect("找不到抽屉键")
         .invoke_accessible_default_action();
+}
+
+/// 手机版式、停在曲库、抽屉已展开。
+fn phone_with_drawer() -> MainWindow {
+    let ui = playing_app();
+    ui.global::<Shell>().set_destination(0);
+    narrow(&ui);
+    open_drawer(&ui);
+    ui
+}
+
+/// 抽屉此刻的样子:高度,加上逐行的无障碍标签。
+/// 抽屉开合是每根条各记各的,所以这里自己先开一次。
+fn drawer_shape(ui: &MainWindow) -> (f32, Vec<String>) {
+    open_drawer(ui);
     let h = ids(ui, "PlayerBar::drawer")
         .into_iter()
         .next()

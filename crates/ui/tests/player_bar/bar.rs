@@ -149,6 +149,8 @@ fn a_narrow_bar_keeps_the_title_and_drops_the_clock() {
 fn a_wide_bar_shows_the_clock() {
     let ui = playing_app();
     ui.global::<Shell>().set_destination(0);
+    ui.window()
+        .set_size(slint::LogicalSize::new(1440.0, 900.0));
     assert!(
         present(&ui, "PlayerBar::clock"),
         "宽版式下该看得见时间读数"

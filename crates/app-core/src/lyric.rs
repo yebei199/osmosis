@@ -5,6 +5,9 @@
 
 use crate::LyricLineDto;
 
+mod language;
+pub use language::shown_lyric;
+
 /// 当前该显示第几行(下标)。没有可显示的行时给 `None`。
 ///
 /// 判据是**下一行的开始时刻**,不是本行的 `end_ms`:平台给的 `end_ms` 常常

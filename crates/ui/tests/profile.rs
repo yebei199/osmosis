@@ -3,26 +3,16 @@
 //! 统计数字是 Rust 推的字符串,视觉断言不了;这里钉的是取数的时机与
 //! 「没数不摆卡」。
 
+use crate::{present, signed_in, tally};
 use i_slint_backend_testing as testing;
 use slint::ComponentHandle as _;
 use ui::MainWindow;
 use ui::Player;
 use ui::Profile;
-use ui::Session;
 use ui::Shell;
 
-fn present(ui: &MainWindow, id: &str) -> bool {
-    testing::ElementHandle::find_by_element_id(ui, id)
-        .next()
-        .is_some()
-}
-
 fn window() -> MainWindow {
-    testing::init_no_event_loop();
-    let ui = MainWindow::new().expect("建不出主窗口");
-    ui.global::<Session>().set_logged_in(true);
-    ui.global::<Shell>().set_compact(false);
-    ui
+    signed_in(false)
 }
 
 /// 进个人主页就喊 profile-shown:取不取、取几次的判断在 Rust 侧。
@@ -30,11 +20,8 @@ fn window() -> MainWindow {
 fn entering_the_profile_asks_for_stats() {
     let ui = window();
 
-    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
-    let counter = asked.clone();
-    ui.global::<Profile>().on_shown(move || {
-        counter.set(counter.get() + 1);
-    });
+    let (asked, count) = tally();
+    ui.global::<Profile>().on_shown(count);
 
     ui.global::<Shell>().set_destination(7);
     // 无头下条件元素惰性实例化,init 在第一次元素查询时才触发;
@@ -119,11 +106,8 @@ fn the_unbind_button_reaches_rust() {
     ui.global::<Shell>().set_destination(7);
     ui.global::<Profile>().set_netease_bound(true);
 
-    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
-    let counter = asked.clone();
-    ui.global::<Profile>().on_unbind_netease(move || {
-        counter.set(counter.get() + 1);
-    });
+    let (asked, count) = tally();
+    ui.global::<Profile>().on_unbind_netease(count);
 
     testing::ElementHandle::find_by_accessible_label(
         &ui, "解绑",

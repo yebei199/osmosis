@@ -253,7 +253,28 @@ fn make_deck_window() -> (super::MainWindow, super::Deck) {
         heard: Default::default(),
         restored: Rc::default(),
         radio: Default::default(),
+        poster: Default::default(),
     };
 
+    (ui, deck)
+}
+
+/// 投影需要已校时的信令钟；只提供时钟输入，不替代Group的投影结果。
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn projection_window()
+-> (super::MainWindow, super::Deck) {
+    let (ui, mut deck) = deck_window();
+    let client =
+        std::sync::Arc::new(syncplay::Client::detached());
+    let now = audio::clock::monotonic_ns();
+    client.clock().lock().expect("test clock lock").add(
+        1,
+        now,
+        u64::try_from(now / 1_000)
+            .expect("monotonic clock is nonnegative"),
+        now,
+    );
+    deck.group = crate::sync::group::new(&ui, "me");
+    deck.group.attach(&client);
     (ui, deck)
 }

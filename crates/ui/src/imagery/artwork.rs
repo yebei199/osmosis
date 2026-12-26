@@ -25,6 +25,8 @@ pub struct Artwork {
     memory: Rc<RefCell<HashMap<String, slint::Image>>>,
     /// 已经在取的那些,免得同一个歌单被连点几次就发几次请求。
     inflight: Rc<RefCell<HashMap<String, ()>>>,
+    /// 平台给的封面地址。海报要自己取一张大的(见 `music::poster`)。
+    urls: Rc<RefCell<HashMap<String, String>>>,
 }
 
 /// 歌单标识变成一个安全的文件名。
@@ -63,6 +65,11 @@ impl Artwork {
         self.memory.borrow().get(playlist_id).cloned()
     }
 
+    /// 这个平台歌单的封面地址;没有封面、或列表里还没见过它就是 `None`。
+    pub fn url(&self, playlist_id: &str) -> Option<String> {
+        self.urls.borrow().get(playlist_id).cloned()
+    }
+
     /// 记住一张。
     fn put(&self, playlist_id: &str, image: slint::Image) {
         self.memory
@@ -94,8 +101,13 @@ pub fn ensure(
     playlist_id: &str,
     url: &str,
 ) {
-    if url.is_empty()
-        || art.get(playlist_id).is_some()
+    if url.is_empty() {
+        return;
+    }
+    art.urls
+        .borrow_mut()
+        .insert(playlist_id.to_owned(), url.to_owned());
+    if art.get(playlist_id).is_some()
         || !art.claim(playlist_id)
     {
         return;

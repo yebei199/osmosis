@@ -201,7 +201,7 @@ radio 与 outlets 走 HTTP:拿 `.env` 的 `TEST_USERNAME` / `TEST_PASSWORD` 登�
 ```sh
 osmosis-desktop 2>&1 | test/pick-bench.py stamp > app.log     # 桌面日志每行加 epoch 秒
 adb logcat -v epoch -s osmosis > app.log                       # 安卓自带
-test/pick-bench.py drive --mode list --picks 0,1,2,3,0,1 --out list.jsonl
+test/pick-bench.py drive --picks 0,1,2,3,0,1 --out list.jsonl
 test/pick-bench.py drive --section 1 --playlist 0 --out bigq.jsonl   # 大队列:「我喜欢的」
 test/pick-bench.py drive --output device --out remote.jsonl          # 组里让名字带 device 的那台出声
 test/pick-bench.py report --picks list.jsonl --log app.log [--clock-offset 秒]
@@ -214,8 +214,7 @@ test/pick-bench.py report --picks list.jsonl --log app.log [--clock-offset 秒]
 
 三个会让数字作废的现场条件,都踩过:
 
-- **窗口拿不到帧**。锁屏会话里的嵌套 niri 一秒一帧,`drawn` 与卡顿全被帧间隔吞掉,卡墙
-  动画走不完。编译机上用 `Xvfb :7` 加 `DISPLAY=:7`(去掉 `WAYLAND_DISPLAY`)能跑到
+- **窗口拿不到帧**。锁屏会话里的嵌套 niri 一秒一帧,`drawn` 与卡顿全被帧间隔吞掉。编译机上用 `Xvfb :7` 加 `DISPLAY=:7`(去掉 `WAYLAND_DISPLAY`)能跑到
   三四十帧,核对日志里 `近 120 帧` 那行的 fps 再采。
 - **队列槽满了**。`队列数到上限了` 时发布当场 409,大队列那组等于没发布,数字偏低。
 - **本机还在组里**。在组里点歌改的是组的全局状态,出声的是组里的出声设备;要量本机

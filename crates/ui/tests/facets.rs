@@ -73,24 +73,26 @@ fn labelled(ui: &MainWindow, label: &str) -> usize {
     .count()
 }
 
-/// 分组是一颗选择型 chip,点开才就地摆出每一种分法;筛选 chips 常驻同一排。
+fn press(ui: &MainWindow, id: &str) {
+    testing::ElementHandle::find_by_element_id(ui, id)
+        .next()
+        .unwrap_or_else(|| panic!("找不到 {id}"))
+        .invoke_accessible_default_action();
+}
+
+/// 分组与筛选各是一颗选择型 chip,点开才就地摆出每一种取值。
 #[test]
-fn the_bar_offers_every_grouping() {
+fn groupings_and_filters_open_in_place() {
     let ui = daily_with(vec![song("1")]);
 
-    assert_eq!(count(&ui, "FacetBar::grouping-select"), 1);
     assert_eq!(count(&ui, "FacetBar::grouping-pill"), 0);
+    press(&ui, "FacetBar::grouping-select");
+    assert_eq!(count(&ui, "FacetBar::grouping-pill"), 3);
+
+    assert_eq!(count(&ui, "FacetBar::chip-pill"), 0);
+    press(&ui, "FacetBar::filter-select");
     assert_eq!(count(&ui, "FacetBar::chip-pill"), 1);
     assert_eq!(labelled(&ui, "有歌词 2"), 1);
-
-    testing::ElementHandle::find_by_element_id(
-        &ui,
-        "FacetBar::grouping-select",
-    )
-    .next()
-    .expect("分组那颗 chip 该在")
-    .invoke_accessible_default_action();
-    assert_eq!(count(&ui, "FacetBar::grouping-pill"), 3);
 }
 
 /// 选中的 chip 报得出自己被选着。

@@ -1,10 +1,6 @@
-//! 帧驱动:挂在 Slint 的渲染通知上,每帧组装参数、驱动各渲染器、推结果回界面,
-//! 再按各渲染器交回的需求决定要不要下一帧(按需渲染,#153,`docs/adr/0035`)。
+//! 帧驱动:挂在 Slint 的渲染通知上,每帧组装参数、驱动渲染器、推结果回界面,
+//! 再按渲染器交回的需求决定要不要下一帧(按需渲染,#153,`docs/adr/0035`)。
 
-// 循环三态过 seam 原样透传:平台层(MPRIS/安卓)拿它翻成各自的方言。
-pub use crate::shader::nav_glass::NavGlassControls;
-
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use web_time::Instant;
@@ -14,27 +10,14 @@ use crate::Viz;
 use crate::runtime::frame_stats::{
     FrameAccounting, fps, stall,
 };
-use crate::runtime::pace::{self, Demand, Pace};
-use crate::wall::drive::WallDrive;
+use crate::runtime::pace::{Demand, Pace};
 use crate::*;
 
-type NavFn =
-    dyn FnMut(&NavGlassControls) -> Option<slint::Image>;
 type VizFn = dyn FnMut(
     &VizControls,
     u32,
     u32,
 ) -> Option<slint::Image>;
-type WallFn =
-    dyn FnMut(&WallControls) -> Option<slint::Image>;
-
-/// 平台入口注进来的四个渲染闭包(各自的约定见 [`run_with_renderers`])。
-pub(crate) struct Renderers {
-    pub(crate) nav: Box<NavFn>,
-    pub(crate) viz: Box<VizFn>,
-    pub(crate) wall: Box<WallFn>,
-    pub(crate) prewarm: Box<dyn FnMut() -> bool>,
-}
 
 /// 播放页时钟:活跃期内累加;定格、收起再展开时从定格处继续,不跳变。
 #[derive(Default)]
@@ -55,14 +38,8 @@ impl VizClock {
 
 /// 一帧的全部跨帧状态。渲染通知每帧调一次 [`FrameLoop::frame`]。
 pub(crate) struct FrameLoop {
-    renderers: Renderers,
+    renderer: Box<VizFn>,
     pace: Rc<Pace>,
-    nav: crate::shader::nav_glass::NavSelector,
-    /// 卡墙状态:回调(点击/滚轮)与渲染循环共享同一份。
-    wall: Rc<RefCell<WallDrive>>,
-    prewarm: crate::wall::Prewarm,
-    /// 预热按时间走,而定格时没有帧:由它隔一会儿叫醒一次,预热完就停。
-    prewarm_tick: slint::Timer,
     viz: VizClock,
     lyric: super::lyric_push::LyricPush,
     viz_source: viz::Source,
@@ -73,34 +50,17 @@ pub(crate) struct FrameLoop {
 
 impl FrameLoop {
     pub(crate) fn new(
-        ui: &MainWindow,
-        renderers: Renderers,
+        renderer: Box<VizFn>,
         pace: Rc<Pace>,
-        wall: Rc<RefCell<WallDrive>>,
         (viz_source, lyrics, cover): (
             viz::Source,
             music::LyricFeed,
             music::CoverFeed,
         ),
     ) -> Self {
-        let prewarm_tick = slint::Timer::default();
-        let weak = ui.as_weak();
-        prewarm_tick.start(
-            slint::TimerMode::Repeated,
-            crate::wall::PREWARM_EVERY,
-            move || {
-                if let Some(ui) = weak.upgrade() {
-                    pace::wake(&ui);
-                }
-            },
-        );
         Self {
-            renderers,
+            renderer,
             pace,
-            nav: Default::default(),
-            wall,
-            prewarm: Default::default(),
-            prewarm_tick,
             viz: VizClock::default(),
             lyric: Default::default(),
             viz_source,
@@ -112,8 +72,8 @@ impl FrameLoop {
 
     /// 画一帧,交回要不要下一帧。
     ///
-    /// 要下一帧的只有两种:有东西在过渡(`busy`:刚换了图、镜头还在滑、纹理还没
-    /// 就绪、卡面没传完),或者活跃期内有常驻的环境动效。其余时候让 Slint 空闲 ——
+    /// 要下一帧的只有两种:有东西在过渡(`busy`:刚换了图、纹理还没就绪),
+    /// 或者活跃期内有常驻的环境动效。其余时候让 Slint 空闲 ——
     /// 属性变了它自己会重绘,不经属性就改了画面的到达走 `runtime::pace` 叫醒。
     pub(crate) fn frame(
         &mut self,
@@ -129,80 +89,21 @@ impl FrameLoop {
         {
             self.pace.touch(now);
         }
+        self.pace.set_playing(
+            ui.global::<Player>().get_is_playing(),
+            now,
+        );
         let live = self.pace.live(now);
-        let scale = ui.window().scale_factor();
 
-        let mut demand = Demand {
-            busy: self.nav.tick(
-                ui,
-                scale,
-                &mut self.renderers.nav,
-            ),
-            ambient: false,
-        };
-        demand |= self.wall_frame(ui, now, live);
         self.lyric.tick_line(ui, &self.lyrics);
         self.lyric.tick_window(ui, &self.lyrics);
-        // 播放页另算活跃:设置页选了「放歌时一直动」,放歌期间不定格(封面实物跟着节拍动)。
-        let viz_live = live
-            || (self.pace.while_playing()
-                && ui.global::<Player>().get_is_playing());
-        let viz = self.viz_frame(ui, now, viz_live);
-        demand.next_frame(live) || viz.next_frame(viz_live)
-    }
-
-    /// 卡墙(#66)。
-    ///
-    /// 门:墙可见(wall-visible 已集齐分区/构建/曲目判据)∧ 播放页没开。
-    /// 墙在动或有卡面要传时必渲;静止的墙只在活跃期内照渲,之后定格。
-    fn wall_frame(
-        &mut self,
-        ui: &MainWindow,
-        now: Instant,
-        live: bool,
-    ) -> Demand {
-        let shell = ui.global::<Shell>();
-        let seen = shell.get_wall_visible()
-            && !shell.get_play_page_open();
-        // 墙还没露过面时,隔一会儿在后台预热一次(#121):第一次进卡墙
-        // 那一帧就不必在主线程上现编三十多条管线。
-        if self.prewarm.due(now, seen)
-            && (self.renderers.prewarm)()
-        {
-            self.prewarm.finish();
-        }
-        if self.prewarm.done() {
-            self.prewarm_tick.stop();
-        }
-        if !seen {
-            return Demand::default();
-        }
-        let mut drive = self.wall.borrow_mut();
-        let Some(controls) = drive.frame(ui) else {
-            return Demand::default();
-        };
-        // 纹理没到手之前也不许停帧:冻在空图上墙就永远是空的。
-        let missing = shell.get_wall_bg().size().width == 0;
-        if !(live || drive.busy() || missing) {
-            return Demand {
-                busy: false,
-                ambient: true,
-            };
-        }
-        if let Some(img) = (self.renderers.wall)(&controls)
-        {
-            shell.set_wall_bg(img);
-        }
-        Demand {
-            busy: true,
-            ambient: true,
-        }
+        let viz = self.viz_frame(ui, now, live);
+        viz.next_frame(live)
     }
 
     /// 播放页场景(当前效果:封面实物或封面点云)。
     ///
-    /// 只在播放页开着时走:它是一整帧 bevy 全绘,而且与卡墙互斥 ——
-    /// render_viz_frame 进门就把墙的相机关掉。播放页之外没有任何跟着音乐动的画面
+    /// 只在播放页开着时走:它是一整帧 bevy 全绘。播放页之外没有任何跟着音乐动的画面
     /// (环形播放键的极光已退役,见 `docs/adr/0038`),放着歌也不要帧。
     ///
     /// 按需渲染的规矩(#153):场景在播放页开着的活跃期内动。定格时有封面在等、
@@ -244,7 +145,7 @@ impl FrameLoop {
             self.viz.last = None;
         }
         let size = ui.window().size();
-        let Some(scene) = (self.renderers.viz)(
+        let Some(scene) = (self.renderer)(
             &VizControls {
                 time: self.viz.time,
                 audio,
@@ -276,21 +177,11 @@ impl FrameLoop {
     }
 }
 
-/// 同 [`run`],但额外驱动导航侧栏的液态玻璃选中器与播放页视觉。带 bevy 的端
-/// (桌面 / android)走这里。
-///
-/// `nav_frame` 由平台入口提供(见 `render3d::NavGlassPass`):切 tab 的转场期间,以物理像素
-/// 的 [`NavGlassControls`] 调用,内部用独立 wgpu pass 画出侧栏背景纹理,返回其 `slint::Image`。
-/// 导航栏常驻,选中器只在 metaball 还在走时重渲,静止后 Slint 复用上一帧纹理
-/// (省电门 [`crate::shader::nav_glass::nav_transition_active`],再叠一道尺寸变化判定兜住窗口缩放)。
-/// 返回 `None` 则这一帧不更新 `nav-bg`。
+/// 同 [`run`],但额外驱动播放页视觉。带 bevy 的端(桌面 / android)走这里。
 ///
 /// `viz_frame` 驱动播放页视觉(见 `Scene::render_viz_frame`):以 [`VizControls`]
 /// (播放页时钟 + 音频纹理字节 + 效果与版式)和窗口**物理像素**尺寸调用,只在播放页
 /// 开着时调;返回的场景图推到 `viz-scene`。
-///
-/// `wall_prewarm` 在卡墙还没露过面时隔一会儿调一次(见 `render3d::Scene::prewarm_wall`
-/// 与 [`crate::wall::Prewarm`]),返回 `true` 表示管线都编好了,之后不再调。
 ///
 /// 调用前平台入口必须已经用**共享的** wgpu device 配好 Slint 后端,否则闭包产出的纹理
 /// 不属于 Slint 的 device,采样不出来。
@@ -299,21 +190,12 @@ impl FrameLoop {
 /// 它收到的 [`MediaHooks`] 要等窗口与播放器都造好才存在,所以是这里回头调它,
 /// 而不是入口先造好塞进来。没有实现的端传 [`NoControls`]。
 pub fn run_with_renderers(
-    nav_frame: impl FnMut(
-        &NavGlassControls,
-    ) -> Option<slint::Image>
-    + 'static,
     viz_frame: impl FnMut(
         &VizControls,
         u32,
         u32,
     ) -> Option<slint::Image>
     + 'static,
-    wall_frame: impl FnMut(
-        &WallControls,
-    ) -> Option<slint::Image>
-    + 'static,
-    wall_prewarm: impl FnMut() -> bool + 'static,
     media: impl FnOnce(MediaHooks) -> Box<dyn MediaControls>,
 ) {
     // 连的是哪个后端烘在编译期,日志第一屏写明:debug 连本机、release 连生产,
@@ -321,9 +203,6 @@ pub fn run_with_renderers(
     log::info!("服务端: {}", api::base_url());
     let (ui, pace, viz_source, lyrics, cover, frames) =
         build_ui(media);
-    let wall_state =
-        Rc::new(RefCell::new(WallDrive::new()));
-    crate::wall::drive::bind(&ui, &wall_state);
     // 关掉时不建定时器(理由同 [`run`])。整个 Option 搬进下面的通知回调,Timer 随回调
     // 活到事件循环结束。
     let fps = fps_enabled().then(|| fps::start(&ui));
@@ -333,15 +212,8 @@ pub fn run_with_renderers(
     // 界面 + 呈现)各占多少 —— 只有这个比值能说明该往哪边使劲。
     let mut frame_acct = FrameAccounting::default();
     let mut frame_loop = FrameLoop::new(
-        &ui,
-        Renderers {
-            nav: Box::new(nav_frame),
-            viz: Box::new(viz_frame),
-            wall: Box::new(wall_frame),
-            prewarm: Box::new(wall_prewarm),
-        },
+        Box::new(viz_frame),
         pace,
-        wall_state,
         (viz_source, lyrics, cover),
     );
 
@@ -386,14 +258,13 @@ pub fn run_with_renderers(
 
 #[cfg(test)]
 mod tests {
-    use core::time::Duration;
     use std::cell::Cell;
 
+    use api::settings::AmbientStop;
     use similar_asserts::assert_eq;
-    use slint::Model as _;
 
     use super::*;
-    use crate::runtime::pace::AMBIENT_IDLE;
+    use crate::runtime::pace::{self, AMBIENT_IDLE};
     use crate::viz::CoverUpdate;
 
     /// 1×1 的一张图:渲染器「渲出来了」的样子。
@@ -403,10 +274,9 @@ mod tests {
         >::new(1, 1))
     }
 
-    /// 各渲染器被调了几次、最后一份播放页控制量长什么样。
+    /// 渲染器被调了几次、最后一份播放页控制量长什么样。
     #[derive(Default)]
     struct Calls {
-        wall: Cell<usize>,
         scene: Cell<usize>,
         /// 最后一次交给场景的封面动作:0 无、1 清空、2 换图。
         cover: Cell<u8>,
@@ -414,44 +284,24 @@ mod tests {
         blank: Cell<bool>,
     }
 
-    fn renderers(calls: &Rc<Calls>) -> Renderers {
-        let image = {
-            let calls = calls.clone();
-            move || {
-                if calls.blank.get() {
-                    slint::Image::default()
-                } else {
-                    drawn()
-                }
+    fn renderer(calls: &Rc<Calls>) -> Box<VizFn> {
+        let calls = calls.clone();
+        Box::new(move |v, _, _| {
+            if !v.needs_scene {
+                return Some(slint::Image::default());
             }
-        };
-        let (c_wall, c_viz) =
-            (calls.clone(), calls.clone());
-        let (i_wall, i_viz) =
-            (image.clone(), image.clone());
-        Renderers {
-            nav: Box::new(|_| None),
-            wall: Box::new(move |_| {
-                c_wall.wall.set(c_wall.wall.get() + 1);
-                Some(i_wall())
-            }),
-            viz: Box::new(move |v, _, _| {
-                if v.needs_scene {
-                    c_viz.scene.set(c_viz.scene.get() + 1);
-                    c_viz.cover.set(match v.cover {
-                        CoverUpdate::Unchanged => 0,
-                        CoverUpdate::Clear => 1,
-                        CoverUpdate::Show(_) => 2,
-                    });
-                }
-                Some(if v.needs_scene {
-                    i_viz()
-                } else {
-                    slint::Image::default()
-                })
-            }),
-            prewarm: Box::new(|| true),
-        }
+            calls.scene.set(calls.scene.get() + 1);
+            calls.cover.set(match v.cover {
+                CoverUpdate::Unchanged => 0,
+                CoverUpdate::Clear => 1,
+                CoverUpdate::Show(_) => 2,
+            });
+            Some(if calls.blank.get() {
+                slint::Image::default()
+            } else {
+                drawn()
+            })
+        })
     }
 
     /// 登录、停在首页的一扇无头窗口,外加它的帧驱动与节拍。
@@ -461,14 +311,15 @@ mod tests {
         let ui = MainWindow::new().expect("建不出主窗口");
         ui.global::<Session>().set_logged_in(true);
         let pace = pace::bind(&ui);
-        // bind 会读本机的设置文件;测试钉在默认档,不随开发机上存的档位变。
-        pace.set_idle(Some(AMBIENT_IDLE));
+        // bind 会读本机的设置文件;测试钉在默认值,不随开发机上存的值变。
+        pace.set_stop(
+            AmbientStop::default(),
+            Instant::now(),
+        );
         let calls = Rc::new(Calls::default());
         let frame_loop = FrameLoop::new(
-            &ui,
-            renderers(&calls),
+            renderer(&calls),
             pace.clone(),
-            Rc::new(RefCell::new(WallDrive::new())),
             (
                 Some(audio::spectrum::Analyzer::new()),
                 music::LyricFeed::silent(),
@@ -492,14 +343,14 @@ mod tests {
         frame_loop.frame(&ui, Instant::now());
         let later = idle();
         frame_loop.frame(&ui, later);
-        let rendered = calls.wall.get() + calls.scene.get();
+        let rendered = calls.scene.get();
 
         assert!(
             !frame_loop.frame(&ui, later),
             "静止了还在要帧"
         );
         assert_eq!(
-            calls.wall.get() + calls.scene.get(),
+            calls.scene.get(),
             rendered,
             "静止了还在渲"
         );
@@ -551,18 +402,20 @@ mod tests {
         );
     }
 
-    /// 设置页选了「放歌时一直动」:放着歌就过了定格时长也照样出帧;暂停了照常定格。
+    /// 设置页选了「一直动」:放着歌就过了默认停止时间也照样出帧;暂停收住后定格;
+    /// 恢复播放立即接着渲。
     #[test]
-    fn while_playing_keeps_the_play_page_moving() {
+    fn never_stopping_keeps_the_play_page_moving() {
         let (ui, mut frame_loop, pace, calls) = setup();
-        pace.set_idle(None);
+        pace.set_stop(AmbientStop::Never, Instant::now());
         open_play_page(&ui);
         ui.global::<Player>().set_is_playing(true);
         frame_loop.frame(&ui, Instant::now());
 
         let before = calls.scene.get();
+        let late = idle();
         assert!(
-            frame_loop.frame(&ui, idle()),
+            frame_loop.frame(&ui, late),
             "放着歌该一直要帧"
         );
         assert!(
@@ -571,13 +424,26 @@ mod tests {
         );
 
         ui.global::<Player>().set_is_playing(false);
-        frame_loop.frame(&ui, idle());
+        assert!(
+            frame_loop.frame(&ui, late),
+            "刚暂停该再走一小段"
+        );
+        let after =
+            late + core::time::Duration::from_secs(5);
+        frame_loop.frame(&ui, after);
         let paused = calls.scene.get();
         assert!(
-            !frame_loop.frame(&ui, idle()),
+            !frame_loop.frame(&ui, after),
             "暂停了该定格"
         );
         assert_eq!(calls.scene.get(), paused);
+
+        ui.global::<Player>().set_is_playing(true);
+        assert!(
+            frame_loop.frame(&ui, after),
+            "恢复播放该立即接着动"
+        );
+        assert!(calls.scene.get() > paused);
     }
 
     /// 播放页之外放着歌也不要帧,哪怕正在活跃期里:环形播放键的极光退役后,
@@ -657,71 +523,5 @@ mod tests {
             !frame_loop.frame(&ui, idle()),
             "纹理到手之后该停下"
         );
-    }
-
-    /// 卡墙:墙静止且过了活跃期就不再渲;缩略图到货(经 pace 叫醒的那一帧)
-    /// 把新卡面传上去,传完才停。
-    #[test]
-    fn a_still_wall_freezes_and_a_thumbnail_arrival_uploads_it()
-     {
-        let (ui, mut frame_loop, _, calls) = setup();
-        crate::wall::drive::bind(
-            &ui,
-            &frame_loop.wall.clone(),
-        );
-        let shell = ui.global::<Shell>();
-        shell.set_destination(0);
-        shell.set_wall_field_w(400.0);
-        shell.set_wall_field_h(300.0);
-        let tracks = Rc::new(slint::VecModel::from(vec![
-            TrackRow {
-                id: "a".into(),
-                cover_url: "https://cdn/a.jpg".into(),
-                ..Default::default()
-            },
-        ]));
-        ui.global::<Player>().set_tracks(
-            slint::ModelRc::from(tracks.clone()),
-        );
-
-        shell.invoke_set_view_wall(true);
-
-        // 列表塌成墙、空白卡面传完,墙就静止了。
-        let later = idle();
-        let settled =
-            (0..500).any(|_| !frame_loop.frame(&ui, later));
-        assert!(settled, "墙一直没静下来");
-        let walls = calls.wall.get();
-        assert!(!frame_loop.frame(&ui, later));
-        assert_eq!(
-            calls.wall.get(),
-            walls,
-            "静止的墙还在渲"
-        );
-
-        // 缩略图到货:行里有了图,这一帧要把它传上去。
-        let mut row = tracks.row_data(0).expect("有第一行");
-        row.cover = drawn();
-        tracks.set_row_data(0, row);
-        assert!(
-            frame_loop.frame(&ui, later),
-            "卡面传上去之后要一帧上屏"
-        );
-        assert_eq!(calls.wall.get(), walls + 1);
-        assert!(!frame_loop.frame(&ui, later));
-    }
-
-    /// 预热完就停掉它的叫醒定时器:不然定格时它会每 100ms 把循环拽起来一次。
-    #[test]
-    fn the_prewarm_timer_stops_once_prewarm_is_done() {
-        let (ui, mut frame_loop, _, _) = setup();
-        assert!(frame_loop.prewarm_tick.running());
-
-        let t0 = Instant::now();
-        frame_loop.frame(&ui, t0);
-        frame_loop.frame(&ui, t0 + Duration::from_secs(2));
-
-        assert!(frame_loop.prewarm.done());
-        assert!(!frame_loop.prewarm_tick.running());
     }
 }

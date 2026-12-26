@@ -329,7 +329,7 @@ impl Group {
 
     // ── 意图(UI 线程)──
 
-    /// 点歌单、卡墙、搜索里的一首,应答之后调 `then`。同一首的意图还在路上就不再发,说一句。
+    /// 点歌单、搜索里的一首,应答之后调 `then`。同一首的意图还在路上就不再发,说一句。
     pub fn play_then(
         &self,
         ui: &MainWindow,
@@ -412,7 +412,7 @@ impl Group {
         );
     }
 
-    /// 点歌的连点去重,列表 / 卡墙 / 搜索与队列页共用(#142 F-1、N-1)。
+    /// 点歌的连点去重,列表 / 搜索与队列页共用(#142 F-1、N-1)。
     ///
     /// 多余的一下有两种:组此刻在放、放的就是这一首(`is_this`)—— 与本机那条路
     /// `rules::is_redundant_tap` 同一个判据;或者同一下的意图还在路上(`key`)。只看后者
@@ -997,8 +997,7 @@ impl Group {
             }
             held.clone_from(&track.id);
         }
-        ui.global::<crate::Viz>()
-            .set_cover_art(slint::Image::default());
+        crate::imagery::cover::clear_playing(ui);
         let Some(url) = track.cover.clone() else {
             return;
         };
@@ -1027,8 +1026,9 @@ impl Group {
                 return;
             }
             if let Some(ui) = weak.upgrade() {
-                ui.global::<crate::Viz>().set_cover_art(
-                    slint::Image::from_rgba8(decoded.full),
+                // 点云那份不接:它的取用口在本机播放那一侧
+                crate::imagery::cover::show_playing(
+                    &ui, decoded,
                 );
             }
         });

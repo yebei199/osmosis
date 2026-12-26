@@ -44,18 +44,6 @@ pub use music::{
     DownloadListing, DownloadStore, install_download_store,
 };
 
-// 喂给 GPU 装饰层的 seam 数据与数学。
-mod shader;
-pub use shader::nav_glass::NavGlassControls;
-
-// 卡墙的几何与交互动力学,纯数学、无 GPU 可测(adr/0025);
-// 每帧驱动与 slint 绑定在 `wall::drive`,seam 类型也在那。
-pub mod wall;
-pub use wall::drive::{
-    WallCardControls, WallControls, WallCoverControls,
-    WallDrive,
-};
-
 // 明暗主题。颜色在 slint/theme.slint,这里只管那一位布尔值住在哪。
 mod theme;
 // 「动态效果」开关与设置页的日夜开关(unicat-switch)。

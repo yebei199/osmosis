@@ -4,9 +4,10 @@
 // 快捷键、关于。没有数据源的卡不上屏(硬规则 8)。
 
 import { Theme, Type, Radius, Motion, Space, TextSize, Weight, Tracking, Layout } from "theme.slint";
-import { Card, CardRow, SectionLabel, Switch, Button, ButtonKind, Kbd, Segmented } from "widgets.slint";
+import { Card, CardRow, SectionLabel, Switch, Button, ButtonKind, Kbd, Chip, ChipKind, TextField } from "widgets.slint";
 import { BarMetrics } from "playerbar.slint";
 import { DayNight } from "globals/daynight.slint";
+import { Shell } from "globals/shell.slint";
 import { Icon, Icons } from "icons.slint";
 import { UnicatSwitch } from "@unicat/unicat-switch.slint";
 
@@ -19,12 +20,12 @@ export component SettingsPage inherits Flickable {
     in property <string> update-action;
     callback update-requested();
     // 「动态效果」开着没有(真相在 api::settings,Rust 写回)。关掉就是减弱动效:
-    // 弹簧临界阻尼、不回弹,透镜静止,日夜开关的弹簧也一起收。
+    // 弹簧临界阻尼、不回弹,日夜开关的弹簧也一起收。
     in property <bool> motion-on;
     callback motion-toggled();
-    // 「动效定格」:多久不碰界面,播放页等环境动效就定格。语义见 Shell.ambient-idle。
-    in property <int> ambient-idle;
-    callback ambient-idle-chosen(int);
+    // 「动效停止时间」的分钟数,语义见 Shell.ambient-stop-minutes。
+    in property <int> ambient-stop-minutes;
+    callback ambient-stop-chosen(int);
     // 主题三档:选了喊一声(0 深 1 浅 2 跟随系统),值由 Rust 写回 Theme.mode。
     callback theme-mode-selected(int);
     // 账号那一行的用户名。
@@ -42,6 +43,18 @@ export component SettingsPage inherits Flickable {
     // (跟随系统、Rust 写回)时,把它对回 Theme.dark —— 绑定在第一次拨动后就断了。
     property <bool> dark-mirror: Theme.dark;
     changed dark-mirror => { theme-switch.night = self.dark-mirror; }
+
+    // 输入框里该显示的字;一直动时留空,占位字说明。
+    property <string> stop-shown: root.ambient-stop-minutes == 0 ? "" : "\{root.ambient-stop-minutes}";
+    changed stop-shown => { stop-field.text = self.stop-shown; }
+    init => { stop-field.text = root.stop-shown; }
+
+    // 键入中只要是非负整数就生效,不等失焦:正在编辑就切走页面也不丢。
+    function apply-stop(text: string) {
+        if text.is-float() && text.to-float() >= 0 && floor(text.to-float()) == text.to-float() {
+            root.ambient-stop-chosen(min(text.to-float(), 100000));
+        }
+    }
 
     column := VerticalLayout {
         // 宽窗口里居中(MEO-1878):贴左摆的话,一列之外的右半边全是空白。
@@ -113,7 +126,7 @@ export component SettingsPage inherits Flickable {
             }
             CardRow {
                 title: "动态效果";
-                detail: "关掉后弹簧不再回弹,封面镜头静止,省电";
+                detail: "关掉后弹簧不再回弹,省电";
                 VerticalLayout {
                     alignment: center;
                     motion-toggle := Switch {
@@ -124,21 +137,63 @@ export component SettingsPage inherits Flickable {
                 }
             }
             CardRow {
-                title: "动效定格";
-                detail: "多久不碰界面,播放页等动效就停下省电";
+                title: "动效停止时间";
+                detail: "多久没有操作,播放页的动画就停下";
                 last: true;
                 VerticalLayout {
                     alignment: center;
-                    Segmented {
-                        items: [
-                            { label: "10 秒" },
-                            { label: "30 秒" },
-                            { label: "1 分钟" },
-                            { label: "放歌时一直动" },
-                        ];
-                        current: root.ambient-idle;
-                        selected(index) => { root.ambient-idle-chosen(index); }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: Space.sm;
+                        stop-field := TextField {
+                            width: 96px;
+                            placeholder: "一直动";
+                            input-type: InputType.number;
+                            clearable: false;
+                            edited(value) => { root.apply-stop(value); }
+                            // 回车只把非法内容与夹过的值对回当前值。
+                            accepted => { self.text = root.stop-shown; }
+                        }
+                        Text {
+                            text: "分钟";
+                            color: Theme.text-dim;
+                            font-size: TextSize.small;
+                            vertical-alignment: center;
+                        }
                     }
+                }
+            }
+            HorizontalLayout {
+                alignment: start;
+                padding-bottom: Space.md;
+                spacing: Space.sm;
+                stop-10 := Chip {
+                    text: "10 分钟";
+                    kind: ChipKind.toggle;
+                    touch-tall: Shell.compact;
+                    selected: root.ambient-stop-minutes == 10;
+                    clicked => { root.ambient-stop-chosen(10); }
+                }
+                stop-60 := Chip {
+                    text: "1 小时";
+                    kind: ChipKind.toggle;
+                    touch-tall: Shell.compact;
+                    selected: root.ambient-stop-minutes == 60;
+                    clicked => { root.ambient-stop-chosen(60); }
+                }
+                stop-180 := Chip {
+                    text: "3 小时";
+                    kind: ChipKind.toggle;
+                    touch-tall: Shell.compact;
+                    selected: root.ambient-stop-minutes == 180;
+                    clicked => { root.ambient-stop-chosen(180); }
+                }
+                stop-never := Chip {
+                    text: "一直动";
+                    kind: ChipKind.toggle;
+                    touch-tall: Shell.compact;
+                    selected: root.ambient-stop-minutes == 0;
+                    clicked => { root.ambient-stop-chosen(0); }
                 }
             }
         }

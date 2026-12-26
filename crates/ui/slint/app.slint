@@ -19,9 +19,10 @@ import { Viz } from "globals/viz.slint";
 import { Shell } from "globals/shell.slint";
 import { Library } from "globals/library.slint";
 import { Session } from "globals/session.slint";
+import { Poster } from "globals/poster.slint";
 import { PlaylistList } from "playlists.slint";
 import { ArtistList } from "artists.slint";
-import { NavItem, IconButton, Button, ButtonKind, TextField, GlassPill, MenuItem, Sheet } from "widgets.slint";
+import { NavItem, IconButton, Button, ButtonKind, TextField, MenuItem, Sheet } from "widgets.slint";
 import { Icon, Icons } from "icons.slint";
 import { PlayerBar, BarMetrics } from "playerbar.slint";
 import { Theme, Type, Motion, Space, Radius, TextSize, Layout, Weight, Elevation } from "theme.slint";
@@ -34,6 +35,8 @@ export { Profile }
 export { Session }
 // 曲库那一面同理:Rust 靠 `ui.global::<Library>()` 读写它。
 export { Library }
+// 海报的封面、几个数与竖条:Rust 靠 `ui.global::<Poster>()` 写它(music/poster.rs)。
+export { Poster }
 export { Shell }
 export { Viz }
 import { DayNight } from "globals/daynight.slint";
@@ -81,10 +84,12 @@ export component MainWindow inherits Window {
         running: root.group-expanded && !root.group-action-pressed && !root.group-panel-open;
         triggered => { root.group-expanded = false; }
     }
-    // 控制条左右内缩。**同一时刻全应用一个数** —— 此前三个调用点各给各的
-    // (16 / 24 / 32px),切页时条的边沿在跳(docs/adr/0029)。
-    // 随宽度收是另一回事:手机上 24px 的内缩会从本就不够的文字区里再拿走 48px。
-    out property <length> bar-inset: Shell.compact ? 8px : 24px;
+    // 控制条多宽:与页面那一列对齐。**同一时刻全应用一个数**,播放页里也是它 —— 条上摆几样、
+    // 抽屉里剩几样都看这个宽度,两处不一样宽就成了两根条(docs/adr/0029)。
+    property <length> bar-w: Shell.compact
+        ? root.width - root.safe-area-insets.left - root.safe-area-insets.right - 2 * 8px
+        : min(root.width - root.safe-area-insets.left - root.safe-area-insets.right - root.nav-w, root.content-max-w)
+            - 2 * Layout.page-x;
     // 帧率,由 Rust 测量并推送。仅在 `Shell.show-fps` 为真时被推送。
     // 名册里除本机之外的在线设备,由信令服务端主动推送(见 crates/syncplay)。
 
@@ -135,8 +140,7 @@ export component MainWindow inherits Window {
     // 正在播的封面(已解码)。取不到 / 解不出时为空图 —— 控制条上的小图用它。
 
     // ── 导航指示器(宽版式侧栏 / 紧凑版式底栏)──
-    // 一颗玻璃药丸(docs/design.md「材质」),GPU 构建里由 render3d 的 navglass pass 连同导航的底
-    // 一起画进 nav-bg;没有 GPU 时退回下面那颗 Slint 画的 GlassPill。两边读同一组几何。
+    // 选中项背后垫一颗实底胶囊。
     // 槽位常量是**唯一真相**:布局与指示器位置都从这里算,不各写各的。
     // 两种版式同一套数学,差别只在移动轴:侧栏沿 y,底栏沿 x(#70)。
     //
@@ -156,36 +160,29 @@ export component MainWindow inherits Window {
         + (root.nav-count - 1) * root.nav-gap + root.nav-group-gap
         + root.capsule-size + 2 * Space.md;
     out property <length> nav-slot-h: clamp((root.nav-h - root.nav-fixed-h) / root.nav-count, 32px, 40px);
-    // 侧栏宽(Layout.nav-w)。out:Rust 读它定纹理尺寸。
-    out property <length> nav-w: Layout.nav-w;
-    // 侧栏纹理跟随状态条下方的页面高度,底部安全区仍由主行消化。
-    out property <length> nav-h: page-stack.height
+    property <length> nav-w: Layout.nav-w;
+    // 侧栏高跟随状态条下方的页面高度,底部安全区仍由主行消化。
+    property <length> nav-h: page-stack.height
         - root.safe-area-insets.bottom;
     // 底栏(紧凑版式)的横条几何。宽由布局回写 —— 五格等分要它,而它随窗口变;
     // 高是图标那 64px 加手势条 inset,背景要铺到手势条底下。
-    in-out property <length> nav-bar-w: 0px;
-    out property <length> nav-bar-h: Layout.tab-h + root.safe-area-insets.bottom;
+    property <length> nav-bar-w: 0px;
+    property <length> nav-bar-h: Layout.tab-h + root.safe-area-insets.bottom;
     property <length> nav-bar-pad-left: root.safe-area-insets.left;
     property <length> nav-bar-pad-right: root.safe-area-insets.right;
     // 五格:四个目的地加「更多」(Destinations.bar 的长度 + 1)。
     property <int> nav-bar-count: Destinations.bar.length + 1;
     property <length> nav-slot-w: (root.nav-bar-w - root.nav-bar-pad-left - root.nav-bar-pad-right)
         / root.nav-bar-count;
-    // 底栏里那颗玻璃底:56×30,中心在格子上方 23px 处(图标那一带)。
+    // 底栏里那颗胶囊:56×30,中心在格子上方 23px 处(图标那一带)。
     property <length> nav-pip-w: 56px;
     property <length> nav-pip-h: 30px;
     property <length> nav-pip-cy: 23px;
 
-    // ── seam 出参:轴无关的一组数,Rust 照单喂 shader,不判版式 ──
-    // 底栏的宽度没量出来之前不渲(首帧布局还没跑),避免拿 0 当条长。
-    out property <bool> nav-visible: Shell.compact ? root.nav-bar-w > 1px : true;
-    out property <bool> nav-horizontal: Shell.compact;
-    out property <length> nav-strip-w: Shell.compact ? root.nav-bar-w : root.nav-w;
-    out property <length> nav-strip-h: Shell.compact ? root.nav-bar-h : root.nav-h;
-    // 药丸静止时沿移动轴的长度与在固定轴上的厚度,以及固定轴上的中心。
-    out property <length> nav-slot: Shell.compact ? root.nav-pip-w : root.nav-slot-h;
-    out property <length> nav-thick: Shell.compact ? root.nav-pip-h : root.nav-w - root.nav-pad-x * 2;
-    out property <length> nav-cross: Shell.compact ? root.nav-pip-cy : root.nav-w / 2;
+    // 胶囊静止时沿移动轴的长度与在固定轴上的厚度,以及固定轴上的中心。
+    property <length> nav-slot: Shell.compact ? root.nav-pip-w : root.nav-slot-h;
+    property <length> nav-thick: Shell.compact ? root.nav-pip-h : root.nav-w - root.nav-pad-x * 2;
+    property <length> nav-cross: Shell.compact ? root.nav-pip-cy : root.nav-w / 2;
 
     // 侧栏的轨道:三组十行,摆放顺序即轨道下标。沉底那组(个人、已屏蔽、设置)也在轨道上 ——
     // 它贴着底,位置从栏底往上数。
@@ -223,15 +220,12 @@ export component MainWindow inherits Window {
     property <length> nav-capsule-y: root.nav-pad-top + root.nav-brand-h
         + root.nav-top-count * (root.nav-slot-h + root.nav-gap)
         + root.nav-group-gap + Space.md;
-    // 药丸的两条边各跟一个弹簧:lead(快)那条先到,lag(慢)那条后到,走动时药丸被拉长、
-    // 两头冲过头再落定(Motion.lead / Motion.trail)。out:Rust 每帧读这两个动画值喂 shader。
-    out property <length> nav-lead: root.nav-target;
-    out property <length> nav-lag: root.nav-target;
+    // 胶囊的两条边各跟一个弹簧:lead(快)那条先到,lag(慢)那条后到,走动时胶囊被拉长、
+    // 两头冲过头再落定(Motion.lead / Motion.trail)。
+    property <length> nav-lead: root.nav-target;
+    property <length> nav-lag: root.nav-target;
     animate nav-lead { duration: Motion.lead; easing: Motion.lead-ease; }
     animate nav-lag { duration: Motion.trail; easing: Motion.lead-ease; }
-    // render3d 在转场期间渲出的导航纹理(底 + 药丸)。非 GPU 构建恒为空图(width 0),
-    // 两种版式都退回 Slint 的平底 + GlassPill。
-    in-out property <image> nav-bg;
     // 用关键词搜歌。
     // 设置页的主题三档(0 深 1 浅 2 跟随系统),选了喊一声,值由 Rust 写回。
 
@@ -261,7 +255,7 @@ export component MainWindow inherits Window {
         if Shell.play-page-open: PlayPage {
             width: 100%;
             height: 100%;
-            bar-inset: root.bar-inset;
+            bar-w: root.bar-w;
             safe-left: root.safe-area-insets.left;
             safe-right: root.safe-area-insets.right;
             safe-top: page-stack.y;
@@ -281,14 +275,6 @@ export component MainWindow inherits Window {
             register(username, password, invite) => {
                 Session.register(username, password, invite);
             }
-        }
-
-        // 手机的状态栏那一条铺页头的底色：面板顶部从 header-wash 起渐变，这一条留窗口底色
-        // 就是页头上方一道黑边。宽版式顶上本来就是窗口底色的侧栏与 gutter,不铺。
-        if Session.logged-in && Shell.compact && !Shell.play-page-open: Rectangle {
-            y: 0px;
-            height: root.safe-area-insets.top;
-            background: Theme.header-wash;
         }
 
         // 顶部安全区只在窗口布局消化一次，状态条按实际高度让位。
@@ -503,28 +489,20 @@ export component MainWindow inherits Window {
                         padding-bottom: Shell.compact ? 0 : root.safe-area-insets.bottom;
 
                         // ── 侧栏(宽版式)──
-                        // 窗口底色上的一列:品牌、两组目的地、沉底的账户组。选中项背后是一颗玻璃药丸
-                        // (docs/design.md「材质」)—— GPU 构建由 navglass 连底带丸画进 nav-bg,
-                        // 否则由下面的 GlassPill 画;两者读同一组 nav-lead / nav-lag。
+                        // 窗口底色上的一列:品牌、两组目的地、沉底的账户组。选中项背后是一颗胶囊。
                         // ponytail: 底色不铺到左刘海底下(padding-left 已经把它推开了)。只有「横屏 +
                         // 左刘海」会露一条窗口底色,而这一列本来就是窗口底色。
                         if !Shell.compact: Rectangle {
                             width: root.nav-w;
                             background: Theme.window;
 
-                            Image {
-                                source: root.nav-bg;
-                                width: 100%;
-                                height: 100%;
-                                image-fit: fill;
-                            }
-
-                            if root.nav-bg.width == 0: GlassPill {
+                            Rectangle {
                                 x: root.nav-pad-x;
                                 width: root.nav-thick;
                                 y: min(root.nav-lead, root.nav-lag) - root.nav-slot / 2;
                                 height: abs(root.nav-lead - root.nav-lag) + root.nav-slot;
-                                spec-w: 120px;
+                                border-radius: Radius.pill;
+                                background: Theme.accent-wash;
                             }
 
                             VerticalLayout {
@@ -550,7 +528,7 @@ export component MainWindow inherits Window {
                                             width: 16px;
                                             height: 16px;
                                             border-radius: Radius.pill;
-                                            background: Theme.accent;
+                                            background: Theme.playing.accent;
                                         }
                                         Rectangle {
                                             x: 8px;
@@ -615,28 +593,10 @@ export component MainWindow inherits Window {
                         content := Rectangle {
                             horizontal-stretch: 1;
 
-                            // 内容面板(docs/design.md「表面」):宽版式在窗口底色上浮起一块圆角面板,
-                            // 上、右、下各让出一道 gutter;紧凑版式铺满,不起角。页头那片 header-wash
-                            // 从面板顶往下淡出,页面自己不再画底。
+                            // 页面与侧栏同一块底色(docs/design.md「表面」),颜色由每页的海报自己带。
                             panel := Rectangle {
-                                x: 0px;
-                                y: Shell.compact ? 0px : Layout.gutter;
-                                width: parent.width - (Shell.compact ? 0px : Layout.gutter);
-                                height: parent.height - (Shell.compact ? 0px : Layout.gutter * 2);
                                 background: Theme.base;
-                                border-radius: Shell.compact ? 0px : Radius.lg;
                                 clip: true;
-                                drop-shadow-offset-y: Shell.compact ? 0px : Elevation.card-y;
-                                drop-shadow-blur: Shell.compact ? 0px : Elevation.card-blur;
-                                drop-shadow-color: Shell.compact ? transparent : Elevation.card-color;
-                                inner-shadow-offset-y: Shell.compact ? 0px : 1px;
-                                inner-shadow-color: Shell.compact ? transparent : Theme.edge;
-
-                                Rectangle {
-                                    y: 0px;
-                                    height: 260px;
-                                    background: @linear-gradient(180deg, Theme.header-wash 0%, Theme.base 100%);
-                                }
 
                                 // 个人主页(目的地 7)。进页即取统计,判断在 Rust 侧。
                                 if Shell.destination == 7: ProfilePage {
@@ -680,8 +640,8 @@ export component MainWindow inherits Window {
                                     update-requested => { Profile.update-requested(); }
                                     motion-on: Shell.motion-on;
                                     motion-toggled => { Shell.motion-toggled(); }
-                                    ambient-idle: Shell.ambient-idle;
-                                    ambient-idle-chosen(index) => { Shell.ambient-idle-chosen(index); }
+                                    ambient-stop-minutes: Shell.ambient-stop-minutes;
+                                    ambient-stop-chosen(minutes) => { Shell.ambient-stop-chosen(minutes); }
                                     username: Profile.username;
                                     theme-mode-selected(mode) => { Shell.theme-mode-selected(mode); }
                                     logout => { Session.logout(); }
@@ -715,17 +675,15 @@ export component MainWindow inherits Window {
                                 width: panel.width;
                                 y: panel.y + panel.height - self.height;
                                 height: Shell.compact ? 230px : 190px;
-                                border-radius: panel.border-radius;
                                 background: @linear-gradient(180deg, Theme.base.with-alpha(0) 0%, Theme.base 62%, Theme.base 100%);
                             }
 
-                            // 条按面板居中落位,不按内容区:宽版式的面板右边让出了一道 gutter。
                             if Player.has-track && !Shell.play-page-open: PlayerBar {
                                 x: panel.x + (panel.width - self.width) / 2;
                                 // 间隙与 BarMetrics.bottom-gap 是同一个数:页面按它留空,
                                 // 条按它落位,两边对不上就会差出一条缝或者压住一行。
                                 y: panel.y + panel.height - self.height - BarMetrics.bottom-gap;
-                                width-cap: panel.width - root.bar-inset * 2;
+                                width-cap: root.bar-w;
                             }
 
                             // 「更多」面板:盖在内容区上,贴着底栏上沿。只在紧凑版式出现。
@@ -748,35 +706,27 @@ export component MainWindow inherits Window {
                     }
 
                     // ── 底栏(紧凑版式)──
-                    // 窗口底色,顶上一道细线;五格里选中那格的图标垫一颗玻璃小药丸。背景铺满到屏幕底边,
+                    // 窗口底色,顶上一道细线;五格里选中那格的图标垫一颗小胶囊。背景铺满到屏幕底边,
                     // 内部 padding-bottom 把图标顶到手势条之上 —— 与 MainActivity 的 edge-to-edge 一致。
                     if Shell.compact: bottom-bar := Rectangle {
                         height: root.nav-bar-h;
                         background: Theme.window;
-                        // 横条几何回写给 seam:五格等分要窗口宽,而它随窗口变(#70)。
+                        // 横条宽回写:五格等分要窗口宽,而它随窗口变(#70)。
                         init => { root.nav-bar-w = self.width; }
                         changed width => { root.nav-bar-w = self.width; }
 
-                        // GPU 构建:navglass 连底带丸画进 nav-bg,与侧栏同一条 pass,移动轴换成 x。
-                        Image {
-                            source: root.nav-bg;
-                            width: 100%;
-                            height: 100%;
-                            image-fit: fill;
-                        }
                         Rectangle {
                             y: 0px;
                             height: 1px;
                             background: Theme.line;
                         }
-                        if root.nav-bg.width == 0: GlassPill {
+                        Rectangle {
                             x: min(root.nav-lead, root.nav-lag) - root.nav-slot / 2;
                             width: abs(root.nav-lead - root.nav-lag) + root.nav-slot;
                             y: root.nav-cross - root.nav-thick / 2;
                             height: root.nav-thick;
                             border-radius: Radius.pill;
-                            spec-w: 40px;
-                            spec-opacity: 0.7;
+                            background: Theme.accent-wash;
                         }
 
                         HorizontalLayout {
@@ -822,7 +772,7 @@ export component MainWindow inherits Window {
             height: root.capsule-size;
             border-radius: Radius.pill;
             background: Theme.surface;
-            border-color: Theme.accent;
+            border-color: Theme.playing.accent;
             border-width: 1px;
             accessible-role: button;
             accessible-label: "播放组";
@@ -838,7 +788,7 @@ export component MainWindow inherits Window {
             group-icon := Icon {
                 size: 24px;
                 source: Icons.devices;
-                colorize: Theme.accent-ink;
+                colorize: Theme.playing.accent-ink;
             }
         }
 
@@ -871,7 +821,7 @@ export component MainWindow inherits Window {
                     }
                     Text {
                         text: Shell.output-text;
-                        color: Theme.accent-ink;
+                        color: Theme.playing.accent-ink;
                         overflow: elide;
                     }
                     if Player.playback-text != "": Text {
@@ -901,7 +851,7 @@ export component MainWindow inherits Window {
                             }
                             Text {
                                 text: device.member ? "出声端" : "未出声";
-                                color: device.member ? Theme.accent-ink : Theme.text-dim;
+                                color: device.member ? Theme.playing.accent-ink : Theme.text-dim;
                             }
                         }
                     }

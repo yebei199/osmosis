@@ -4,11 +4,16 @@
 //! HTML 错误页,不是图。所以这里的失败路径是常态路径:解不出来就返回
 //! `None`,播放页留在无封面形态,绝不 panic 掉 UI 线程。
 
-use slint::{Rgba8Pixel, SharedPixelBuffer};
+use slint::{
+    ComponentHandle as _, Rgba8Pixel, SharedPixelBuffer,
+};
 
+use super::halftone::Halftone;
+use super::{palette, tone};
 pub use crate::viz::CoverPixels;
+use crate::{MainWindow, Theme, ToneSet, Viz};
 
-/// 点云采样用的封面纹理边长上限,同原版默认档的 512。
+/// 点云采样用的封面纹理边长上限,同原版默认档的 512。海报封面也用这一档。
 ///
 /// 点云是 96×96,再高的纹理一个格点也采不到;原图动辄上千像素,原样传上去
 /// 只是白搬内存。
@@ -42,12 +47,86 @@ fn cover_pixels(
     }
 }
 
+/// 这张封面定出的颜色。灰的、全透明的是 `None`。
+fn tones_of(pixels: &CoverPixels) -> Option<ToneSet> {
+    tone::tones_of(&palette::hues_of(
+        &pixels.rgba,
+        pixels.width,
+        pixels.height,
+    ))
+}
+
 /// 后台解出来的一张封面:原尺寸像素(UI 线程包成 `slint::Image`)、
-/// 播放页背景用的糊图、点云用的缩小像素。全都能过线程。
+/// 播放页背景用的糊图、点云用的缩小像素、取出来的颜色。全都能过线程。
 pub struct DecodedCover {
     pub full: SharedPixelBuffer<Rgba8Pixel>,
     pub blurred: SharedPixelBuffer<Rgba8Pixel>,
     pub pixels: CoverPixels,
+    pub tones: Option<ToneSet>,
+}
+
+/// 摆上正在放的那首的封面:图、糊背景、播放色三样一起换,交回点云用的像素。
+///
+/// 写这三个属性的只有这里与 [`clear_playing`],独奏与播放组都走它们。
+pub fn show_playing(
+    ui: &MainWindow,
+    cover: DecodedCover,
+) -> CoverPixels {
+    let viz = ui.global::<Viz>();
+    viz.set_cover_art(slint::Image::from_rgba8(cover.full));
+    viz.set_cover_blur(slint::Image::from_rgba8(
+        cover.blurred,
+    ));
+    ui.global::<Theme>()
+        .set_playing_tones(cover.tones.unwrap_or_default());
+    cover.pixels
+}
+
+/// 换歌了:封面与它的颜色一起清掉。新歌配旧图、旧颜色比空着更误导。
+pub fn clear_playing(ui: &MainWindow) {
+    let viz = ui.global::<Viz>();
+    viz.set_cover_art(slint::Image::default());
+    viz.set_cover_blur(slint::Image::default());
+    ui.global::<Theme>()
+        .set_playing_tones(ToneSet::default());
+}
+
+/// 海报上那张封面:长边至多 [`COVER_TEXTURE_SIZE`],连同它的颜色与印成网点的浓度。
+pub struct PosterCover {
+    pub pixels: SharedPixelBuffer<Rgba8Pixel>,
+    pub tones: Option<ToneSet>,
+    pub halftone: Option<Halftone>,
+}
+
+/// 在后台线程上解一张海报封面,与正在放的那张共用解码名额。
+pub async fn decode_poster_off_thread(
+    bytes: Vec<u8>,
+) -> Option<PosterCover> {
+    api::off_thread(move || {
+        let _slot = DECODING.enter();
+        decode_poster(&bytes)
+    })
+    .await
+    .flatten()
+}
+
+fn decode_poster(bytes: &[u8]) -> Option<PosterCover> {
+    let decoded = image::load_from_memory(bytes).ok()?;
+    let pixels =
+        cover_pixels(&decoded, &decoded.to_rgba8());
+    Some(PosterCover {
+        tones: tones_of(&pixels),
+        halftone: Halftone::of(
+            &pixels.rgba,
+            pixels.width,
+            pixels.height,
+        ),
+        pixels: SharedPixelBuffer::clone_from_slice(
+            &pixels.rgba,
+            pixels.width,
+            pixels.height,
+        ),
+    })
 }
 
 /// 播放页背景那张糊图的边长。缩到这么小再糊一遍,界面放大铺满时
@@ -144,7 +223,7 @@ pub async fn decode_off_thread(
     .flatten()
 }
 
-/// 把一段图片字节(jpeg/png)解成原尺寸像素、糊图与点云像素。字节不是图时
+/// 把一段图片字节(jpeg/png)解成原尺寸像素、糊图、点云像素与颜色。字节不是图时
 /// 返回 `None` —— 直链过期的 HTML 页、截断的下载都走这条。不碰 `slint::Image`,
 /// 所以能在后台线程上跑。
 fn decode_detached(bytes: &[u8]) -> Option<DecodedCover> {
@@ -159,6 +238,7 @@ fn decode_detached(bytes: &[u8]) -> Option<DecodedCover> {
             h,
         ),
         blurred: blurred_of(&decoded),
+        tones: tones_of(&pixels),
         pixels,
     })
 }
@@ -318,6 +398,68 @@ mod tests {
         );
     }
 
+    /// 正在放的与海报上的两条路,同一张封面取出同一套颜色;灰的都没有。
+    #[test]
+    fn both_decodes_carry_the_tones() {
+        let grey = png_of(8, 8, [90, 90, 90, 255]);
+        assert!(
+            decode_detached(&grey).unwrap().tones.is_none()
+        );
+        assert!(
+            decode_poster(&grey).unwrap().tones.is_none()
+        );
+
+        let pink = png_of(1200, 800, [255, 20, 147, 255]);
+        let playing = decode_detached(&pink).unwrap().tones;
+        let poster = decode_poster(&pink).unwrap();
+        assert!(playing.is_some());
+        assert_eq!(playing, poster.tones);
+        assert_eq!(
+            (poster.pixels.width(), poster.pixels.height()),
+            (512, 341)
+        );
+    }
+
+    /// 封面摆上时颜色跟着到,清掉时一起走 —— 不留上一首的颜色。
+    #[test]
+    fn playing_tones_follow_the_playing_cover() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = MainWindow::new().expect("建不出主窗口");
+        let cover = decode_detached(&png_of(
+            8,
+            8,
+            [255, 20, 147, 255],
+        ))
+        .unwrap();
+
+        show_playing(&ui, cover);
+        assert!(
+            ui.global::<Theme>().get_playing_tones().tinted
+        );
+        assert_eq!(
+            ui.global::<Viz>().get_cover_art().size().width,
+            8
+        );
+
+        clear_playing(&ui);
+        assert!(
+            !ui.global::<Theme>()
+                .get_playing_tones()
+                .tinted
+        );
+        assert_eq!(
+            ui.global::<Viz>().get_cover_art().size().width,
+            0
+        );
+        assert_eq!(
+            ui.global::<Viz>()
+                .get_cover_blur()
+                .size()
+                .width,
+            0
+        );
+    }
+
     /// 大封面解成缩略图:长边压到预算、宽高比保住。
     ///
     /// 不压的话歌单详情近千行会把原图整批搬进内存 —— 那是 GB 级。
@@ -425,11 +567,19 @@ mod tests {
 
     /// 在内存里编一张纯色 PNG,免得在测试里贴一段魔法字节。
     fn png(width: u32, height: u32) -> Vec<u8> {
+        png_of(width, height, [10, 20, 30, 255])
+    }
+
+    fn png_of(
+        width: u32,
+        height: u32,
+        color: [u8; 4],
+    ) -> Vec<u8> {
         let mut out = std::io::Cursor::new(Vec::new());
         image::RgbaImage::from_pixel(
             width,
             height,
-            image::Rgba([10, 20, 30, 255]),
+            image::Rgba(color),
         )
         .write_to(&mut out, image::ImageFormat::Png)
         .expect("内存里编 PNG 不该失败");

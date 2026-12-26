@@ -1,20 +1,17 @@
 #!/usr/bin/env bash
 # 端到端:歌单视图的分组与筛选(#160)。
 #
-#   test/facets-e2e.sh liked   「我喜欢的」切「按歌手」:堆数 == 库里这个歌单的歌手去重数
-#   test/facets-e2e.sh wall    日推卡墙:筛选时卡墙还在;一选分组就切回列表;
-#                              再切回卡墙,分组清掉
+#   test/facets-e2e.sh   「我喜欢的」切「按歌手」:堆数 == 库里这个歌单的歌手去重数
 #
 # 驱动走应用内嵌的 MCP(桌面 8091 / 真机 8090),按元素 id 找、按无障碍动作按;
 # 断言走数据库与元素树,不看截图。堆数读选中那颗分组药丸的无障碍描述
 # (「12 堆」):列表是虚拟化的,滚不到的堆头不在元素树上,数行数不准。
 #
 # 前提:应用起着(桌面 just desktop-dev,安卓 just mcp-android)、已登录
-# (test/mcp-login.sh)、just server-dev 与 osmosis-pg 在跑;wall 要 GPU 构建。
+# (test/mcp-login.sh)、just server-dev 与 osmosis-pg 在跑。
 # 登录的账号默认取 .env 的 TEST_USERNAME,别的账号设 ACCOUNT。
 set -euo pipefail
 
-MODE="${1:?用法: $0 liked|wall}"
 PORT="${PORT:-8091}"
 PG_CONTAINER="${PG_CONTAINER:-osmosis-pg}"
 
@@ -98,7 +95,7 @@ wait_for() {
     fi
     sleep 1
   done
-  echo "$MODE: 失败 —— 30 秒内 $id 没有$([ "$want" = yes ] && echo 出现 || echo 消失)" >&2
+  echo "失败 —— 30 秒内 $id 没有$([ "$want" = yes ] && echo 出现 || echo 消失)" >&2
   exit 1
 }
 
@@ -132,68 +129,24 @@ reset() {
   sleep 2
 }
 
-case "$MODE" in
-  liked)
-    reset 我的歌单
-    liked=$(handle "PlaylistList::touch" 0)
-    must "$liked" "歌单列表第一行(「我喜欢的」)"
-    act "$liked"
-    wait_for "TrackList::touch" yes
-    wait_for "FacetBar::grouping-select" yes
-    # 列表先摆缓存那份,网络那份回来会再换一次;等它稳住
-    sleep 5
-    got=$(group_by_artist)
-    # 界面上的规则:多歌手的歌进每一位的堆,没有歌手的归「未知歌手」一堆
-    want=$(sql "select count(distinct a) from local_playlist_tracks t
-      join local_playlists p on p.id = t.playlist_id
-      join accounts ac on ac.id = p.account_id
-      join platform_tracks d on d.platform = t.platform and d.track_id = t.track_id,
-      unnest(coalesce(nullif(d.artists, '{}'), array['未知歌手'])) as a
-      where lower(ac.username) = lower('$ACCOUNT') and p.system = 'liked';")
-    [ -n "$got" ] && [ "$got" = "$want" ] \
-      || { echo "liked: 失败 —— 界面分了「$got」堆,库里歌手去重是 $want" >&2; exit 1; }
-    echo "  「我喜欢的」按歌手:$got 堆,库里歌手去重 $want"
-    ;;
-  wall)
-    reset 每日推荐
-    wall_btn=$(handle "WallToggle::view-wall-btn")
-    must "$wall_btn" "卡墙开关(非 GPU 构建没有卡墙)"
-    act "$wall_btn"
-    wait_for "WallView::wall-area" yes
-    wait_for "FacetBar::grouping-select" yes
-
-    # 卡墙能筛:选第一个 chip(chips 常驻分组条),卡墙还在
-    # chip 的模型每按一次就重建,句柄随之失效:先读标签,按完重新取
-    chip=$(handle "FacetBar::chip-pill" 0)
-    must "$chip" "第一个筛选 chip"
-    label=$(prop "$chip" accessibleLabel)
-    act "$chip"
-    sleep 2
-    [ "$(prop "$(handle "FacetBar::chip-pill" 0)" accessibleChecked)" = True ] \
-      || { echo "wall: 失败 —— 按了「$label」,它没报选中" >&2; exit 1; }
-    [ -n "$(handle "WallView::wall-area")" ] \
-      || { echo "wall: 失败 —— 筛选之后卡墙没了" >&2; exit 1; }
-    echo "  卡墙上筛「$label」:卡墙还在"
-    act "$(handle "FacetBar::chip-pill" 0)"
-    sleep 1
-    [ "$(prop "$(handle "FacetBar::chip-pill" 0)" accessibleChecked)" != True ] \
-      || { echo "wall: 失败 —— 再按一次「$label」没取消" >&2; exit 1; }
-
-    # 一选分组就切回列表
-    piles=$(group_by_artist)
-    wait_for "WallView::wall-area" no
-    wait_for "TrackList::touch" yes
-    echo "  卡墙上选「歌手」:切回列表,分了 $piles 堆"
-
-    # 再切回卡墙,分组清掉
-    act "$(handle "WallToggle::view-wall-btn")"
-    wait_for "WallView::wall-area" yes
-    none=$(handle "FacetBar::grouping-select")
-    [ "$(prop "$none" accessibleLabel)" = 不分组 ] \
-      || { echo "wall: 失败 —— 切回卡墙后分组没清(「不分组」没选中)" >&2; exit 1; }
-    echo "  切回卡墙:分组回到「不分组」"
-    ;;
-  *) echo "用法: $0 liked|wall" >&2; exit 2 ;;
-esac
+reset 我的歌单
+liked=$(handle "PlaylistList::touch" 0)
+must "$liked" "歌单列表第一行(「我喜欢的」)"
+act "$liked"
+wait_for "TrackList::touch" yes
+wait_for "FacetBar::grouping-select" yes
+# 列表先摆缓存那份,网络那份回来会再换一次;等它稳住
+sleep 5
+got=$(group_by_artist)
+# 界面上的规则:多歌手的歌进每一位的堆,没有歌手的归「未知歌手」一堆
+want=$(sql "select count(distinct a) from local_playlist_tracks t
+  join local_playlists p on p.id = t.playlist_id
+  join accounts ac on ac.id = p.account_id
+  join platform_tracks d on d.platform = t.platform and d.track_id = t.track_id,
+  unnest(coalesce(nullif(d.artists, '{}'), array['未知歌手'])) as a
+  where lower(ac.username) = lower('$ACCOUNT') and p.system = 'liked';")
+[ -n "$got" ] && [ "$got" = "$want" ] \
+  || { echo "失败 —— 界面分了「$got」堆,库里歌手去重是 $want" >&2; exit 1; }
+echo "  「我喜欢的」按歌手:$got 堆,库里歌手去重 $want"
 
 echo "通过"

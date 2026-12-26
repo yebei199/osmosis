@@ -76,7 +76,7 @@ pub fn add_batch_text(count: usize) -> String {
     if count == 0 {
         String::new()
     } else {
-        format!("+ 把刚才那 {count} 首加进来")
+        format!("把刚才那 {count} 首加进来")
     }
 }
 

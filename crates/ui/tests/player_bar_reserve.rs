@@ -8,29 +8,20 @@
 //! `Destinations`(导航真正在用的那份条目表)读出目的地总数,与「已覆盖 +
 //! 已豁免」的显式清单比对,对不上就挂 —— 逼着新增目的地的人把它加进清单里。
 
+use crate::{present, signed_in};
 use i_slint_backend_testing as testing;
 use slint::ComponentHandle as _;
 use slint::Model as _;
 use ui::Library;
 use ui::MainWindow;
 use ui::Player;
-use ui::Session;
 use ui::Shell;
 
-/// `BarMetrics.page-reserve`:条身 72 + 上下两段 20。
-const BAR_RESERVE: f32 = 72.0 + 20.0 * 2.0;
-
-fn present(ui: &MainWindow, id: &str) -> bool {
-    testing::ElementHandle::find_by_element_id(ui, id)
-        .next()
-        .is_some()
-}
+/// `BarMetrics.page-reserve`:条身 76 + 上下两段 20。
+const BAR_RESERVE: f32 = 76.0 + 20.0 * 2.0;
 
 fn window(tab: i32) -> MainWindow {
-    testing::init_no_event_loop();
-    let ui = MainWindow::new().expect("建不出主窗口");
-    ui.global::<Session>().set_logged_in(true);
-    ui.global::<Shell>().set_compact(false);
+    let ui = signed_in(false);
     ui.global::<Shell>().set_destination(tab);
     ui
 }
@@ -157,7 +148,7 @@ fn every_destination_is_either_covered_or_exempted() {
         ("SettingsPage", 1),
         ("BlockedPage", 1),
     ];
-    // 豁免:无。卡墙是每日推荐里的一种视图,不是单独的目的地。
+    // 豁免:无。
     let exempted: [&str; 0] = [];
     let claimed: usize =
         covered.iter().map(|(_, n)| n).sum::<usize>()

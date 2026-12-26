@@ -1,7 +1,8 @@
 // 控制条的抽屉:向上展开的一张卡(docs/adr/0029,docs/design.md「抽屉」)。
 //
-// 上面一排六块动作磁贴(喜欢、点赞、特别喜欢、不喜欢、下载、从这首开电台),下面四行设置:
-// 随机(开关)、循环(三段)、音量(滑块)、输出(设备 chips)。
+// 上面一排六块动作磁贴(喜欢、点赞、特别喜欢、不喜欢、下载、从这首开电台),下面几行设置:
+// 随机(开关)、循环(三段)、音量(滑块)、输出(设备 chips)。条宽到自己摆得下前三样时,
+// 这里只剩输出。
 // **状态由填充底色表达,不由图标明暗表达** —— 开着的磁贴是强调色的淡底加一圈线,
 // 开关与分段各有各的填充;三态直接写字,不让人辨认图标里那个小小的 1。
 
@@ -27,9 +28,11 @@ export global DrawerMetrics {
     // 设置行的高(随机、循环、音量、输出)。
     out property <length> row-h: 52px;
 
-    // 一排磁贴 + 四行。**到处都是这个数** —— 抽屉在播放页里与在别处一样高、
-    // 一样几行,否则「展开」在两处就不是同一件事了。
-    out property <length> total-h: self.pad * 2 + self.tile-h + self.gap + self.row-h * 4;
+    // 一排磁贴 + 几行。几行只看条有多宽(playerbar.slint),不看在哪一页 —— 抽屉在播放页里
+    // 与在别处一样高、一样几行,否则「展开」在两处就不是同一件事了。
+    public pure function height-of(rows: int) -> length {
+        return self.pad * 2 + self.tile-h + self.gap + self.row-h * rows;
+    }
 }
 
 // 抽屉里一个可点的东西:磁贴(`tile`)或一整行的标签区。整块可点;
@@ -52,10 +55,10 @@ export component DrawerRow inherits Rectangle {
 
     border-radius: root.tile ? Radius.md : 0px;
     background: root.tile
-        ? (root.checked ? Theme.accent-wash : touch.has-hover ? Theme.press : Theme.hover)
+        ? (root.checked ? Theme.playing.accent-wash : touch.has-hover ? Theme.press : Theme.hover)
         : transparent;
     border-width: root.tile && root.checked ? 1px : 0px;
-    border-color: Theme.accent-line;
+    border-color: Theme.playing.accent-line;
     opacity: root.enabled ? 1.0 : 0.4;
     animate background { duration: Motion.fast; easing: Motion.ease; }
 
@@ -67,14 +70,14 @@ export component DrawerRow inherits Rectangle {
             Icon {
                 size: 22px;
                 source: root.icon;
-                colorize: root.checked ? Theme.accent-ink : Theme.text;
+                colorize: root.checked ? Theme.playing.accent-ink : Theme.text;
                 transform-scale: touch.pressed ? 0.88 : 1.0;
                 animate transform-scale { duration: Motion.press; easing: Motion.press-ease; }
             }
         }
         Text {
             text: root.title;
-            color: root.checked ? Theme.accent-ink : Theme.text-dim;
+            color: root.checked ? Theme.playing.accent-ink : Theme.text-dim;
             font-size: Shell.compact ? TextSize.micro : TextSize.caption;
             horizontal-alignment: center;
             overflow: elide;
@@ -125,6 +128,9 @@ component RowLine inherits Rectangle {
 
 // 抽屉本体。
 export component Drawer inherits Rectangle {
+    // 随机与循环、音量:条上摆得下时归条,这里就不再摆一份。
+    in property <bool> modes-shown: true;
+    in property <bool> volume-shown: true;
     in property <bool> shuffle-on;
     // 0 关 / 1 列表 / 2 单曲。int 镜像的理由同 Player 那边:
     // builtin 枚举不生成 Rust 访问器。
@@ -171,7 +177,10 @@ export component Drawer inherits Rectangle {
     drop-shadow-spread: Elevation.overlay-spread;
     drop-shadow-color: Elevation.overlay-color;
 
-    height: DrawerMetrics.total-h;
+    // 输出那一行一直在。
+    out property <length> full-h: DrawerMetrics.height-of(
+        1 + (root.modes-shown ? 2 : 0) + (root.volume-shown ? 1 : 0));
+    height: root.full-h;
 
     // 吞掉卡上的空白点击,免得落到条外那层「点外面收起」上。
     TouchArea { }
@@ -259,7 +268,7 @@ export component Drawer inherits Rectangle {
         Rectangle { height: DrawerMetrics.gap; }
 
         // 随机:整行可点,右边的开关是同一件事。
-        HorizontalLayout {
+        if root.modes-shown: HorizontalLayout {
             height: DrawerMetrics.row-h;
             padding-right: Space.xs;
             DrawerRow {
@@ -279,10 +288,10 @@ export component Drawer inherits Rectangle {
                 }
             }
         }
-        RowLine { }
+        if root.modes-shown: RowLine { }
 
         // 循环:名字那一块点一下换到下一态,右边三格直接拨到某一态。
-        HorizontalLayout {
+        if root.modes-shown: HorizontalLayout {
             height: DrawerMetrics.row-h - 1px;
             padding-right: Space.xs;
             DrawerRow {
@@ -307,10 +316,10 @@ export component Drawer inherits Rectangle {
                 }
             }
         }
-        RowLine { }
+        if root.modes-shown: RowLine { }
 
         // 音量:抽屉里有地方,滑块常驻,不必再点开一层。
-        HorizontalLayout {
+        if root.volume-shown: HorizontalLayout {
             height: DrawerMetrics.row-h - 1px;
             padding-left: Space.xs;
             padding-right: Space.xs;
@@ -332,7 +341,7 @@ export component Drawer inherits Rectangle {
                 changed(v) => { root.volume-changed(v); }
             }
         }
-        RowLine { }
+        if root.volume-shown: RowLine { }
 
         // 输出设备:点歌之前先选它。设备多了往左划。
         HorizontalLayout {

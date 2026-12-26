@@ -18,8 +18,8 @@
 import { Theme, Type, Elevation, Radius, Motion, Space, TextSize, Layout, Weight } from "theme.slint";
 import { IconButton } from "widgets.slint";
 import { Icon, Icons } from "icons.slint";
-import { PlayLens } from "controls.slint";
-import { ProgressBar } from "progress.slint";
+import { PlayKey } from "controls.slint";
+import { ProgressBar, VolumeControl } from "progress.slint";
 import { Drawer, DrawerMetrics } from "drawer.slint";
 import { Player } from "globals/player.slint";
 import { Shell } from "globals/shell.slint";
@@ -42,6 +42,68 @@ export global BarMetrics {
     out property <length> page-reserve: self.bar-h + self.bottom-gap * 2;
 }
 
+// 上一首、播放、下一首。宽窄两种排法共用。
+component TransportKeys inherits HorizontalLayout {
+    in property <length> key-size;
+    in property <bool> immersive;
+    spacing: Shell.compact ? 2px : 14px;
+    VerticalLayout {
+        alignment: center;
+        IconButton {
+            diameter: root.key-size;
+            icon-size: 20px;
+            ink: root.immersive ? Theme.immersive-text : Theme.text;
+            icon: Icons.skip-back-fill;
+            label: "上一首";
+            clicked => { Player.prev-track(); }
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        play-key := PlayKey {
+            is-playing: Player.is-playing;
+            long: Shell.compact ? 44px : 64px;
+            short: Shell.compact ? 44px : 36px;
+            toggle => { Player.toggle-play(); }
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        IconButton {
+            diameter: root.key-size;
+            icon-size: 20px;
+            ink: root.immersive ? Theme.immersive-text : Theme.text;
+            icon: Icons.skip-forward-fill;
+            label: "下一首";
+            clicked => { Player.next-track(); }
+        }
+    }
+}
+
+// 右边那一排功能键:开着的染成正在放的那首的颜色。
+component BarKey inherits VerticalLayout {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> lit;
+    in property <bool> enabled: true;
+    in property <bool> checkable: false;
+    in property <bool> immersive;
+    callback clicked;
+    alignment: center;
+    IconButton {
+        diameter: 36px;
+        icon-size: 20px;
+        icon: root.icon;
+        ink: root.lit ? (root.immersive ? Theme.immersive-accent : Theme.playing.accent-ink)
+            : root.immersive ? Theme.immersive-dim : Theme.text-dim;
+        label: root.label;
+        enabled: root.enabled;
+        checkable: root.checkable;
+        checked: root.checkable && root.lit;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component PlayerBar inherits Rectangle {
     // 覆层里那份。只影响配色走不走沉浸色,不碰几何。
     in property <bool> immersive: false;
@@ -53,20 +115,26 @@ export component PlayerBar inherits Rectangle {
 
     // ── 唯一的一套尺寸(docs/design.md「播放条」)──
     property <length> bar-h: BarMetrics.bar-h;
-    property <length> cover-size: Shell.compact ? 46px : 48px;
-    property <length> lens-size: Shell.compact ? 46px : 52px;
+    property <length> cover-size: Shell.compact ? 46px : 54px;
     property <length> key-size: Shell.compact ? 34px : 36px;
-    property <length> pad-left: Shell.compact ? 8px : 12px;
-    property <length> pad-right: Shell.compact ? 8px : 14px;
+    property <length> pad-left: Shell.compact ? 9px : 11px;
+    property <length> pad-right: Shell.compact ? 8px : 16px;
     property <length> gap: Shell.compact ? 10px : 14px;
     property <length> drawer-gap: 10px;
-    // 时间读数让位:紧凑版式不摆,窄到放不下也不摆。曲名永远优先。
-    property <bool> show-time: !Shell.compact;
+    // 三段:左边是什么歌,中间按键与进度,右边是功能。中间那段始终居中,
+    // 左右两段一样宽,窄了让位的是它们。
+    property <length> side-w: (root.width - root.middle-w) / 2 - root.pad-right;
+    property <length> middle-w: min(520px, root.width * 0.4);
+    // 摆不下三段:手机,或窗口刚过紧凑线、侧栏又占掉一截的时候。只剩一段,随机与循环进抽屉。
+    property <bool> slim: Shell.compact || root.width < 640px;
+    // 右边放得下音量滑杆;放不下它就留在抽屉里。
+    property <bool> roomy: root.width >= 960px;
 
-    width: min(Layout.bar-w, root.width-cap);
+    width: root.width-cap;
     // 抽屉在 `if` 里,引用不到它的 height,所以高度从同一个 global 取 ——
     // 不是在这里抄一遍行高(ADR 0028 那次就是抄出来的债)。
-    property <length> drawer-h: DrawerMetrics.total-h;
+    property <length> drawer-h: DrawerMetrics.height-of(
+        1 + (root.slim ? 2 : 0) + (root.roomy ? 0 : 1));
     height: root.drawer-open
         ? root.drawer-h + root.drawer-gap + root.bar-h
         : root.bar-h;
@@ -95,6 +163,8 @@ export component PlayerBar inherits Rectangle {
         y: 0;
         width: 100%;
         height: root.drawer-h;
+        modes-shown: root.slim;
+        volume-shown: !root.roomy;
         shuffle-on: Player.shuffle-on;
         loop-mode: Player.loop-mode;
         volume: Player.volume;
@@ -127,7 +197,7 @@ export component PlayerBar inherits Rectangle {
         y: parent.height - root.bar-h;
         width: 100%;
         height: root.bar-h;
-        border-radius: self.height / 2;
+        border-radius: Shell.compact ? Radius.lg : Radius.xl;
         background: root.immersive ? Theme.immersive-raised : Theme.raised;
         border-width: Theme.dark || root.immersive ? 0px : 1px;
         border-color: Theme.line;
@@ -150,7 +220,7 @@ export component PlayerBar inherits Rectangle {
                 cover := Rectangle {
                     width: root.cover-size;
                     height: root.cover-size;
-                    border-radius: self.width / 2;
+                    border-radius: Radius.md;
                     clip: true;
 
                     // 无障碍属性长在封面本身,而不是底下那层 TouchArea ——
@@ -191,96 +261,77 @@ export component PlayerBar inherits Rectangle {
                 }
             }
 
-            // 正在放什么:曲名一行,歌手与时间一行。窄了让位的是这一列,不是按键。
+            // 正在放什么:曲名一行,歌手一行。窄了让位的是这一列,不是按键。
             VerticalLayout {
                 alignment: center;
-                spacing: 2px;
+                spacing: 3px;
                 horizontal-stretch: 1;
                 min-width: 0px;
+                preferred-width: 0px;
 
                 title := Text {
                     text: Viz.now-title;
                     color: root.immersive ? Theme.immersive-text : Theme.text;
-                    font-size: TextSize.body;
+                    font-size: Shell.compact ? TextSize.body : TextSize.row;
                     font-weight: Weight.semibold;
                     overflow: elide;
                 }
-                HorizontalLayout {
-                    spacing: Space.sm;
-                    Text {
-                        horizontal-stretch: 0;
-                        min-width: 0px;
-                        text: Viz.now-artists;
-                        color: root.immersive ? Theme.immersive-dim : Theme.text-dim;
-                        font-size: TextSize.small;
-                        overflow: elide;
-                    }
-                    // 缓冲时这一格是唯一说明「还在动」的东西,提亮。
-                    if root.show-time || Player.download-percent >= 0: clock := Text {
-                        horizontal-stretch: 0;
-                        text: Player.download-percent >= 0 ? "已缓冲 " + Player.download-percent + "%"
-                            : Player.buffering ? "缓冲中…" : Player.progress-text;
-                        color: Player.buffering || Player.download-percent >= 0 ? Theme.accent-ink
-                            : root.immersive ? Theme.immersive-faint : Theme.text-faint;
-                        font-size: TextSize.small;
-                    }
-                    Rectangle { horizontal-stretch: 1; }
+                Text {
+                    text: Player.download-percent >= 0 && root.slim ? "已缓冲 " + Player.download-percent + "%"
+                        : Player.buffering && root.slim ? "缓冲中…" : Viz.now-artists;
+                    color: root.immersive ? Theme.immersive-dim : Theme.text-dim;
+                    font-size: TextSize.small;
+                    overflow: elide;
                 }
             }
 
-            HorizontalLayout {
-                spacing: Shell.compact ? 0px : 6px;
-                VerticalLayout {
-                    alignment: center;
-                    IconButton {
-                        diameter: root.key-size;
-                        icon-size: 22px;
-                        ink: root.immersive ? Theme.immersive-text : Theme.text;
-                        icon: Icons.skip-back-fill;
-                        label: "上一首";
-                        clicked => { Player.prev-track(); }
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    play-lens := PlayLens {
-                        is-playing: Player.is-playing;
-                        ratio: Player.progress-ratio;
-                        cover: Viz.cover-art;
-                        diameter: root.lens-size;
-                        toggle => { Player.toggle-play(); }
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    IconButton {
-                        diameter: root.key-size;
-                        icon-size: 22px;
-                        ink: root.immersive ? Theme.immersive-text : Theme.text;
-                        icon: Icons.skip-forward-fill;
-                        label: "下一首";
-                        clicked => { Player.next-track(); }
-                    }
-                }
+            if root.slim: TransportKeys {
+                key-size: root.key-size;
+                immersive: root.immersive;
             }
+            // 中间那一段另外居中摆,这里只把它的位置空出来。
+            if !root.slim: Rectangle { width: root.middle-w; }
 
             HorizontalLayout {
+                width: root.slim ? 36px : root.side-w;
+                alignment: end;
                 spacing: 2px;
-                // 喜欢:宽版式常驻在条上,紧凑版式进抽屉。
-                if !Shell.compact: VerticalLayout {
+                if !root.slim: BarKey {
+                    immersive: root.immersive;
+                    icon: Player.now-liked ? Icons.heart-fill : Icons.heart;
+                    lit: Player.now-liked;
+                    label: Player.now-liked ? "取消喜欢" : "喜欢";
+                    enabled: Player.now-id != "";
+                    clicked => { Library.toggle-liked(Player.now-id, !Player.now-liked); }
+                }
+                if !root.slim: BarKey {
+                    immersive: root.immersive;
+                    icon: Icons.shuffle;
+                    lit: Player.shuffle-on;
+                    checkable: true;
+                    label: "随机播放";
+                    clicked => { Player.shuffle-toggled(); }
+                }
+                if !root.slim: BarKey {
+                    immersive: root.immersive;
+                    icon: Player.loop-mode == 2 ? Icons.repeat-once : Icons.repeat;
+                    lit: Player.loop-mode > 0;
+                    checkable: true;
+                    // 三态写进标签:checked 只说得出开没开,说不出列表还是单曲。
+                    label: "循环: " + (Player.loop-mode == 0 ? "关" : Player.loop-mode == 1 ? "列表" : "单曲");
+                    clicked => { Player.loop-cycled(); }
+                }
+                if root.roomy: VerticalLayout {
                     alignment: center;
-                    IconButton {
-                        diameter: 36px;
-                        icon-size: 20px;
-                        icon: Player.now-liked ? Icons.heart-fill : Icons.heart;
-                        ink: Player.now-liked ? Theme.accent-ink
-                            : root.immersive ? Theme.immersive-dim : Theme.text-dim;
-                        label: Player.now-liked ? "取消喜欢" : "喜欢";
-                        enabled: Player.now-id != "";
-                        clicked => { Library.toggle-liked(Player.now-id, !Player.now-liked); }
+                    padding-left: Space.sm;
+                    padding-right: Space.sm;
+                    VolumeControl {
+                        expanded: true;
+                        volume: Player.volume;
+                        changed(v) => { Player.volume-changed(v); }
                     }
                 }
-                // 抽屉键:随机、循环、音量、输出设备都在里面。
+                // 抽屉键:评价、下载、电台、输出设备都在里面。
                 VerticalLayout {
                     alignment: center;
                     more := IconButton {
@@ -297,14 +348,51 @@ export component PlayerBar inherits Rectangle {
             }
         }
 
-        // 精确拖动的细轨:贴着条身下缘,从曲名那一列起,到抽屉键前收住。
-        // 环报进度,它管落点。**恒常驻**:触屏没有悬停。
-        track := ProgressBar {
+        // 中间那一段:按键一行,进度与时间一行。对着整根条居中,不受左右两段多宽影响。
+        if !root.slim: VerticalLayout {
+            x: (parent.width - self.width) / 2;
+            width: root.middle-w;
+            alignment: center;
+            spacing: 0px;
+            HorizontalLayout {
+                alignment: center;
+                TransportKeys {
+                    key-size: root.key-size;
+                    immersive: root.immersive;
+                }
+            }
+            HorizontalLayout {
+                spacing: Space.md;
+                height: 18px;
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    track := ProgressBar {
+                        slim: true;
+                        pinned: true;
+                        ratio: Player.progress-ratio;
+                        seek(at) => { Player.seek(at); }
+                    }
+                }
+                // 缓冲时这一格是唯一说明「还在动」的东西,提亮。
+                clock := Text {
+                    text: Player.download-percent >= 0 ? "已缓冲 " + Player.download-percent + "%"
+                        : Player.buffering ? "缓冲中…" : Player.progress-text;
+                    color: Player.buffering || Player.download-percent >= 0 ? Theme.playing.accent-ink
+                        : root.immersive ? Theme.immersive-faint : Theme.text-faint;
+                    font-size: TextSize.caption;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // 只剩一段时的进度:贴着条身下缘的一道细轨。**恒常驻**:触屏没有悬停。
+        if root.slim: ProgressBar {
             slim: true;
             pinned: true;
-            x: root.pad-left + root.cover-size + 16px;
-            width: parent.width - self.x - (Shell.compact ? 28px : 36px);
-            y: parent.height - self.height + (Shell.compact ? 2px : 1px);
+            x: root.pad-left + root.cover-size + 14px;
+            width: parent.width - self.x - 28px;
+            y: parent.height - self.height + 2px;
             ratio: Player.progress-ratio;
             seek(at) => { Player.seek(at); }
         }

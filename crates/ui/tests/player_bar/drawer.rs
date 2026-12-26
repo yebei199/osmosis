@@ -15,9 +15,7 @@ fn the_drawer_starts_closed_and_toggles() {
         "抽屉默认该收着"
     );
 
-    key(&ui, "更多")
-        .expect("找不到抽屉键")
-        .invoke_accessible_default_action();
+    open_drawer(&ui);
     assert!(
         present(&ui, "PlayerBar::drawer"),
         "点抽屉键该展开"
@@ -32,35 +30,50 @@ fn the_drawer_starts_closed_and_toggles() {
     );
 }
 
-/// 随机、循环、音量都住在抽屉里,收起时不占主条。
+/// 条摆不下的才进抽屉:手机上随机、循环、音量都在抽屉里,收起时不占主条。
 #[test]
-fn the_drawer_holds_the_modes() {
+fn a_narrow_bar_keeps_the_modes_in_the_drawer() {
     let ui = playing_app();
     ui.global::<Shell>().set_destination(0);
+    narrow(&ui);
 
-    assert!(
-        key(&ui, "随机播放").is_none(),
-        "收起时随机不该占主条"
-    );
-    assert!(
-        !present(&ui, "VolumeControl::slider"),
-        "收起时音量滑块不该占主条"
-    );
+    assert!(key(&ui, "随机播放").is_none());
+    assert!(key(&ui, "循环: 关").is_none());
+    assert!(!present(&ui, "VolumeControl::slider"));
 
-    key(&ui, "更多")
-        .expect("找不到抽屉键")
-        .invoke_accessible_default_action();
-
+    open_drawer(&ui);
     assert!(key(&ui, "随机播放").is_some());
     assert!(key(&ui, "循环: 关").is_some());
     assert!(
         present(&ui, "VolumeControl::slider"),
         "音量滑块在抽屉里常驻,不必再点开一层"
     );
-    assert!(
-        !present(&ui, "SyncStrip::sync-empty"),
-        "同播已删(#137),抽屉里不该还有同播那一行"
-    );
+}
+
+/// 宽条自己摆得下:三样都在条上,抽屉里不再各摆一份。
+#[test]
+fn a_wide_bar_holds_the_modes_itself() {
+    let ui = playing_app();
+    ui.global::<Shell>().set_destination(0);
+    ui.window()
+        .set_size(slint::LogicalSize::new(1440.0, 900.0));
+    let count = |label: &str| {
+        testing::ElementHandle::find_by_accessible_label(
+            &ui, label,
+        )
+        .count()
+    };
+    let sliders =
+        || ids(&ui, "VolumeControl::slider").len();
+
+    assert_eq!(count("随机播放"), 1);
+    assert_eq!(count("循环: 关"), 1);
+    assert_eq!(sliders(), 1);
+
+    open_drawer(&ui);
+    assert_eq!(count("随机播放"), 1, "抽屉里又摆了一份");
+    assert_eq!(count("循环: 关"), 1, "抽屉里又摆了一份");
+    assert_eq!(sliders(), 1, "抽屉里又摆了一份");
 }
 
 /// 名册里的设备只以输出设备的身份出现(#137)。
@@ -81,9 +94,7 @@ fn listed_devices_show_up_only_as_outputs() {
         }]),
     ));
 
-    key(&ui, "更多")
-        .expect("找不到抽屉键")
-        .invoke_accessible_default_action();
+    open_drawer(&ui);
 
     assert!(
         key(&ui, "输出到 pc1").is_some(),
@@ -173,17 +184,9 @@ fn the_drawer_is_identical_everywhere() {
 /// 上面那批用无障碍动作的断言全部照过:那条路不过命中测试。
 #[test]
 fn a_real_click_reaches_the_drawer_rows() {
-    let ui = playing_app();
-    ui.global::<Shell>().set_destination(0);
-    key(&ui, "更多")
-        .expect("找不到抽屉键")
-        .invoke_accessible_default_action();
+    let ui = phone_with_drawer();
 
-    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
-    let counter = asked.clone();
-    ui.global::<Player>().on_shuffle_toggled(move || {
-        counter.set(counter.get() + 1);
-    });
+    let asked = count_shuffles(&ui);
 
     let row = key(&ui, "随机播放").expect("找不到随机");
     click_at(&ui, &row);
@@ -204,15 +207,10 @@ fn a_real_click_reaches_the_drawer_rows() {
 fn a_real_click_still_reaches_the_main_bar() {
     let ui = playing_app();
     ui.global::<Shell>().set_destination(0);
-    key(&ui, "更多")
-        .expect("找不到抽屉键")
-        .invoke_accessible_default_action();
+    open_drawer(&ui);
 
-    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
-    let counter = asked.clone();
-    ui.global::<Player>().on_next_track(move || {
-        counter.set(counter.get() + 1);
-    });
+    let (asked, count) = tally();
+    ui.global::<Player>().on_next_track(count);
 
     let next = key(&ui, "下一首").expect("找不到下一首");
     click_at(&ui, &next);
@@ -230,9 +228,7 @@ fn a_real_click_still_reaches_the_main_bar() {
 fn a_real_click_outside_closes_the_drawer() {
     let ui = playing_app();
     ui.global::<Shell>().set_destination(0);
-    key(&ui, "更多")
-        .expect("找不到抽屉键")
-        .invoke_accessible_default_action();
+    open_drawer(&ui);
     assert!(present(&ui, "PlayerBar::drawer"));
 
     // 左上角:离条与抽屉都远。
@@ -248,11 +244,7 @@ fn a_real_click_outside_closes_the_drawer() {
 /// 钉本次的起因 —— 深色档下 accent 与 accent-ink 曾是同一个色值。
 #[test]
 fn a_toggle_states_itself_in_words_not_only_in_color() {
-    let ui = playing_app();
-    ui.global::<Shell>().set_destination(0);
-    key(&ui, "更多")
-        .expect("找不到抽屉键")
-        .invoke_accessible_default_action();
+    let ui = phone_with_drawer();
 
     ui.global::<Player>().set_shuffle_on(false);
     let off = key(&ui, "随机播放").expect("找不到随机");
@@ -276,11 +268,7 @@ fn a_toggle_states_itself_in_words_not_only_in_color() {
 /// checked 只说得出开没开,说不出是哪一种。
 #[test]
 fn the_loop_row_names_all_three_states() {
-    let ui = playing_app();
-    ui.global::<Shell>().set_destination(0);
-    key(&ui, "更多")
-        .expect("找不到抽屉键")
-        .invoke_accessible_default_action();
+    let ui = phone_with_drawer();
 
     ui.global::<Player>().set_loop_mode(0);
     assert!(key(&ui, "循环: 关").is_some());
@@ -299,18 +287,10 @@ fn the_loop_row_names_all_three_states() {
 /// 拨开关只喊一声,值由 Rust 写回 —— 界面不自置位。
 #[test]
 fn a_toggle_asks_without_setting_the_property() {
-    let ui = playing_app();
-    ui.global::<Shell>().set_destination(0);
-    key(&ui, "更多")
-        .expect("找不到抽屉键")
-        .invoke_accessible_default_action();
+    let ui = phone_with_drawer();
     ui.global::<Player>().set_shuffle_on(false);
 
-    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
-    let counter = asked.clone();
-    ui.global::<Player>().on_shuffle_toggled(move || {
-        counter.set(counter.get() + 1);
-    });
+    let asked = count_shuffles(&ui);
 
     key(&ui, "随机播放")
         .expect("找不到随机")
@@ -328,9 +308,7 @@ fn a_toggle_asks_without_setting_the_property() {
 fn the_main_bar_stays_usable_while_the_drawer_is_open() {
     let ui = playing_app();
     ui.global::<Shell>().set_destination(0);
-    key(&ui, "更多")
-        .expect("找不到抽屉键")
-        .invoke_accessible_default_action();
+    open_drawer(&ui);
 
     assert!(
         present(&ui, "PlayerBar::capsule"),
@@ -339,11 +317,8 @@ fn the_main_bar_stays_usable_while_the_drawer_is_open() {
     assert!(key(&ui, "上一首").is_some());
     assert!(key(&ui, "下一首").is_some());
 
-    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
-    let counter = asked.clone();
-    ui.global::<Player>().on_toggle_play(move || {
-        counter.set(counter.get() + 1);
-    });
+    let (asked, count) = tally();
+    ui.global::<Player>().on_toggle_play(count);
     key(&ui, "播放")
         .or_else(|| key(&ui, "暂停"))
         .expect("找不到播放键")
@@ -358,9 +333,7 @@ fn drawer_playing(id: &str) -> MainWindow {
     let ui = playing_app();
     ui.global::<Shell>().set_destination(0);
     ui.global::<Player>().set_now_id(id.into());
-    key(&ui, "更多")
-        .expect("找不到抽屉键")
-        .invoke_accessible_default_action();
+    open_drawer(&ui);
     ui
 }
 
@@ -464,11 +437,8 @@ fn a_real_click_on_radio_seeds_it_with_the_playing_track() {
 fn radio_does_nothing_without_a_track() {
     let ui = drawer_playing("");
 
-    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
-    let counter = asked.clone();
-    ui.global::<Player>().on_radio_from(move |_| {
-        counter.set(counter.get() + 1);
-    });
+    let (asked, count) = tally();
+    ui.global::<Player>().on_radio_from(move |_| count());
 
     key(&ui, "从这首开电台")
         .expect("行还在,只是灰着")

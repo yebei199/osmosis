@@ -42,6 +42,9 @@ export struct TrackRow {
     collapsed: bool,
     // 宽版式行首的序号,从 1 起,堆头不占号。0 = 不标(队列页那种不编号的列表)。
     number: int,
+    // 听过几次,以及和整批里听得最多的那首比有多少(0–1,开过方)。
+    plays: int,
+    heat: float,
 }
 
 // 筛选条上的一个 chip(#160):取值(「有歌词」)与这一值下有几首(「12」),

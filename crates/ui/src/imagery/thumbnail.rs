@@ -352,8 +352,7 @@ async fn fetch(
 /// 与 `artwork::apply` 同一条规矩:每次有新图就整表扫一遍,而不是记住"这张图是
 /// 第几行"—— 行会因为刷新、搜索、换歌单而换位置,记下的下标随时指向另一首歌。
 ///
-/// 填进了任何一张就经 pace 叫醒渲染循环(#153):卡墙的卡面是从这张表里取的,
-/// 而墙亮着时列表不在屏幕上 —— 改行数据不会让 Slint 自己重绘,墙就一直挂着空白卡。
+/// 填进了任何一张就经 pace 叫醒渲染循环要一帧(#153)。
 fn apply(ui: &MainWindow, cache: &Rc<RefCell<Lru>>) {
     use slint::Model as _;
 
@@ -521,15 +520,9 @@ mod tests {
             id: "1".into(),
             title: "曲".into(),
             artists: "人".into(),
-            album: String::new().into(),
             duration: "03:00".into(),
-            loading: false,
-            liked: false,
             cover_url: url.into(),
-            cover: slint::Image::default(),
-            header: false,
-            collapsed: false,
-            number: 0,
+            ..Default::default()
         }
     }
 
@@ -599,9 +592,7 @@ mod tests {
     }
 
     /// 缩略图摆进行里就叫醒渲染循环一次,什么都没摆就不叫(#153)。
-    ///
-    /// 卡墙的卡面从这张表里取,而墙亮着时列表不在屏幕上:不叫的话,定格着的
-    /// 循环不会醒,墙上那一格一直是空白卡。反过来每次防抖都叫,就是白白多一帧。
+    /// 每次防抖都叫就是白白多一帧。
     #[test]
     fn a_thumbnail_arrival_wakes_the_render_loop() {
         let url = "https://cdn/a.jpg";

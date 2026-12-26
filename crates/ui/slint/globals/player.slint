@@ -41,9 +41,8 @@ export global Player {
     in property <bool> now-loading: false;
     // 是否正在出声。决定控制条中键画 ⏸ 还是 ▶。
     in property <bool> is-playing: false;
-    // 当前这一首的 id(加载中的也算),没有就是空串。卡墙据此挑出
-    // 「在播的那一张」走闪卡材质 —— tracks 里的 loading 只在取流那几秒为真,
-    // 指不了整段播放。
+    // 当前这一首的 id(加载中的也算),没有就是空串。
+    // tracks 里的 loading 只在取流那几秒为真,指不了整段播放。
     in property <string> now-id;
     // 当前这一首在不在红心里。**只有 Rust 写它** —— 真相是红心集合,
     // 这里是投影(见 ui/src/library/liked.rs 的 project_now)。
@@ -93,8 +92,14 @@ export global Player {
     callback play(string);
     // 页头的「播放」:从当前这一批的第一首放起。
     callback play-all();
+    // 海报上的「随机播放」:打开随机,从这一批里随便哪一首放起。
+    callback shuffle-all();
     // 当前这一批有几首(筛过之后;堆头不算)。页头那句「N 首」读它。
     in property <int> track-count: 0;
+    // 这一批里有没有一首知道专辑名。都不知道时不摆专辑那一列。
+    in property <bool> albums-known: true;
+    // 这一批里有没有一首听过。一首都没有时不摆「听过」那一列。
+    in property <bool> plays-known: false;
     // 某一行滑进了可见区,它要这张封面。参数是 TrackRow 的 cover-url ——
     // 列表虚拟化之后,「哪一行现在是哪一首」只有界面知道(见 tracklist.slint)。
     callback needs-cover(string);
@@ -164,6 +169,4 @@ export global Player {
     // 选中的是 sort-labels 的第几项。唯一写者是 Rust(经 set-playlist-sort)。
     in-out property <int> playlist-sort: 0;
     callback set-playlist-sort(int);
-    // 列表与卡墙换了摆法:行要重排(日推的日子堆头只在列表里有)。
-    callback rows-reshaped();
 }

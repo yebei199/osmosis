@@ -3,6 +3,7 @@
 //! `Tab::from_index` 证明的是**该搜什么**,这些 `if` 决定的是**用户看到什么**。
 //! 后者写错的话,请求一路正确而屏幕上摆的是另一类结果。
 
+use crate::present;
 use i_slint_backend_testing as testing;
 use slint::ComponentHandle as _;
 use ui::Library;
@@ -10,12 +11,6 @@ use ui::MainWindow;
 use ui::Player;
 use ui::Session;
 use ui::Shell;
-
-fn present(ui: &MainWindow, id: &str) -> bool {
-    testing::ElementHandle::find_by_element_id(ui, id)
-        .next()
-        .is_some()
-}
 
 /// 停在搜索分区的音乐页。登录之后才有 Music 页 —— 未登录时整块内容区都不建。
 fn search_page() -> MainWindow {
@@ -122,7 +117,7 @@ fn opening_an_artist_replaces_the_search_layer() {
     ui.global::<Library>()
         .set_open_playlist_name("本兮".into());
 
-    assert!(present(&ui, "MusicPage::back"));
+    assert!(present(&ui, "PageHero::back"));
     assert!(present(&ui, "MusicPage::track-list"));
     assert!(!present(&ui, "MusicPage::artist-list"));
     assert!(!present(&ui, "MusicPage::search-tabs"));

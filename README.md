@@ -1,6 +1,6 @@
 # Osmosis
 
-Osmosis 是一个带 3D 视觉的音乐播放器:搜歌、边下边播、多设备遥控、封面点云与卡墙。
+Osmosis 是一个带 3D 视觉的音乐播放器:搜歌、边下边播、多设备遥控、封面实物与点云。
 它建在「[Slint](https://slint.dev) UI + Bevy 3D + 同一个 wgpu device」这条多端融合
 架构上:一个进程、一块显存、一条类型系统,UI 与 3D 之间什么都不隔,一份代码出
 desktop / android。这条更贵的路买到了什么、还能长成什么,见

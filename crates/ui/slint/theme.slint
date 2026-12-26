@@ -15,8 +15,9 @@
 //   字与线。**整族两套主题下取值相同** —— 底钉死,字就得跟着钉死。
 // - **错误横幅**(danger*):自成一套,不跟别人共用名字 —— 共用了就没法只调它。
 //
-// 强调色的三种状态由 `accent` 派生(`darker`),不各给一个 token:那是同一个
-// 决定的三个亮度,分开写迟早会有一个忘了改。
+// 强调色有两个来源(docs/adr/0044):`page` 取自这一页展示的封面,`playing` 取自正在放的
+// 那首歌的封面。页面里用 `accent*`(就是 `page` 的投影);播放条、导航选中块、播放页用
+// `playing`。两者不混用,否则切一首歌,正在翻的那页整页变色。
 
 import { Shell } from "globals/shell.slint";
 
@@ -28,7 +29,59 @@ export global Type {
     out property <string> sans: "Osmosis Sans";
 }
 
+// 一张封面在一种主题下定出的一套颜色。由 Rust 算(crates/ui/src/imagery/tone.rs):
+// 只取封面的色相,明度与彩度定死,字压在各自的底上都不低于 4.5:1。
+export struct Tone {
+    // 海报底,与压在它上面的主字、次要字、次要按钮的底。
+    field: color,
+    field-text: color,
+    field-dim: color,
+    field-soft: color,
+    // 海报上那颗主按钮。
+    solid: color,
+    solid-text: color,
+    // 封面印成的网点。
+    print: color,
+    // 中性底上的实底(按钮、进度、开关)与压在它上面的字。
+    accent: color,
+    accent-text: color,
+    // 中性底上的字与图标:在放的歌名、红心。
+    accent-ink: color,
+    // 选中的淡底与描边,半透明。
+    accent-wash: color,
+    accent-line: color,
+}
+
+// 深浅两套一次推全,换主题不必再回 Rust。`tinted` 为假:没有封面、还没到,或封面是灰的。
+export struct ToneSet { tinted: bool, light: Tone, dark: Tone }
+
 export global Theme {
+    // 两个来源。**只有 Rust 写它们**(music/poster.rs 与换封面那一处)。
+    in property <ToneSet> page-tones;
+    in property <ToneSet> playing-tones;
+
+    // 没有内容色时的兜底:Osmosis 的绿。只写在这里,Rust 不另存一份。
+    property <Tone> fallback-dark: {
+        field: #1d3a25, field-text: #f3faf0, field-dim: #b8cfb8, field-soft: #33523a,
+        solid: #bfe6a0, solid-text: #12240f,
+        print: #6ba35c,
+        accent: #9dd672, accent-text: #0b1a06, accent-ink: #9dd672,
+        accent-wash: #9dd67221, accent-line: #9dd67273,
+    };
+    property <Tone> fallback-light: {
+        field: #234c2c, field-text: #f5fbf2, field-dim: #c2d6c1, field-soft: #3a6242,
+        solid: #c9ecab, solid-text: #12240f,
+        print: #6fa862,
+        accent: #3d7d29, accent-text: #f4fbef, accent-ink: #2e6a1d,
+        accent-wash: #3d7d291a, accent-line: #3d7d2973,
+    };
+    out property <Tone> page: root.page-tones.tinted
+        ? (root.dark ? root.page-tones.dark : root.page-tones.light)
+        : (root.dark ? root.fallback-dark : root.fallback-light);
+    out property <Tone> playing: root.playing-tones.tinted
+        ? (root.dark ? root.playing-tones.dark : root.playing-tones.light)
+        : (root.dark ? root.fallback-dark : root.fallback-light);
+
     // 深色还是浅色。**只有 Rust 写它**(见 crates/ui/src/theme.rs),
     // 日月开关拨一下只喊一声。
     in-out property <bool> dark: true;
@@ -39,38 +92,34 @@ export global Theme {
 
     // —— 常驻界面的表面,由深到浅 ——
     //
-    // 中性色带强调色的色相(136–146°),不是冷灰:一屏的底和绿是一家人。
-    // 深色下每一档约差 4.5 L*。
+    // 中性、略偏冷,不带任何封面或品牌的色相:一屏里的颜色只来自海报。
 
-    // 窗口底:内容面板与导航后面的那层地,也是底栏。
-    out property <color> window: root.dark ? #050806 : #e2e8df;
-    // 内容面板。离窗口边 8px、圆角 20,分隔靠它而不是一整片绿。
-    out property <color> base: root.dark ? #0f1612 : #f8faf6;
+    // 窗口底:导航与页面是同一块平面,不再分面板。
+    out property <color> window: root.dark ? #141517 : #f4f4f6;
+    out property <color> base: root.window;
     // 卡片、搜索框、开关型 chip。
-    out property <color> surface: root.dark ? #17201a : #ffffff;
+    out property <color> surface: root.dark ? #1c1d20 : #ffffff;
     // 浮起来的东西:控制条、抽屉、提示、分段控件选中的那一格。浅色下靠阴影浮起。
-    out property <color> raised: root.dark ? #1f2a23 : #ffffff;
+    out property <color> raised: root.dark ? #232428 : #ffffff;
     // 凹进去的东西:分段控件的槽、键帽、报错原文框。
-    out property <color> sunken: root.dark ? #0a0f0c : #eef2eb;
+    out property <color> sunken: root.dark ? #0f1012 : #e9e9ed;
 
     // —— 叠加与线 ——
     //
-    // 深色下往上叠一层带绿的白,浅色下往下叠墨 —— 同一个语义,方向相反。
+    // 深色下往上叠一层白,浅色下往下叠墨 —— 同一个语义,方向相反。
 
     // 行悬停、抽屉里的动作块。
-    out property <color> hover: root.dark ? #d6ffde0d : #18301c0b;
-    // 按下;关着的开关的槽。
-    out property <color> press: root.dark ? #d6ffde17 : #18301c16;
+    out property <color> hover: root.dark ? #ffffff0d : #17171f0b;
+    // 按下;关着的开关的槽;导航选中块。
+    out property <color> press: root.dark ? #ffffff17 : #17171f14;
     // 细线。
-    out property <color> line: root.dark ? #d6ffde13 : #18301c17;
+    out property <color> line: root.dark ? #ffffff14 : #17171f17;
     // 粗一档的线:chip 描边、滑轨。
-    out property <color> line-strong: root.dark ? #d6ffde24 : #18301c29;
+    out property <color> line-strong: root.dark ? #ffffff26 : #17171f29;
     // 浮起表面上沿那 1px 的内高光。
-    out property <color> edge: root.dark ? #d6ffde0f : #ffffffe6;
+    out property <color> edge: root.dark ? #ffffff0f : #ffffffe6;
     // 抽屉开着时压在页面上的那层。
-    out property <color> scrim: root.dark ? #0205038c : #14241638;
-    // 内容面板顶上 260px 的一抹渐变,页头因此有一层空气。
-    out property <color> header-wash: root.dark ? #142219 : #ecf3e6;
+    out property <color> scrim: root.dark ? #0000008c : #17171f38;
 
     // —— 沉浸层:播放页那块压在封面与点云上的底 ——
 
@@ -78,37 +127,36 @@ export global Theme {
     // 点云:点云的颜色逐颗取自封面,亮底会把它冲掉。既然底钉死,压在它上面的
     // 字也必须钉死 —— 用会翻的 token 的话,浅色主题下就是深字压深底
     // (歌名曾经是 1.23:1)。`crates/ui/tests/theme.rs` 把这条钉住了。
-    out property <color> immersive: #060c09;
-    out property <color> immersive-text: #f1f6ef;
-    out property <color> immersive-dim: #f1f6ef9e;
-    out property <color> immersive-faint: #f1f6ef57;
+    out property <color> immersive: #0b0b0e;
+    out property <color> immersive-text: #f4f4f6;
+    out property <color> immersive-dim: #f4f4f69e;
+    out property <color> immersive-faint: #f4f4f657;
     out property <color> immersive-line: #ffffff24;
-    // 沉浸层上的强调(进度弧、红心):深色那一档的绿,不随主题翻。
-    out property <color> immersive-accent: #9dd672;
+    // 沉浸层上的强调(进度、红心):正在放的封面在深色那一档的取值,不随主题翻。
+    out property <color> immersive-accent: root.playing-tones.tinted
+        ? root.playing-tones.dark.accent-ink : root.fallback-dark.accent-ink;
     // 沉浸层上那根控制条的底。
-    out property <color> immersive-raised: #16201aeb;
+    out property <color> immersive-raised: #1c1c20eb;
 
     // —— 字,由强到弱 ——
 
-    out property <color> text: root.dark ? #ebf2ec : #111a13;
-    out property <color> text-dim: root.dark ? #a0afa4 : #4b5a4f;
+    out property <color> text: root.dark ? #f2f2f4 : #17171b;
+    out property <color> text-dim: root.dark ? #a3a4ab : #54555e;
     // 最弱的一档:时长、计数这类「在那儿但别看我」的字。**从不单独承载意义。**
-    out property <color> text-faint: root.dark ? #6b796f : #829086;
+    out property <color> text-faint: root.dark ? #74757d : #82838d;
 
-    // —— 强调 ——
+    // —— 强调:这一页封面的投影 ——
 
-    // 绿是这个 app 的身份色,也是**唯一的强调色**(docs/adr/0023):主按钮、开着的开关、
-    // 进度、均衡条只用它,副色板不承担语义。浅色下压深一档,不然在纸白底上糊掉。
-    out property <color> accent: root.dark ? #9dd672 : #3d7d29;
-    // 压在**强调色实底**上的字与图标。深色下是深墨(10.6:1),浅色下是近白。
-    out property <color> accent-text: root.dark ? #0b1a06 : #f4fbef;
-    // **中性底上**表示「选中/强调」的字与图标:在放的那一行、当前目的地的图标、
-    // 点亮的红心。与上面那个分开是因为它压的底会跟着主题翻。
-    out property <color> accent-ink: root.dark ? #9dd672 : #2e6a1d;
+    // 实底:主按钮、开着的开关、选中的勾。
+    out property <color> accent: root.page.accent;
+    // 压在强调色实底上的字与图标。
+    out property <color> accent-text: root.page.accent-text;
+    // 中性底上表示「选中/强调」的字与图标:在放的那一行、点亮的红心。
+    out property <color> accent-ink: root.page.accent-ink;
     // 选中的 chip、「已喜欢」那块的底。
-    out property <color> accent-wash: root.dark ? #9dd67221 : #3d7d291a;
+    out property <color> accent-wash: root.page.accent-wash;
     // 选中的 chip 与聚焦的输入框的描边。
-    out property <color> accent-line: root.dark ? #9dd67273 : #3d7d2973;
+    out property <color> accent-line: root.page.accent-line;
 
     // —— 出错 ——
     //
@@ -116,7 +164,7 @@ export global Theme {
     out property <color> danger: root.dark ? #ff9180 : #c0412e;
     out property <color> danger-wash: root.dark ? #ff918024 : #c0412e1a;
 
-    // —— 副色板:12 对渐变端点,只做封面占位、卡墙卡片、统计数字 ——
+    // —— 副色板:12 对渐变端点,只做封面占位、统计数字 ——
     //
     // **不承担任何界面语义**(docs/design.md 硬规则 6):按钮、选中态、链接、
     // 状态色永远只用 accent。取用规则 `hues-bright[i % 12]` 配 `hues-deep[i % 12]`,
@@ -129,19 +177,6 @@ export global Theme {
         #8fc46a, #6fc2a8, #c3d96a, #a08fd9, #d98fa0, #6fa8d9,
         #d9c46a, #8fd9c4, #8f9fd9, #d9958f, #8fd9b4, #bdd98f,
     ];
-}
-
-// 玻璃:唯一的招牌材质,**只用在三处** —— 播放键(封面镜头)、在放那一行的缩略图、
-// 导航指示器。别处一律不透明(docs/design.md「材质」)。
-// 层次:上下渐变的底 + 1px 边 + 上沿内高光 + 一道投影 + 一个椭圆高光子元素。
-export global Glass {
-    out property <color> top: Theme.dark ? #ffffff29 : #fffffff2;
-    out property <color> bottom: Theme.dark ? #ffffff09 : #ffffff8c;
-    out property <color> rim: Theme.dark ? #ffffff12 : #18301c14;
-    out property <color> hi: Theme.dark ? #ffffff3d : #ffffff;
-    out property <color> spec: Theme.dark ? #ffffff8c : #ffffffe6;
-    out property <color> shadow: Theme.dark ? #0000008c : #14281638;
-    out property <color> tint: Theme.dark ? #9dd67229 : #3d7d291a;
 }
 
 // —— 形状、字号、间距、动效、阴影的档位(MEO-1877)——
@@ -170,6 +205,11 @@ export global TextSize {
     out property <length> display-compact: 28px;
     // 页面标题(每日推荐、我喜欢、设置……),每一页都有。
     out property <length> display: 34px;
+    // 海报标题。放不下时往 poster-min 收,再放不下折成两行。
+    out property <length> poster: 64px;
+    out property <length> poster-min: 40px;
+    out property <length> poster-compact: 30px;
+    out property <length> poster-compact-min: 20px;
     // 播放页歌名(紧凑版式 32px,即 hero-compact)。
     out property <length> hero: 48px;
     out property <length> hero-compact: 32px;
@@ -239,8 +279,6 @@ export global Layout {
     out property <length> column-max: 680px;
     // 侧栏宽。
     out property <length> nav-w: 224px;
-    // 内容面板离窗口边的那一圈。
-    out property <length> gutter: 8px;
     // 页面四周的留白:宽版式左右 32、顶上 36;紧凑版式左右 16、顶上安全区再加 14。
     out property <length> page-x: 32px;
     out property <length> page-top: 36px;
@@ -249,14 +287,15 @@ export global Layout {
     // 曲目一行多高。
     out property <length> row-h: 56px;
     out property <length> row-h-compact: 64px;
-    // 控制条最宽多少、多高。
-    out property <length> bar-w: 760px;
-    out property <length> bar-h: 72px;
+    // 控制条多高。宽度铺满页面那一列,到 content-max 为止。
+    out property <length> bar-h: 76px;
     out property <length> bar-h-compact: 64px;
     // 底栏的图标带多高,手势条的 inset 另加。
     out property <length> tab-h: 64px;
     // 宽屏里时长那一列的定宽,各行的数字才竖着对齐。
     out property <length> duration-col: 48px;
+    // 列表里「听过」那一列:横条加次数。
+    out property <length> plays-col: 112px;
 }
 
 // 动效。弹簧取自 unicat-switch 的积分器(质量 1,步长 1/240 s),Slint 的 `animate`

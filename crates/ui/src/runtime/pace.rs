@@ -2,10 +2,10 @@
 //! 不经 Slint 属性就改了画面的那些到达怎么叫醒它。
 //!
 //! 两半:
-//! - **每帧的需求** [`Demand`]:各渲染器交回「我还在过渡 / 我有东西没画完」(`busy`,
+//! - **每帧的需求** [`Demand`]:渲染器交回「我还在过渡 / 我有东西没画完」(`busy`,
 //!   无条件要下一帧)与「我有常驻的环境动效」(`ambient`,只在活跃期内要)。
-//! - **活跃期** [`Pace`]:用户最近一次输入起 [`AMBIENT_IDLE`] 之内算活跃;换歌换封面
-//!   这类状态变化只放行 [`SETTLE`] 那么一小段。过了就定格,Slint 进入空闲。
+//! - **活跃期** [`Pace`]:放歌时,用户最近一次输入起一个停止时间([`AMBIENT_IDLE`] 是默认值)
+//!   之内算活跃;没在放歌时,暂停、输入、换歌换封面都只放行 [`SETTLE`]。过了就定格。
 //!
 //! 唤醒只有三个入口,全是 `Shell` 上的回调:`user-input`(`.slint` 的输入探针喊)、
 //! `settle` 与 `wake`(Rust 侧经 [`settle`] / [`wake`] 喊)。上一代按需渲染败在
@@ -18,21 +18,23 @@ use std::rc::Rc;
 use slint::ComponentHandle;
 use web_time::Instant;
 
-use api::settings::AmbientIdle;
+use api::settings::{
+    AMBIENT_STOP_DEFAULT_MINUTES, AmbientStop,
+};
 
 use crate::{MainWindow, Shell};
 
-/// 连续多久没有用户输入,常驻的环境动效(流体胶囊、播放键光环、播放页、星云)就定格。
-///
-/// 这是默认档;设置页能改成 10 秒、1 分钟,或「放歌时一直动」(见 [`Pace::set_idle`])。
-/// 原先是 10 秒:播放页的封面实物跟着节拍动,10 秒就定住,用户 2026-11-13 放宽到 30 秒。
-pub const AMBIENT_IDLE: Duration = Duration::from_secs(30);
+/// 默认的动效停止时间:连续这么久没有用户输入,常驻的环境动效就定格。
+/// 设置页能改(见 [`Pace::set_stop`])。
+pub const AMBIENT_IDLE: Duration = Duration::from_secs(
+    AMBIENT_STOP_DEFAULT_MINUTES as u64 * 60,
+);
 
-/// 换歌、换封面之后环境动效再走多久。点云的换歌渐变是 0.9 秒
-/// (render3d 的 `COLOR_FADE_SECS`),余下的留给封面纹理上传那一两帧。
+/// 短放行的长度:换歌换封面、暂停、暂停中的一次输入。要盖住点云 0.9 秒的换歌渐变与
+/// 纹理上传,也要盖住拖动松手后的动作:1.5 秒时封套回弹与点云惯性都已衰到千分之一以下。
 pub const SETTLE: Duration = Duration::from_millis(1500);
 
-/// 一帧里某个渲染器交回的需求。多个渲染器用 `|=` 并起来。
+/// 一帧里渲染器交回的需求。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Demand {
     /// 无论活不活跃都要下一帧:这一帧刚换了图(差一帧才上屏)、过渡还没走完、
@@ -49,22 +51,33 @@ impl Demand {
     }
 }
 
-impl core::ops::BitOrAssign for Demand {
-    fn bitor_assign(&mut self, other: Self) {
-        self.busy |= other.busy;
-        self.ambient |= other.ambient;
+/// 环境动效此刻该不该动。放歌时看停止时间(或一直动),没在放歌时只看短放行。
+fn ambient_live(
+    playing: bool,
+    never_stops: bool,
+    now: Instant,
+    idle_until: Instant,
+    brief_until: Instant,
+) -> bool {
+    if playing {
+        never_stops || now < idle_until
+    } else {
+        now < brief_until
     }
 }
 
 /// 活跃期的截止时刻。渲染循环与 `Shell` 的三个回调共享同一份。
 #[derive(Debug)]
 pub struct Pace {
+    /// 放歌时活到什么时候。
     live_until: Cell<Instant>,
+    /// 没在放歌时活到什么时候。
+    brief_until: Cell<Instant>,
+    playing: Cell<bool>,
     /// 一次输入之后活多久。
     idle: Cell<Duration>,
-    /// 放歌时播放页不定格(设置页「放歌时一直动」)。只管播放页:别的环境动效
-    /// 不跟着音乐走,一直动只是耗电。
-    while_playing: Cell<bool>,
+    /// 放歌时不按无操作时间停(设置页「一直动」)。
+    never_stops: Cell<bool>,
 }
 
 impl Pace {
@@ -72,41 +85,63 @@ impl Pace {
     pub fn new(now: Instant) -> Self {
         Self {
             live_until: Cell::new(now + AMBIENT_IDLE),
+            brief_until: Cell::new(now + SETTLE),
+            playing: Cell::new(false),
             idle: Cell::new(AMBIENT_IDLE),
-            while_playing: Cell::new(false),
+            never_stops: Cell::new(false),
         }
     }
 
-    /// 换定格时长。`None` 是「放歌时一直动」:播放页跟着播放走,其余按默认档。
-    pub fn set_idle(&self, idle: Option<Duration>) {
-        self.idle.set(idle.unwrap_or(AMBIENT_IDLE));
-        self.while_playing.set(idle.is_none());
+    /// 换停止时间,当场生效:活跃期从 `now` 起按新值重算,改短也照缩。
+    /// [`AmbientStop::Never`] 时跟着播放走。
+    pub fn set_stop(
+        &self,
+        stop: AmbientStop,
+        now: Instant,
+    ) {
+        let idle = stop.idle().unwrap_or(AMBIENT_IDLE);
+        self.idle.set(idle);
+        self.never_stops.set(stop == AmbientStop::Never);
+        self.live_until.set(now + idle);
     }
 
-    /// 放歌时播放页是不是不定格。
-    pub fn while_playing(&self) -> bool {
-        self.while_playing.get()
+    /// 每帧报一次放没放歌。刚停下时放行 [`SETTLE`] 收住画面。
+    ///
+    /// 恢复播放不续停止时间:换歌加载时也会停一下再放,续了的话连着放歌就永远到不了点。
+    pub fn set_playing(&self, playing: bool, now: Instant) {
+        if self.playing.replace(playing) && !playing {
+            self.settle(now);
+        }
     }
 
-    /// 用户动了:环境动效从 `now` 起再活一个定格时长。
+    /// 用户动了:放歌时从 `now` 起再活一个停止时间,没在放歌时只放行一小段。
     pub fn touch(&self, now: Instant) {
-        self.extend(now + self.idle.get());
+        extend(&self.live_until, now + self.idle.get());
+        extend(&self.brief_until, now + SETTLE);
     }
 
     /// 状态变了、要一小段过渡:放行到 `now + SETTLE`,不缩短已有的活跃期。
     pub fn settle(&self, now: Instant) {
-        self.extend(now + SETTLE);
+        extend(&self.live_until, now + SETTLE);
+        extend(&self.brief_until, now + SETTLE);
     }
 
     /// `now` 还在活跃期内吗。
     pub fn live(&self, now: Instant) -> bool {
-        now < self.live_until.get()
+        ambient_live(
+            self.playing.get(),
+            self.never_stops.get(),
+            now,
+            self.live_until.get(),
+            self.brief_until.get(),
+        )
     }
+}
 
-    fn extend(&self, until: Instant) {
-        if until > self.live_until.get() {
-            self.live_until.set(until);
-        }
+/// 截止时刻只往后推,不缩短。
+fn extend(deadline: &Cell<Instant>, until: Instant) {
+    if until > deadline.get() {
+        deadline.set(until);
     }
 }
 
@@ -115,7 +150,7 @@ impl Pace {
 /// 三个回调都顺手请求一次重绘:活跃期只有在有帧的时候才被读到。
 pub fn bind(ui: &MainWindow) -> Rc<Pace> {
     let pace = Rc::new(Pace::new(Instant::now()));
-    bind_idle(ui, &pace);
+    bind_stop(ui, &pace);
     let redraw = {
         let weak = ui.as_weak();
         move || {
@@ -143,74 +178,35 @@ pub fn bind(ui: &MainWindow) -> Rc<Pace> {
     pace
 }
 
-/// 设置页的「动效定格」:启动时从 `api::settings` 恢复,选了就生效并落盘。
-///
-/// 编号是界面上 `Segmented` 的顺序,落盘写名字([`AmbientIdle`]),两者的对照只在
-/// [`idle_at`] / [`index_of`] 这一处。
-fn bind_idle(ui: &MainWindow, pace: &Rc<Pace>) {
-    let chosen = api::settings::load().ambient_idle;
-    pace.set_idle(duration_of(chosen));
-    ui.global::<Shell>().set_ambient_idle(index_of(chosen));
+/// 设置页的「动效停止时间」:启动时从 `api::settings` 恢复,改了就生效并落盘。
+/// 界面上是分钟数,0 表示一直动。
+fn bind_stop(ui: &MainWindow, pace: &Rc<Pace>) {
+    let chosen = api::settings::load().ambient_stop;
+    pace.set_stop(chosen, Instant::now());
+    ui.global::<Shell>().set_ambient_stop_minutes(
+        i32::from(u16::from(chosen)),
+    );
     let (weak, pace) = (ui.as_weak(), pace.clone());
-    ui.global::<Shell>().on_ambient_idle_chosen(
-        move |index| {
-            let idle = idle_at(index);
-            pace.set_idle(duration_of(idle));
-            // 当作一次输入:新时长从这一刻算起,选了「放歌时一直动」的那一下画面也接着走。
-            pace.touch(Instant::now());
+    ui.global::<Shell>().on_ambient_stop_chosen(
+        move |minutes| {
+            let Ok(minutes) = u64::try_from(minutes) else {
+                return;
+            };
+            let stop = AmbientStop::from_minutes(minutes);
+            pace.set_stop(stop, Instant::now());
             if let Some(ui) = weak.upgrade() {
                 ui.global::<Shell>()
-                    .set_ambient_idle(index);
+                    .set_ambient_stop_minutes(i32::from(
+                        u16::from(stop),
+                    ));
                 ui.window().request_redraw();
             }
             api::settings::save(&api::settings::Settings {
-                ambient_idle: idle,
+                ambient_stop: stop,
                 ..api::settings::load()
             });
         },
     );
-}
-
-/// 档位 → 定格时长。`None` 是「放歌时一直动」。
-fn duration_of(idle: AmbientIdle) -> Option<Duration> {
-    match idle {
-        AmbientIdle::Seconds10 => {
-            Some(Duration::from_secs(10))
-        }
-        AmbientIdle::Seconds30 => {
-            Some(Duration::from_secs(30))
-        }
-        AmbientIdle::Seconds60 => {
-            Some(Duration::from_secs(60))
-        }
-        AmbientIdle::WhilePlaying => None,
-    }
-}
-
-/// 档位 → 界面上的编号(`settings.slint` 里那四格的顺序)。
-fn index_of(idle: AmbientIdle) -> i32 {
-    match idle {
-        AmbientIdle::Seconds10 => 0,
-        AmbientIdle::Seconds30 => 1,
-        AmbientIdle::Seconds60 => 2,
-        AmbientIdle::WhilePlaying => 3,
-    }
-}
-
-/// 界面上的编号 → 档位。越界落默认的 30 秒。
-fn idle_at(index: i32) -> AmbientIdle {
-    match index {
-        0 => AmbientIdle::Seconds10,
-        2 => AmbientIdle::Seconds60,
-        3 => AmbientIdle::WhilePlaying,
-        _ => AmbientIdle::Seconds30,
-    }
-}
-
-/// 用户动了,但指针没挪(光标不动的滚轮、读屏动作)。`.slint` 的输入探针只认
-/// 指针挪动,这些得由接住它们的回调自己报。
-pub fn input(ui: &MainWindow) {
-    ui.global::<Shell>().invoke_user_input();
 }
 
 /// 画面变了、只要一帧:缩略图到货这类。
@@ -231,11 +227,18 @@ mod tests {
 
     const MS: Duration = Duration::from_millis(1);
 
+    /// 正在放歌的节拍。
+    fn playing(now: Instant) -> Pace {
+        let pace = Pace::new(now);
+        pace.set_playing(true, now);
+        pace
+    }
+
     /// 开局那一刻算一次输入:首屏的动效先走,到了空闲时限才定格。
     #[test]
     fn a_fresh_pace_is_live_until_the_idle_limit() {
         let t0 = Instant::now();
-        let pace = Pace::new(t0);
+        let pace = playing(t0);
 
         assert!(pace.live(t0));
         assert!(pace.live(t0 + AMBIENT_IDLE - MS));
@@ -249,7 +252,7 @@ mod tests {
     #[test]
     fn user_input_revives_ambient_motion() {
         let t0 = Instant::now();
-        let pace = Pace::new(t0);
+        let pace = playing(t0);
         let later = t0 + AMBIENT_IDLE * 3;
         assert!(!pace.live(later));
 
@@ -260,53 +263,151 @@ mod tests {
         assert!(!pace.live(later + AMBIENT_IDLE));
     }
 
-    /// 设置页换了档:下一次输入起按新时长算;「放歌时一直动」只标记播放页,
-    /// 其余动效仍按默认档。
-    #[test]
-    fn the_chosen_idle_applies_from_the_next_input() {
-        let t0 = Instant::now();
-        let pace = Pace::new(t0);
-        let ten = Duration::from_secs(10);
+    const MINUTE: Duration = Duration::from_secs(60);
 
-        pace.set_idle(Some(ten));
-        pace.touch(t0 + AMBIENT_IDLE * 3);
-        let t1 = t0 + AMBIENT_IDLE * 3;
-        assert!(pace.live(t1 + ten - MS));
-        assert!(!pace.live(t1 + ten));
-        assert!(!pace.while_playing());
-
-        pace.set_idle(None);
-        assert!(pace.while_playing());
-        let t2 = t1 + AMBIENT_IDLE * 3;
-        pace.touch(t2);
-        assert!(pace.live(t2 + AMBIENT_IDLE - MS));
-        assert!(!pace.live(t2 + AMBIENT_IDLE));
+    fn stop(minutes: u64) -> AmbientStop {
+        AmbientStop::from_minutes(minutes)
     }
 
-    /// 四档在编号与名字之间来回不走样,越界落默认。
+    /// 默认值下,停在一小时整:前一毫秒还在动,后一毫秒已停。
     #[test]
-    fn every_idle_choice_round_trips_through_its_index() {
-        for idle in [
-            AmbientIdle::Seconds10,
-            AmbientIdle::Seconds30,
-            AmbientIdle::Seconds60,
-            AmbientIdle::WhilePlaying,
-        ] {
-            assert_eq!(idle_at(index_of(idle)), idle);
+    fn the_default_stops_after_an_hour() {
+        let t0 = Instant::now();
+        let pace = playing(t0);
+
+        assert!(pace.live(t0 + MINUTE * 60 - MS));
+        assert!(!pace.live(t0 + MINUTE * 60 + MS));
+    }
+
+    /// 已经停下的,改长之后从改的那一刻起按新值重新算。
+    #[test]
+    fn a_longer_stop_revives_from_the_change() {
+        let t0 = Instant::now();
+        let pace = playing(t0);
+        pace.set_stop(stop(10), t0);
+        let t1 = t0 + MINUTE * 20;
+        assert!(!pace.live(t1));
+
+        pace.set_stop(stop(180), t1);
+
+        assert!(pace.live(t1 + MINUTE * 180 - MS));
+        assert!(!pace.live(t1 + MINUTE * 180 + MS));
+    }
+
+    /// 正在动的,改短之后按新值停,旧的长活跃期不留着。
+    #[test]
+    fn a_shorter_stop_applies_at_once() {
+        let t0 = Instant::now();
+        let pace = playing(t0);
+        pace.set_stop(stop(180), t0);
+        let t1 = t0 + MINUTE * 30;
+
+        pace.set_stop(stop(10), t1);
+
+        assert!(pace.live(t1 + MINUTE * 10 - MS));
+        assert!(!pace.live(t1 + MINUTE * 10 + MS));
+        pace.touch(t1 + MINUTE * 40);
+        assert!(!pace.live(t1 + MINUTE * 50 + MS));
+    }
+
+    /// 「一直动」放着歌就不停;改回分钟数又按时停。
+    #[test]
+    fn never_keeps_moving_while_playing() {
+        let t0 = Instant::now();
+        let pace = playing(t0);
+
+        pace.set_stop(AmbientStop::Never, t0);
+        assert!(pace.live(t0 + MINUTE * 1500));
+
+        pace.set_stop(stop(10), t0);
+        assert!(!pace.live(t0 + MINUTE * 10 + MS));
+    }
+
+    /// 暂停后再走一个 SETTLE 就停,两种模式一样。
+    #[test]
+    fn pausing_stops_after_the_settle() {
+        for mode in [stop(60), AmbientStop::Never] {
+            let t0 = Instant::now();
+            let pace = playing(t0);
+            pace.set_stop(mode, t0);
+            let t1 = t0 + MINUTE;
+
+            pace.set_playing(false, t1);
+            // 之后每帧照样报「没在放」,不能把放行往后推。
+            pace.set_playing(false, t1 + SETTLE - MS);
+
+            assert!(
+                pace.live(t1 + SETTLE - MS),
+                "{mode:?}"
+            );
+            assert!(
+                !pace.live(t1 + SETTLE + MS),
+                "{mode:?}"
+            );
         }
-        assert_eq!(idle_at(-1), AmbientIdle::Seconds30);
-        assert_eq!(idle_at(9), AmbientIdle::Seconds30);
-        assert_eq!(
-            duration_of(AmbientIdle::default()),
-            Some(AMBIENT_IDLE)
-        );
+    }
+
+    /// 暂停中拨弄画面只放行一小段,不续满停止时间。
+    #[test]
+    fn input_while_paused_only_grants_a_settle() {
+        let t0 = Instant::now();
+        let pace = Pace::new(t0);
+        let t1 = t0 + MINUTE;
+        assert!(!pace.live(t1));
+
+        pace.touch(t1);
+
+        assert!(pace.live(t1 + SETTLE - MS));
+        assert!(!pace.live(t1 + SETTLE + MS));
+    }
+
+    /// 停止时间内恢复播放立即接着动。
+    #[test]
+    fn resuming_moves_at_once() {
+        let t0 = Instant::now();
+        let pace = playing(t0);
+        pace.set_playing(false, t0 + MINUTE);
+        let t1 = t0 + MINUTE * 5;
+        assert!(!pace.live(t1));
+
+        pace.set_playing(true, t1);
+
+        assert!(pace.live(t1));
+    }
+
+    /// 换歌加载那一下的停与放不续停止时间。
+    #[test]
+    fn a_track_change_does_not_restart_the_stop_time() {
+        let t0 = Instant::now();
+        let pace = playing(t0);
+        let t1 = t0 + MINUTE * 59;
+
+        pace.set_playing(false, t1);
+        pace.set_playing(true, t1 + MS);
+
+        assert!(!pace.live(t0 + MINUTE * 60 + MS));
+    }
+
+    /// 放歌与否两条路各看各的截止时刻。
+    #[test]
+    fn the_rule_reads_the_deadline_that_matches_playback() {
+        let t0 = Instant::now();
+        let later = t0 + MINUTE;
+
+        assert!(ambient_live(true, false, t0, later, t0));
+        assert!(!ambient_live(
+            true, false, later, later, t0
+        ));
+        assert!(ambient_live(true, true, later, t0, t0));
+        assert!(!ambient_live(false, true, t0, later, t0));
+        assert!(ambient_live(false, false, t0, t0, later));
     }
 
     /// 换歌换封面只放行一小段:走完过渡就定格,不当成一次完整的输入。
     #[test]
     fn a_state_change_only_grants_a_short_settle() {
         let t0 = Instant::now();
-        let pace = Pace::new(t0);
+        let pace = playing(t0);
         let idle = t0 + AMBIENT_IDLE * 3;
 
         pace.settle(idle);
@@ -319,7 +420,7 @@ mod tests {
     #[test]
     fn a_state_change_never_shortens_a_live_window() {
         let t0 = Instant::now();
-        let pace = Pace::new(t0);
+        let pace = playing(t0);
 
         pace.settle(t0);
 
@@ -346,13 +447,20 @@ mod tests {
         assert_eq!(busy.next_frame(false), true);
     }
 
-    /// 三个回调各自落到活跃期上:输入续十秒,换歌只续一小段,wake 不动活跃期。
+    /// 三个回调各自落到活跃期上:输入续一个停止时长,换歌只续一小段,wake 不动活跃期。
     #[test]
     fn the_shell_callbacks_drive_the_pace() {
         i_slint_backend_testing::init_no_event_loop();
         let ui = MainWindow::new().expect("建不出主窗口");
         let pace = bind(&ui);
+        // bind 读的是本机设置文件,钉回默认。
+        pace.set_stop(
+            AmbientStop::default(),
+            Instant::now(),
+        );
+        pace.set_playing(true, Instant::now());
         pace.live_until.set(Instant::now());
+        pace.brief_until.set(Instant::now());
 
         wake(&ui);
         assert!(

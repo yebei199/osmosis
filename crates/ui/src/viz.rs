@@ -1,7 +1,6 @@
 //! 播放页可视化的 seam 数据:UI 侧攒好的一帧控制量,POD,不涉 wgpu 类型。
 //!
-//! 与 [`crate::SceneControls`] / [`crate::NavGlassControls`] 同一个镜像分离模式:
-//! apps/* 在 seam 处把它平凡拷给 render3d 的播放页场景,ui 与 render3d 互不依赖。
+//! 镜像分离:apps/* 在 seam 处把它平凡拷给 render3d 的播放页场景,ui 与 render3d 互不依赖。
 //!
 //! 用户选的是哪个效果(封面实物 / 点云)、怎么记住,在 [`effect`] 里。
 
@@ -27,8 +26,7 @@ pub struct VizControls {
     pub compact: bool,
     /// 这一帧要不要那套 3D 场景。
     ///
-    /// 场景是 bevy 全绘,而且**与卡墙互斥** —— `render_viz_frame` 进门就把墙的相机
-    /// 关掉。所以只在播放页开着时渲,否则音乐页的卡墙会被渲没。
+    /// 场景是一整帧 bevy 全绘,所以只在播放页开着时渲。
     pub needs_scene: bool,
 }
 

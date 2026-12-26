@@ -539,6 +539,10 @@ pub(super) fn load_section(
             }
         }
     }
+    // 有的目的地不摆曲目,有的回来时手上那份原样留着,都不经过 `show`
+    if let Some(ui) = weak.upgrade() {
+        poster::publish(&ui, deck);
+    }
 }
 
 /// 拉当日推荐,并记下拉取的推荐日。
@@ -892,7 +896,10 @@ pub(super) fn show_section(
         | Section::Downloads
         | Section::Profile
         | Section::Settings
-        | Section::Blocked => return,
+        | Section::Blocked => {
+            poster::publish(ui, deck);
+            return;
+        }
     };
     match source {
         Some(source) => {
@@ -955,6 +962,7 @@ pub(super) fn show(
     deck.facets.borrow_mut().load(found.tracks, enabled);
     // 筛过、排过的那一批进 `deck.tracks`,行连同堆头推上去(#160)
     facets::relayout(ui, deck);
+    poster::publish(ui, deck);
 }
 
 /// 重推一遍列表,把 `loading` 那一行标成加载中。

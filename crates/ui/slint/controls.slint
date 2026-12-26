@@ -1,10 +1,10 @@
-// 播放条的积木:环形播放键与输出设备区。
+// 播放条的积木:播放键与输出设备区。
 //
 // 条身本身在 playerbar.slint —— 那里只有一个组件,四处实例。这里留下的是
 // 跨形态复用的零件:环形键迷你条与完整条都用,输出设备区在抽屉与个人页里。
 
 import { DeviceRow } from "types.slint";
-import { Theme, Glass, Radius, Motion, TextSize, Space, Type, Weight } from "theme.slint";
+import { Theme, Radius, Motion, TextSize, Space, Type, Weight } from "theme.slint";
 import { Shell } from "globals/shell.slint";
 import { Icon, Icons } from "icons.slint";
 import { Button, OutlinedText } from "widgets.slint";
@@ -12,132 +12,31 @@ import { Button, OutlinedText } from "widgets.slint";
 import { ProgressBar, VolumeControl } from "progress.slint";
 export { ProgressBar, VolumeControl }
 
-// 播放透镜(docs/design.md「播放键」):一颗玻璃球压在当前封面上 —— 圆里画放大到 190%
-// 的封面,压一层暗,上左一抹高光、右下一抹反光,中间白色的播放/暂停。外面 4px
-// 是一圈 conic 进度环,走过的弧是强调色,两头是圆的端帽。
-// 折射不靠 shader:放大的封面就是透镜(设计稿的「无 shader 折射」)。
-// 按下缩到 0.9,悬停时朝指针偏 ≤ 4px —— 都是声明式 animate,静止时不出帧。
-export component PlayLens inherits Rectangle {
+// 播放键:正在放的那首的颜色实底,中间一枚图标。宽版式是横的药丸,紧凑版式是圆的。
+export component PlayKey inherits Rectangle {
     in property <bool> is-playing;
-    // 已放到全曲的几分之几,0..=1。与 ProgressBar 同一个来源(progress.rs 夹好)。
-    in property <float> ratio: 0;
-    in property <image> cover;
-    in property <length> diameter: 52px;
+    in property <length> long: 64px;
+    in property <length> short: 38px;
     callback toggle();
 
-    property <float> arc: clamp(root.ratio, 0.0, 1.0);
-    property <length> ring-w: 2.5px;
-    property <length> ring-d: root.diameter + 8px;
-
-    width: root.ring-d;
-    height: root.ring-d;
+    width: root.long;
+    height: root.short;
     accessible-role: button;
     accessible-label: root.is-playing ? "暂停" : "播放";
     accessible-action-default => { root.toggle(); }
 
-    body := Rectangle {
-        width: root.ring-d;
-        height: root.ring-d;
-        transform-scale: touch.pressed ? 0.9 : 1.0;
+    Rectangle {
+        border-radius: Radius.pill;
+        background: Theme.playing.accent;
+        transform-scale: touch.pressed ? 0.92 : touch.has-hover ? 1.04 : 1.0;
         animate transform-scale { duration: Motion.press; easing: Motion.press-ease; }
-        x: touch.has-hover ? clamp((touch.mouse-x - root.ring-d / 2) * 0.15, -4px, 4px) : 0px;
-        animate x { duration: Motion.lean; easing: Motion.lean-ease; }
-
-        // 进度环:conic 从 12 点起顺时针,里面挖空成 2.5px 的一圈。
-        Rectangle {
-            border-radius: self.width / 2;
-            background: @conic-gradient(
-                Theme.accent 0deg,
-                Theme.accent root.arc * 360deg,
-                Theme.line-strong root.arc * 360deg,
-                Theme.line-strong 360deg);
-            Rectangle {
-                x: root.ring-w;
-                y: root.ring-w;
-                width: parent.width - root.ring-w * 2;
-                height: self.width;
-                border-radius: self.width / 2;
-                background: Theme.raised;
-            }
-        }
-        // 弧的两个端帽:一颗在 12 点,一颗跟着弧尾走。
-        if root.arc > 0: Rectangle {
-            x: (root.ring-d - root.ring-w) / 2;
-            y: 0px;
-            width: root.ring-w;
-            height: root.ring-w;
-            border-radius: root.ring-w / 2;
-            background: Theme.accent;
-        }
-        if root.arc > 0: Rectangle {
-            property <length> r: (root.ring-d - root.ring-w) / 2;
-            x: root.ring-d / 2 + self.r * sin(root.arc * 360deg) - root.ring-w / 2;
-            y: root.ring-d / 2 - self.r * cos(root.arc * 360deg) - root.ring-w / 2;
-            width: root.ring-w;
-            height: root.ring-w;
-            border-radius: root.ring-w / 2;
-            background: Theme.accent;
-        }
-
-        // 玻璃球。
-        ball := Rectangle {
-            x: 4px;
-            y: 4px;
-            width: root.diameter;
-            height: root.diameter;
-            border-radius: self.width / 2;
-            clip: true;
-            background: @linear-gradient(150deg, Theme.hues-bright[0], Theme.hues-deep[0]);
-            drop-shadow-offset-y: 6px;
-            drop-shadow-blur: 14px;
-            drop-shadow-spread: -4px;
-            drop-shadow-color: Glass.shadow;
-
-            if root.cover.width > 0: Image {
-                // 放大到 190%,焦点在 50% / 42%(往上偏 8%)。
-                width: root.diameter * 1.9;
-                height: self.width;
-                x: (root.diameter - self.width) / 2;
-                y: (root.diameter - self.height) * 0.42;
-                image-fit: ImageFit.cover;
-                source: root.cover;
-            }
-            Rectangle { background: #040a064d; }
-            // 球底那一圈暗:向下压的内阴影。
-            Rectangle {
-                border-radius: self.width / 2;
-                inner-shadow-offset-y: -8px;
-                inner-shadow-blur: 14px;
-                inner-shadow-spread: -6px;
-                inner-shadow-color: #0000008c;
-                border-width: 1px;
-                border-color: Glass.rim;
-            }
-            // 左上的高光与右下的反光:方的径向渐变压扁成椭圆。
-            Rectangle {
-                width: root.diameter * 0.77;
-                height: self.width;
-                x: 3px;
-                y: -2px + root.diameter * 0.173 - self.height / 2;
-                transform-scale-y: 0.45;
-                background: @radial-gradient(circle, #ffffff99 0%, transparent 70%);
-            }
-            Rectangle {
-                width: root.diameter * 0.58;
-                height: self.width;
-                x: root.diameter - self.width - 1px;
-                y: root.diameter - root.diameter * 0.115 - self.height / 2;
-                transform-scale-y: 0.4;
-                background: @radial-gradient(circle, #ffffff47 0%, transparent 70%);
-            }
-            Icon {
-                size: root.diameter >= 60px ? 28px : 24px;
-                source: root.is-playing ? Icons.pause-fill : Icons.play-fill;
-                colorize: #ffffff;
-            }
+        animate background { duration: Motion.medium; easing: Motion.ease; }
+        Icon {
+            size: 20px;
+            source: root.is-playing ? Icons.pause-fill : Icons.play-fill;
+            colorize: Theme.playing.accent-text;
         }
     }
-
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.toggle(); }
@@ -154,10 +53,10 @@ component OutputChip inherits Rectangle {
     width: chip-row.preferred-width;
     height: 32px;
     border-radius: Radius.pill;
-    background: root.selected ? Theme.accent-wash
+    background: root.selected ? Theme.playing.accent-wash
         : touch.has-hover ? Theme.hover : transparent;
     border-width: 1px;
-    border-color: root.selected ? Theme.accent-line : Theme.line-strong;
+    border-color: root.selected ? Theme.playing.accent-line : Theme.line-strong;
     animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
 
     touch := TouchArea {
@@ -181,13 +80,13 @@ component OutputChip inherits Rectangle {
             Icon {
                 size: 15px;
                 source: Icons.check;
-                colorize: Theme.accent-ink;
+                colorize: Theme.playing.accent-ink;
             }
         }
         // 设备名由对端自报,可能是任意 CJK —— 与歌名同理,生僻字走系统字体回退。
         chip-label := Text {
             text: root.label;
-            color: root.selected ? Theme.accent-ink : Theme.text-dim;
+            color: root.selected ? Theme.playing.accent-ink : Theme.text-dim;
             font-size: TextSize.small;
             font-weight: root.selected ? Weight.semibold : Weight.regular;
             vertical-alignment: center;
@@ -212,7 +111,7 @@ component MemberToggle inherits Rectangle {
     Icon {
         size: 16px;
         source: root.member ? Icons.minus : Icons.plus;
-        colorize: root.member ? Theme.accent-ink : Theme.text-faint;
+        colorize: root.member ? Theme.playing.accent-ink : Theme.text-faint;
     }
 
     touch := TouchArea {

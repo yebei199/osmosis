@@ -82,11 +82,9 @@ fn window() -> MainWindow {
     MainWindow::new().expect("建不出主窗口")
 }
 
-/// 把一组配对在深浅两套下各量一遍,把不达标的收集成人话。
-fn failures(
-    ui: &MainWindow,
-    pairs: &[Pair],
-) -> Vec<String> {
+/// 把一组配对在深浅两套下各量一遍,有不达标的就全部报出来。
+#[track_caller]
+fn assert_legible(ui: &MainWindow, pairs: &[Pair]) {
     let mut bad = Vec::new();
     for dark in [true, false] {
         ui.global::<Theme>().set_dark(dark);
@@ -103,7 +101,7 @@ fn failures(
             }
         }
     }
-    bad
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
 /// **常驻界面的字在两套主题下都读得出来。**
@@ -160,9 +158,7 @@ fn chrome_text_is_legible_in_both_themes() {
         },
     ];
 
-    let bad = failures(&window(), &pairs);
-
-    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    assert_legible(&window(), &pairs);
 }
 
 /// **沉浸层的字不跟主题翻,所以两套下必须是同一个(合格的)值。**
@@ -199,8 +195,7 @@ fn immersive_text_does_not_follow_the_theme() {
     ];
 
     let ui = window();
-    let bad = failures(&ui, &pairs);
-    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    assert_legible(&ui, &pairs);
 
     // 光是"两边都合格"还不够:两边取值必须**相同**。不同就说明它跟着主题
     // 翻了,而那正是要禁的事 —— 底是钉死的,字跟着翻迟早翻到底色那一侧去。
@@ -241,8 +236,73 @@ fn the_faintest_text_is_legible() {
         bg: |t| t.get_base(),
     }];
 
-    let bad = failures(&window(), &pairs);
-    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    assert_legible(&window(), &pairs);
+}
+
+/// **没有封面可取色时，兜底那套绿自己也得读得出来。**
+///
+/// 封面那一路的配对由 `imagery/tone.rs` 的测试量；兜底写在 theme.slint 里，
+/// 那边够不着，所以在这里量。
+#[test]
+fn the_fallback_poster_is_legible_in_both_themes() {
+    let pairs = [
+        Pair {
+            what: "海报标题 / 海报底",
+            min: AA,
+            fg: |t| t.get_page().field_text,
+            bg: |t| t.get_page().field,
+        },
+        Pair {
+            what: "海报说明字 / 海报底",
+            min: AA,
+            fg: |t| t.get_page().field_dim,
+            bg: |t| t.get_page().field,
+        },
+        Pair {
+            what: "次按钮的字 / 次按钮的底",
+            min: AA,
+            fg: |t| t.get_page().field_text,
+            bg: |t| t.get_page().field_soft,
+        },
+        Pair {
+            what: "主按钮的字 / 主按钮的底",
+            min: AA,
+            fg: |t| t.get_page().solid_text,
+            bg: |t| t.get_page().solid,
+        },
+        Pair {
+            what: "播放条上的强调字 / 播放条",
+            min: AA,
+            fg: |t| t.get_playing().accent_ink,
+            bg: |t| t.get_raised(),
+        },
+    ];
+
+    assert_legible(&window(), &pairs);
+}
+
+/// 切歌只换播放条与播放页的颜色，正在看的那一页不动(docs/adr/0044 规则 1)。
+#[test]
+fn the_playing_cover_never_recolours_the_page() {
+    let ui = window();
+    let theme = ui.global::<Theme>();
+    let before = theme.get_page();
+    let red = slint::Color::from_rgb_u8(200, 30, 30);
+    let tone = ui::Tone {
+        accent: red,
+        accent_ink: red,
+        ..ui::Tone::default()
+    };
+    theme.set_playing_tones(ui::ToneSet {
+        tinted: true,
+        light: tone.clone(),
+        dark: tone,
+    });
+
+    assert_eq!(theme.get_playing().accent, red);
+    assert_eq!(theme.get_immersive_accent(), red);
+    assert_eq!(theme.get_page(), before);
+    assert_eq!(theme.get_accent(), before.accent);
 }
 
 /// 出错提示那颗图标:压在它自己那一圈底上,也压在浮起的提示上,都要读得出来。
@@ -255,6 +315,5 @@ fn the_danger_icon_is_legible_in_both_themes() {
         bg: |t| t.get_raised(),
     }];
 
-    let bad = failures(&window(), &pairs);
-    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    assert_legible(&window(), &pairs);
 }

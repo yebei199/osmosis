@@ -160,7 +160,6 @@ play_locally() {
   local dev=$1 before idx
   before=$(plays)
   go_on "$dev" 每日推荐; sleep 1.5
-  click "$dev" "$(handles "$dev" WallToggle::view-list-btn | head -1)"; sleep 1.5
   # 同一行正在放时再点是多余的点击,不会重新起播 —— 两行轮着点。
   for idx in 1 2; do
     # 点一下就起播。别连点两下:2026-09-23 在 ns 桌面实例上实测,同一行连点两下
@@ -227,10 +226,10 @@ form_group() {
   until_true 30 "OUT 在出声" playing "$OUT"
 }
 
-# ⏯ 那颗键:控制条上标签是「暂停」或「播放」的封面透镜。
+# ⏯ 那颗键:控制条上标签是「暂停」或「播放」的播放键。
 play_key() {
   local h
-  for h in $(handles "$1" PlayerBar::play-lens); do
+  for h in $(handles "$1" TransportKeys::play-key); do
     [[ "$(label_of "$1" "$h")" == 暂停* || "$(label_of "$1" "$h")" == 播放* ]] && { echo "$h"; return; }
   done
   return 1

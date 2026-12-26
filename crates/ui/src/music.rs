@@ -48,6 +48,9 @@ mod scroll;
 mod views;
 // 放哪一首:控制条、传输层、自动续播。
 mod playback;
+// 当前页的海报:封面、颜色、统计与竖条(docs/adr/0044)。
+#[cfg(not(target_arch = "wasm32"))]
+mod poster;
 
 pub(crate) use feed::{CoverFeed, LyricFeed};
 pub use rules::{describe_playback, join_artists};
@@ -194,6 +197,8 @@ struct Deck {
     restored: Rc<std::cell::Cell<bool>>,
     /// 电台起播的是哪一批、续取在不在路上(见 `radio`,#159)。
     radio: radio::Radio,
+    /// 当前页那张海报的封面,与最近几张的缓存(见 `poster`)。
+    poster: poster::PosterDesk,
 }
 
 /// 把搜索与播放接到音乐页上。
@@ -269,6 +274,7 @@ pub fn bind(
         heard: heard::Heard::default(),
         restored: Rc::default(),
         radio: radio::Radio::default(),
+        poster: poster::PosterDesk::default(),
     };
 
     // 红心先接上再拉:拉回来那一刻会重标列表,而列表这时还是空的,
@@ -297,12 +303,13 @@ pub fn bind(
 
     // 本地歌单的写操作。改完要把当前歌单的曲目重取一遍,而那要用播放队列 ——
     // 队列归这里,所以重取那一步由这边交出去。
-    let reloading = deck.clone();
+    let (reloading, leaving) = (deck.clone(), deck.clone());
     crate::library::playlist::bind_edit(
         ui,
         &deck.editing,
         &deck.artwork,
         move |ui| reload_open_playlist(ui, &reloading),
+        move |ui| poster::publish(ui, &leaving),
     );
 
     // 缩略图目录削一次。放在这里而不是写入路径上:几百个文件的 metadata()
