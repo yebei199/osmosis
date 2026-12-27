@@ -1,4 +1,4 @@
-//! 化字与声音地形的换封面:旧的整片打散、退回中性色,悬着等新的;新的到了再拼回去(docs/adr/0047 规则 5)。
+//! 化字、声音地形与走进封面的换封面:旧的整片打散、退回中性色,悬着等新的;新的到了再拼回去(docs/adr/0047 规则 5)。
 //! 不碰 GPU,`T` 是一张封面的贴图。
 
 use std::f32::consts::FRAC_PI_2;
@@ -63,7 +63,7 @@ impl<T> Turnover<T> {
     }
 
     /// 换歌了,封面还没到。本来就没有封面的,没有东西可打散。
-    fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.next = None;
         let from = match self.phase {
             Phase::Settled if self.now.is_some() => 0.0,
@@ -76,7 +76,7 @@ impl<T> Turnover<T> {
     }
 
     /// 封面到了。第一张直接就位;正挂着一张时先把它打散。
-    fn show(&mut self, cover: T) {
+    pub(crate) fn show(&mut self, cover: T) {
         match self.phase {
             Phase::Settled if self.now.is_none() => {
                 self.now = Some(cover);
@@ -92,6 +92,16 @@ impl<T> Turnover<T> {
     fn gather(&mut self, cover: Option<T>) {
         self.now = cover;
         self.phase = Phase::Gathering(0.0);
+    }
+
+    /// 当作早已打散,把手上这张拼起来;手上没有就悬着等。
+    pub(crate) fn regather(&mut self) {
+        self.settle();
+        self.phase = Phase::Hanging(0.0);
+        if self.now.is_some() {
+            let now = self.now.take();
+            self.gather(now);
+        }
     }
 
     /// 推进 `delta` 秒。坏的当作没走。
@@ -165,6 +175,11 @@ impl<T> Turnover<T> {
                 (part * FRAC_PI_2).cos()
             }
         }
+    }
+
+    /// 旧的正在打散。
+    pub(crate) fn leaving(&self) -> bool {
+        matches!(self.phase, Phase::Scattering(_))
     }
 
     /// 还在动。悬着等封面不算:等的时候样子不变,不值得为它一直要帧。

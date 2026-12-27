@@ -116,6 +116,11 @@ impl Current {
         self.turned = 0.0;
     }
 
+    /// 渐变直接走到头。
+    pub(crate) fn settle(&mut self) {
+        self.turned = 1.0;
+    }
+
     pub(crate) fn phase(&self) -> f32 {
         self.phase
     }

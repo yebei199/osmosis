@@ -43,6 +43,8 @@ pub struct FlowFrame<'a> {
     /// `spectrum` 布局的载荷;空切片 = 静音。
     pub audio: &'a [u8],
     pub cover: CoverUpdate<'a>,
+    /// 换封面直接到位,不渐变。
+    pub still: bool,
     /// 画布的物理像素尺寸。
     pub width: u32,
     pub height: u32,
@@ -206,6 +208,9 @@ impl Flow {
             band_levels(frame.audio).bass,
         );
         self.receive(frame.cover);
+        if frame.still {
+            self.current.settle();
+        }
         Painted {
             image: self.draw(frame.width, frame.height),
             settling: self.current.settling(),

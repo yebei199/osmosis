@@ -119,6 +119,8 @@ export component PlayerBar inherits Rectangle {
 
     // 抽屉开着没有。私有于界面:Rust 不关心用户把抽屉拉没拉开。
     property <bool> drawer-open: false;
+    // 给摆条的那一页看:抽屉开着时播放页不淡出。
+    out property <bool> drawer-shown: root.drawer-open;
 
     // ── 唯一的一套尺寸(docs/design.md「播放条」)──
     property <length> bar-h: BarMetrics.bar-h;

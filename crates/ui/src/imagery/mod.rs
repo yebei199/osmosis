@@ -4,13 +4,14 @@
 //! `thumbnail` 按封面 URL 存 —— 键不同,缓存、去重与淘汰的规则就全都不同。
 //! `palette` 从像素里认出色相,`tone` 由色相定出一整套颜色,
 //! `halftone` 把一张图印成海报上的网点,`figure` 是没有封面可印时画出来的那几张:
-//! 日期与标志(docs/adr/0044)。
+//! 日期与标志(docs/adr/0044)。`depth` 是封面的远近图,向服务端要,只有走进封面用。
 //! 取字节那一步不在这里,归 `api`。
 //!
 //! 整组只在原生 target 上编:解码要 image,而 web 的封面等播放链路通了一起做。
 
 pub mod artwork;
 pub mod cover;
+pub mod depth;
 pub mod figure;
 pub mod halftone;
 mod palette;

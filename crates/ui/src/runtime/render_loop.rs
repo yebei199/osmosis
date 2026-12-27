@@ -16,10 +16,12 @@ use crate::runtime::pace::{Demand, Pace};
 use crate::*;
 
 mod canvas;
+mod depth;
 mod scene;
 
 use canvas::Canvas;
-use scene::{Scene, Shared};
+use depth::DepthDesk;
+use scene::{Scene, Taken};
 
 /// 海报照着画的那份输入。
 #[derive(Clone, Copy, PartialEq)]
@@ -77,7 +79,10 @@ pub(crate) struct FrameLoop {
     pace: Rc<Pace>,
     poster: Canvas<Sheet>,
     flow: Canvas<slint::PhysicalSize>,
+    /// 流动背景停画期间到的封面消息,只留最后一条,等它再画时补上。
+    flow_owed: CoverUpdate,
     scene: Scene,
+    depth: DepthDesk,
     lyric: super::lyric_push::LyricPush,
     feeds: music::Feeds,
     size: Option<slint::PhysicalSize>,
@@ -94,7 +99,9 @@ impl FrameLoop {
             pace,
             poster: Canvas::default(),
             flow: Canvas::default(),
+            flow_owed: CoverUpdate::default(),
             scene: Scene::default(),
+            depth: DepthDesk::default(),
             lyric: Default::default(),
             feeds,
             size: None,
@@ -172,9 +179,9 @@ impl FrameLoop {
         demand
     }
 
-    /// 播放页的两块:3D 场景(当前效果:化字或封面实物),与它底下的流动背景。
+    /// 播放页的两块:3D 场景(当前选的那个效果),与它底下的流动背景。
     ///
-    /// 只在播放页开着时走。两块各自说自己这一帧要不要画。
+    /// 只在播放页开着时走。两块各自说自己这一帧要不要画;自己铺满底的效果下面没有流动背景。
     fn play_page_frame(
         &mut self,
         ui: &MainWindow,
@@ -191,16 +198,25 @@ impl FrameLoop {
         }
         let vz = ui.global::<Viz>();
         let size = ui.window().size();
+        self.depth.follow(ui, &self.feeds.cover);
         let news = self.feeds.cover.pending();
-        let flow = self
-            .flow
-            .due(&size, news, playing, &self.pace, now);
+        if news {
+            // 定格时换封面也得走完过渡,不管这个效果底下有没有流动背景
+            self.pace.settle(now);
+        }
+        let flow = self.flow_due(
+            vz.get_viz_effect(),
+            size,
+            news,
+            playing,
+            now,
+        );
         let scene = self.scene.due(
             ui,
             &self.feeds.lyrics,
             playing,
             self.pace.live(now),
-            news,
+            news || self.depth.pending(),
         );
         let mut demand = Demand {
             busy: false,
@@ -211,16 +227,25 @@ impl FrameLoop {
         }
 
         // 频谱与封面一帧只取一次,两块分着用:取频谱会让包络衰减一格,封面取走就没了。
-        // 有封面在等时两块必定都画,所以谁也不会漏掉换封面的消息。
+        // 有封面在等时场景必定画;流动背景停着没画的话先替它记下。
         let audio = viz::payload(&self.feeds.audio);
         let cover = self.feeds.cover.take();
+        if cover.is_news() && flow.is_none() {
+            self.flow_owed = cover.clone();
+        }
         if let Some(delta) = flow {
+            let owed = std::mem::take(&mut self.flow_owed);
             let painted =
                 self.painter.flow(&FlowControls {
                     delta,
                     playing,
                     audio,
-                    cover: cover.clone(),
+                    still: owed.is_news(),
+                    cover: if cover.is_news() {
+                        cover.clone()
+                    } else {
+                        owed
+                    },
                     width: size.width,
                     height: size.height,
                 });
@@ -234,11 +259,37 @@ impl FrameLoop {
                 self.painter.as_mut(),
                 &self.feeds.lyrics,
                 cue,
-                Shared { audio, cover },
+                Taken {
+                    audio,
+                    cover,
+                    depth: self.depth.take(),
+                },
                 now,
             );
         }
         demand
+    }
+
+    /// 流动背景这一帧画不画,画的话离上一次几秒。效果自己铺满底时它停着,连表一起停。
+    fn flow_due(
+        &mut self,
+        effect: i32,
+        size: slint::PhysicalSize,
+        news: bool,
+        playing: bool,
+        now: Instant,
+    ) -> Option<f32> {
+        if viz::effect::paints_its_ground(effect) {
+            self.flow.rest();
+            return None;
+        }
+        self.flow.due(
+            &size,
+            news || self.flow_owed.is_news(),
+            playing,
+            &self.pace,
+            now,
+        )
     }
 }
 

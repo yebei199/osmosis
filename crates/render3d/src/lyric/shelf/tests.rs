@@ -21,12 +21,7 @@ fn song() -> [Verse; 3] {
 }
 
 fn at(position_ms: i64, still: bool) -> Cue {
-    let frame = WordsFrame {
-        position_ms,
-        still,
-        ..Default::default()
-    };
-    Cue::read(&song(), &frame)
+    Cue::read(&song(), position_ms, still)
 }
 
 /// 换句之前,下一句已经备好:起飞那一帧台上不缺谁。

@@ -1,6 +1,6 @@
 //! 不进 bevy 场景的画面:在共享的 wgpu device 上用自己的着色器画到一张纹理上,交给 Slint
-//! 当图用。海报的底([`crate::Press`])、播放页的流动背景([`crate::Flow`])与化字
-//! ([`crate::Words`])走这条路。
+//! 当图用。海报的底([`crate::Press`])、播放页的流动背景([`crate::Flow`])与播放页几个
+//! 不进 bevy 的效果走这条路。
 
 use bevy::render::render_resource::ShaderType;
 use bevy::render::render_resource::encase::UniformBuffer;
@@ -13,6 +13,10 @@ use crate::mips::with_mips;
 /// Slint 收的格式,与 bevy 离屏目标同一种(见 `scene::make_target`)。
 pub(crate) const FORMAT: wgpu::TextureFormat =
     wgpu::TextureFormat::Rgba8Unorm;
+
+/// 要分前后的那几趟用的深度格式。
+const DEPTH: wgpu::TextureFormat =
+    wgpu::TextureFormat::Depth24Plus;
 
 /// 与 Slint、bevy 共用的那套 device 与 queue。
 #[derive(Clone)]
@@ -44,6 +48,30 @@ impl Gpu {
         self.device.create_texture(&flat(
             label, size, format, usage,
         ))
+    }
+
+    /// 一张画得上去、也读得到的中间纹理。
+    pub(crate) fn sheet(
+        &self,
+        label: &str,
+        size: (u32, u32),
+        format: wgpu::TextureFormat,
+    ) -> wgpu::TextureView {
+        view_of(&self.texture(
+            label,
+            size,
+            format,
+            wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING,
+        ))
+    }
+
+    /// 一趟里分前后用的深度,与画布一样大。
+    pub(crate) fn depth(
+        &self,
+        size: (u32, u32),
+    ) -> wgpu::TextureView {
+        self.sheet("depth", size, DEPTH)
     }
 
     /// 传一张图上去,交回它的视图。`bytes` 逐行紧排,每像素字节数由格式定。
@@ -180,6 +208,21 @@ impl Canvas {
     }
 }
 
+/// 近的盖住远的。`write`:自己也挡得住后来的。
+pub(crate) fn nearest(
+    write: bool,
+) -> wgpu::DepthStencilState {
+    wgpu::DepthStencilState {
+        format: DEPTH,
+        depth_write_enabled: Some(write),
+        depth_compare: Some(
+            wgpu::CompareFunction::LessEqual,
+        ),
+        stencil: Default::default(),
+        bias: Default::default(),
+    }
+}
+
 /// 一条管线怎么画:形状从哪个顶点入口来,哪个片元入口上色。
 pub(crate) struct Style<'a> {
     pub vertex: &'a str,
@@ -306,7 +349,8 @@ fn fresh_depth(
     }
 }
 
-/// 一份着色器与它那几趟共用的绑定:一块 uniform、两张贴图、一个采样器,顶点与片元都读得到。
+/// 一份着色器与它那几趟共用的绑定:一块 uniform、两张贴图、一个采样器,要的话后面再接几张贴图,
+/// 顶点与片元都读得到。
 pub(crate) struct Program {
     gpu: Gpu,
     module: wgpu::ShaderModule,
@@ -321,6 +365,15 @@ pub(crate) fn source_of(body: &str) -> String {
 
 impl Program {
     pub(crate) fn new(gpu: &Gpu, body: &str) -> Self {
+        Self::with_more(gpu, body, 0)
+    }
+
+    /// 共用的两张之外还要 `more` 张贴图,着色器里从 4 号绑定起。
+    pub(crate) fn with_more(
+        gpu: &Gpu,
+        body: &str,
+        more: usize,
+    ) -> Self {
         let device = &gpu.device;
         let module = device.create_shader_module(
             wgpu::ShaderModuleDescriptor {
@@ -349,18 +402,21 @@ impl Program {
                 wgpu::SamplerBindingType::Filtering,
             ),
         ];
-        let entries: Vec<_> = (0..)
-            .zip(entries)
-            .map(|(binding, ty)| {
-                wgpu::BindGroupLayoutEntry {
+        let entries: Vec<_> =
+            (0..)
+                .zip(entries.into_iter().chain(
+                    std::iter::repeat_n(picture, more),
+                ))
+                .map(|(binding, ty)| {
+                    wgpu::BindGroupLayoutEntry {
                     binding,
                     visibility:
                         wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty,
                     count: None,
                 }
-            })
-            .collect();
+                })
+                .collect();
         Self {
             gpu: gpu.clone(),
             module,
@@ -470,6 +526,20 @@ impl Program {
         first: &wgpu::TextureView,
         second: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
+        self.bind_more(uniforms, first, second, &[])
+    }
+
+    /// 同 [`Self::bind`],`more` 与 [`Self::with_more`] 说的一样多。
+    pub(crate) fn bind_more(
+        &self,
+        uniforms: &wgpu::Buffer,
+        first: &wgpu::TextureView,
+        second: &wgpu::TextureView,
+        more: &[&wgpu::TextureView],
+    ) -> wgpu::BindGroup {
+        let more = more.iter().map(|picture| {
+            wgpu::BindingResource::TextureView(picture)
+        });
         let resources = [
             uniforms.as_entire_binding(),
             wgpu::BindingResource::TextureView(first),
@@ -477,7 +547,7 @@ impl Program {
             wgpu::BindingResource::Sampler(&self.sampler),
         ];
         let entries: Vec<_> = (0..)
-            .zip(resources)
+            .zip(resources.into_iter().chain(more))
             .map(|(binding, resource)| {
                 wgpu::BindGroupEntry { binding, resource }
             })

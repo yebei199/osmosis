@@ -239,10 +239,10 @@ fn every_strip_combination_reserves_space_in_both_layouts()
     }
 }
 
-/// 播放页的歌名摆在哪看这首有没有歌词:没有就居中,有就靠左上(默认效果是化字)。
+/// 播放页最靠上的内容看这首有没有歌词:没有就看居中的歌名,有就看顶上那排(默认效果是化字,歌名只在条上)。
 const PLAY_TITLES: [(bool, &str); 2] = [
     (false, "PlayPage::solo-title"),
-    (true, "PlayPage::single-title"),
+    (true, "PlayPage::effect-entry"),
 ];
 
 /// 摆上或撤下歌词，等换版式的过渡走完。

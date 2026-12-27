@@ -3,7 +3,7 @@
 
 use bevy::math::Rect;
 
-use super::type_setting::Setting;
+use crate::lyric::type_setting::Setting;
 
 /// 封面每边多少颗粒子。
 pub(crate) const GRID: u32 = 320;

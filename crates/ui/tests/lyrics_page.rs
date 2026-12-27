@@ -110,11 +110,9 @@ pub(crate) fn elapse(ui: &MainWindow, ms: u64) {
         line.computed_opacity();
     }
     // 几份歌名同一时刻只露一份,看是哪种分法。
-    for id in [
-        "PlayPage::play-title",
-        "PlayPage::solo-title",
-        "PlayPage::single-title",
-    ] {
+    for id in
+        ["PlayPage::play-title", "PlayPage::solo-title"]
+    {
         for title in handles(ui, id) {
             title.absolute_position();
         }

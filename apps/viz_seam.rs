@@ -6,14 +6,18 @@
 /// 播放页的效果编号,与 `.slint` 的 `viz-effect` 对齐。别的编号都画封面实物。
 const WORDS: i32 = 0;
 const TERRAIN: i32 = 2;
+const DIORAMA: i32 = 3;
 
 /// 有显卡的端画得出的三块画面,共用 [`render3d::Scene`] 建的那套 device。
-/// 播放页那块按效果由 `words`(化字)、`terrain`(声音地形)
-/// 或 `scene`(封面实物)画。
+/// 播放页那块按效果由 `words`(化字)、`terrain`(声音地形)、
+/// `diorama`(走进封面)或 `scene`(封面实物)画。
 pub struct Stage {
     scene: render3d::Scene,
     words: render3d::Words,
     terrain: render3d::Terrain,
+    diorama: render3d::Diorama,
+    /// 走进封面的布景没备好时由化字顶上。
+    handover: render3d::Handover,
     press: render3d::Press,
     flow: render3d::Flow,
 }
@@ -29,6 +33,11 @@ impl Stage {
                 ui::LYRIC_FONTS,
             ),
             terrain: render3d::Terrain::new(gpu.clone()),
+            diorama: render3d::Diorama::new(
+                gpu.clone(),
+                ui::LYRIC_FONTS,
+            ),
+            handover: render3d::Handover::default(),
             press: render3d::Press::new(gpu.clone()),
             flow: render3d::Flow::new(gpu),
             scene,
@@ -42,32 +51,51 @@ impl Stage {
         width: u32,
         height: u32,
     ) -> ui::Painted {
-        let ui::VizWordStage {
-            line_y,
-            size,
-            gloss_size,
-            width: widest,
-            presence,
-        } = controls.words;
-        painted(self.words.paint(&render3d::WordsFrame {
-            time: controls.time,
-            position_ms: controls.position_ms,
-            still: controls.still,
-            audio: &controls.audio,
-            cover: cover(&controls.cover),
-            pointer: pointer(controls.pointer),
-            lyrics,
-            placement: placement(controls.placement),
-            words: render3d::WordStage {
-                line_y,
-                size,
-                gloss_size,
-                width: widest,
-                presence,
-            },
-            width,
-            height,
-        }))
+        painted(self.words.paint(&words_frame(
+            controls, lyrics, width, height,
+        )))
+    }
+
+    /// 布景没备好时由化字顶上,备好了等台上没有字再换过来。
+    fn diorama(
+        &mut self,
+        controls: &ui::VizControls,
+        lyrics: render3d::LyricUpdate<'_>,
+        width: u32,
+        height: u32,
+    ) -> ui::Painted {
+        let kept = cover(&controls.cover);
+        let depth = depth(&controls.depth);
+        let opens = self.handover.opens(
+            self.diorama.ready(),
+            self.words.resting(),
+        );
+        if opens {
+            let shown = self.diorama.paint(
+                &render3d::DioramaFrame {
+                    words: words_frame(
+                        controls, lyrics, width, height,
+                    ),
+                    depth,
+                },
+            );
+            if self.diorama.ready() {
+                self.words.keep(kept, lyrics);
+                return painted(shown);
+            }
+            // 旧布景收完了,新的还没备好:化字从散着的样子接过去。
+            self.handover.opens(false, true);
+            self.words.gather();
+        } else {
+            self.diorama.keep(kept, depth, lyrics);
+        }
+        let mut shown =
+            self.words(controls, lyrics, width, height);
+        // 没在放歌时也要等到布景备好、换过去的那一帧。
+        shown.settling |= self.diorama.preparing()
+            || (self.diorama.ready()
+                && self.words.resting());
+        shown
     }
 
     fn terrain(
@@ -111,6 +139,69 @@ impl Stage {
             settling: false,
         }
     }
+
+    /// 没在显示的几个也收着,切过去不等图。走进封面那一档里化字怎么收由 [`Self::diorama`] 定。
+    fn keep_others(
+        &mut self,
+        controls: &ui::VizControls,
+        lyrics: render3d::LyricUpdate<'_>,
+    ) {
+        let kept = cover(&controls.cover);
+        let effect = controls.effect;
+        if !matches!(effect, WORDS | DIORAMA) {
+            self.words.keep(kept, lyrics);
+        }
+        if effect != TERRAIN {
+            self.terrain.keep(kept);
+        }
+        if effect != DIORAMA {
+            let depth = depth(&controls.depth);
+            self.diorama.keep(kept, depth, lyrics);
+            self.handover = Default::default();
+        }
+        if matches!(effect, WORDS | TERRAIN | DIORAMA) {
+            self.scene.keep(kept);
+        }
+    }
+}
+
+/// 化字与走进封面都要的那一份。
+fn words_frame<'a>(
+    controls: &'a ui::VizControls,
+    lyrics: render3d::LyricUpdate<'a>,
+    width: u32,
+    height: u32,
+) -> render3d::WordsFrame<'a> {
+    let ui::VizWordStage {
+        line_y,
+        size,
+        gloss_size,
+        width: widest,
+        presence,
+        top,
+        bottom,
+    } = controls.words;
+    render3d::WordsFrame {
+        time: controls.time,
+        position_ms: controls.position_ms,
+        still: controls.still,
+        audio: &controls.audio,
+        cover: cover(&controls.cover),
+        pointer: pointer(controls.pointer),
+        lyrics,
+        placement: placement(controls.placement),
+        words: render3d::WordStage {
+            line_y,
+            size,
+            gloss_size,
+            width: widest,
+            presence,
+            top,
+            bottom,
+        },
+        width,
+        height,
+    }
 }
 
 impl ui::Painter for Stage {
@@ -125,17 +216,7 @@ impl ui::Painter for Stage {
             render3d::LyricUpdate::Unchanged,
             render3d::LyricUpdate::Show,
         );
-        // 没在显示的几个也收着,切过去不等图。
-        let kept = cover(&controls.cover);
-        if controls.effect != WORDS {
-            self.words.keep(kept, lyrics);
-        }
-        if controls.effect != TERRAIN {
-            self.terrain.keep(kept);
-        }
-        if matches!(controls.effect, WORDS | TERRAIN) {
-            self.scene.keep(kept);
-        }
+        self.keep_others(controls, lyrics);
         Some(match controls.effect {
             WORDS => {
                 self.words(controls, lyrics, width, height)
@@ -143,6 +224,8 @@ impl ui::Painter for Stage {
             TERRAIN => {
                 self.terrain(controls, width, height)
             }
+            DIORAMA => self
+                .diorama(controls, lyrics, width, height),
             _ => self.sleeve(controls, width, height),
         })
     }
@@ -198,6 +281,7 @@ impl ui::Painter for Stage {
             playing: controls.playing,
             audio: heard(controls.audio.as_ref()),
             cover: cover(&controls.cover),
+            still: controls.still,
             width: controls.width,
             height: controls.height,
         }))
@@ -262,6 +346,23 @@ fn cover(
                 cover.width,
                 cover.height,
                 cover.rgba.as_slice(),
+            )
+        }
+    }
+}
+
+fn depth(
+    update: &ui::DepthUpdate,
+) -> render3d::DepthUpdate<'_> {
+    match update {
+        ui::DepthUpdate::Unchanged => {
+            render3d::DepthUpdate::Unchanged
+        }
+        ui::DepthUpdate::Show(map) => {
+            render3d::DepthUpdate::Show(
+                map.width,
+                map.height,
+                map.near.as_slice(),
             )
         }
     }

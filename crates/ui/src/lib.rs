@@ -15,10 +15,11 @@ pub use app_core::LoopMode;
 
 mod viz;
 pub use viz::{
-    CoverUpdate, FlowControls, LYRIC_FONTS, Painted,
-    Painter, PressColors, PressControls, PressLayout,
-    VIZ_AUDIO_BYTES, VizControls, VizCover, VizLyrics,
-    VizPlacement, VizPointer, VizVerse, VizWordStage,
+    CoverUpdate, DepthMap, DepthUpdate, FlowControls,
+    LYRIC_FONTS, Painted, Painter, PressColors,
+    PressControls, PressLayout, VIZ_AUDIO_BYTES,
+    VizControls, VizCover, VizLyrics, VizPlacement,
+    VizPointer, VizVerse, VizWordStage,
 };
 
 // 封面的解码与两套缓存。只在原生 target 上编,理由见模块开头。

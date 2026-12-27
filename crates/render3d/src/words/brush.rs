@@ -10,13 +10,10 @@ use super::lines::Act;
 use super::look::Uniforms;
 use crate::canvas::{
     Canvas, Draw, FORMAT, Gpu, Pass, Program, Style,
-    view_of,
+    nearest,
 };
 
-const DEPTH: wgpu::TextureFormat =
-    wgpu::TextureFormat::Depth24Plus;
-
-/// 没有封面时粒子的颜色:中性的灰。
+/// 没有封面时粒子的颜色:中性的灰。`diorama.wgsl` 的 `BARE` 是同一个颜色。
 const BARE_PIXEL: [u8; 4] = [104, 106, 112, 255];
 
 /// 光晕那两张纹理的边长是画布的几分之一。
@@ -36,22 +33,17 @@ struct Field {
 
 impl Field {
     fn new(gpu: &Gpu, size: (u32, u32)) -> Self {
-        let sheet = |label, size, format| {
-            view_of(&gpu.texture(
-                label,
-                size,
-                format,
-                wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
-            ))
-        };
         let small = small(size);
         Self {
             size,
-            grains: sheet("words grains", size, FORMAT),
-            depth: sheet("words depth", size, DEPTH),
-            across: sheet("words across", small, FORMAT),
-            glow: sheet("words glow", small, FORMAT),
+            grains: gpu.sheet("words grains", size, FORMAT),
+            depth: gpu.depth(size),
+            across: gpu.sheet(
+                "words across",
+                small,
+                FORMAT,
+            ),
+            glow: gpu.sheet("words glow", small, FORMAT),
         }
     }
 }
@@ -64,6 +56,7 @@ fn small((width, height): (u32, u32)) -> (u32, u32) {
 pub(crate) struct Brush {
     gpu: Gpu,
     program: Program,
+    backdrop: wgpu::RenderPipeline,
     grain: wgpu::RenderPipeline,
     blur: wgpu::RenderPipeline,
     join: wgpu::RenderPipeline,
@@ -94,6 +87,10 @@ impl Brush {
             gpu.upload(label, (1, 1), format, bytes)
         };
         Self {
+            backdrop: program.pipeline(&Style {
+                depth: Some(underneath()),
+                ..Style::sheet("backdrop", FORMAT)
+            }),
             grain: grain_pipeline(&program),
             blur: sheet("blur"),
             join: sheet("join"),
@@ -219,13 +216,19 @@ impl Brush {
             Pass {
                 target: grains,
                 depth: Some(&field.depth),
-                draws: vec![Draw {
-                    pipeline: &self.grain,
-                    bind: &grain_bind,
-                    buffers: &goals,
-                    vertices: 4,
-                    instances: GRID * GRID,
-                }],
+                draws: vec![
+                    Draw::sheet(
+                        &self.backdrop,
+                        &grain_bind,
+                    ),
+                    Draw {
+                        pipeline: &self.grain,
+                        bind: &grain_bind,
+                        buffers: &goals,
+                        vertices: 4,
+                        instances: GRID * GRID,
+                    },
+                ],
             },
             Pass::sheet(
                 &self.blur,
@@ -255,6 +258,14 @@ impl Brush {
 const OVER: wgpu::BlendState =
     wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
 
+/// 垫在粒子底下:与粒子同一趟,所以也得声明深度,但不看也不写。
+fn underneath() -> wgpu::DepthStencilState {
+    wgpu::DepthStencilState {
+        depth_compare: Some(wgpu::CompareFunction::Always),
+        ..nearest(false)
+    }
+}
+
 /// 粒子:每颗四个顶点,上一句、这一句的落点各占一份实例数据。写深度,近的盖住远的。
 fn grain_pipeline(
     program: &Program,
@@ -280,14 +291,6 @@ fn grain_pipeline(
         blend: Some(OVER),
         topology: wgpu::PrimitiveTopology::TriangleStrip,
         buffers: &buffers,
-        depth: Some(wgpu::DepthStencilState {
-            format: DEPTH,
-            depth_write_enabled: Some(true),
-            depth_compare: Some(
-                wgpu::CompareFunction::LessEqual,
-            ),
-            stencil: Default::default(),
-            bias: Default::default(),
-        }),
+        depth: Some(nearest(true)),
     })
 }

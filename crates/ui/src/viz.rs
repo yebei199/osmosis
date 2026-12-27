@@ -3,7 +3,7 @@
 //! 镜像分离:apps/* 在 seam 处把它平凡拷给 render3d,ui 与 render3d 互不依赖。画哪三块、
 //! 由谁画见 [`painter`],这里是播放页场景那一块的控制量与三块共用的封面、音频。
 //!
-//! 用户选的是哪个效果(化字 / 封面实物)、怎么记住,在 [`effect`] 里。
+//! 用户选的是哪个效果、怎么记住,在 [`effect`] 里。
 
 /// 音频载荷字节数:512 频谱 + 512 波形(`audio::spectrum` 的布局,
 /// 与 render3d 的 `AUDIO_BYTES` 手工对齐 —— 三个 crate 互不依赖)。
@@ -22,9 +22,11 @@ pub struct VizControls {
     /// 这一帧封面该怎么办。平帧恒为 [`CoverUpdate::Unchanged`] ——
     /// 一张封面是兆级的字节,每帧搬一次纯属白耗。
     pub cover: CoverUpdate,
+    /// 封面的远近图。只有走进封面用得上。
+    pub depth: DepthUpdate,
     /// 视觉区里的指针,驱动拖动(封面偏转、松手回弹)。
     pub pointer: VizPointer,
-    /// 当前效果的编号,见 `.slint` 的 `viz-effect`(0 化字、1 封面实物)。越界由消费方兜底。
+    /// 当前效果的编号,见 `.slint` 的 `viz-effect`。越界由消费方兜底。
     pub effect: i32,
     /// 整首歌词,换了一份才给。
     pub lyrics: VizLyrics,
@@ -64,6 +66,9 @@ pub struct VizWordStage {
     pub width: f32,
     /// 字此刻有多显。展开整栏歌词时收到 0,粒子随之回到封面上。
     pub presence: f32,
+    /// 字能站的上下界,以窗口高计。只有自己挑地方的走进封面看它。
+    pub top: f32,
+    pub bottom: f32,
 }
 
 /// 播放页画歌词用的字体:内嵌的 700 那一份,与界面同一个字族。安卓那份只有拉丁,中日韩走系统字体。
@@ -100,6 +105,29 @@ pub enum CoverUpdate {
     /// `Arc` 是因为这张图有三个去处:播放页的 3D 场景、它底下的流动背景,以及系统媒体
     /// 控件(安卓要拿它转 `Bitmap`)。兆级的字节拷几份没有意义 —— 都只读。
     Show(std::sync::Arc<VizCover>),
+}
+
+impl CoverUpdate {
+    /// 有消息:换歌了,或新封面到了。
+    pub(crate) fn is_news(&self) -> bool {
+        !matches!(self, Self::Unchanged)
+    }
+}
+
+/// 封面的远近图这一帧的去向。它总是属于最近一次 [`CoverUpdate::Show`] 的那张封面,
+/// 换封面即作废。
+#[derive(Clone, Default)]
+pub enum DepthUpdate {
+    #[default]
+    Unchanged,
+    Show(std::sync::Arc<DepthMap>),
+}
+
+/// 封面上每一处有多近:单通道,逐行紧排,255 最近。
+pub struct DepthMap {
+    pub width: u32,
+    pub height: u32,
+    pub near: Vec<u8>,
 }
 
 /// 视觉区指针的一帧状态,位置归一到 0..1(左上原点)。

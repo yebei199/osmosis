@@ -13,32 +13,39 @@ use super::{palette, tone};
 pub use crate::viz::CoverPixels;
 use crate::{MainWindow, Theme, ToneSet, Viz};
 
-/// 播放页场景用的封面纹理边长上限。海报封面也用这一档。
-///
-/// 化字把封面铺成 320×320 颗粒子,再高的纹理也采不到;原图动辄上千像素,原样传上去
-/// 只是白搬内存。
-pub const COVER_TEXTURE_SIZE: u32 = 512;
+/// 播放页场景用的封面纹理边长上限。走进封面把它铺满整窗还要推近,再小就糊了;
+/// 一张带 mip 约 5.6MB。
+pub const COVER_TEXTURE_SIZE: u32 = 1024;
 
-/// 场景用的那张:长边收进 [`COVER_TEXTURE_SIZE`],本来就小的原样留着。
-fn cover_pixels(
+/// 海报封面的边长上限。取颜色也用这一档,正在放的与海报上的才取出同一套。
+const POSTER_SIZE: u32 = 512;
+
+/// 缩到长边正好 `side`。本来就不比它大的是 `None`:放大只会糊,一个像素也多不出来。
+fn fitted(
+    decoded: &image::DynamicImage,
+    side: u32,
+) -> Option<image::RgbaImage> {
+    let (w, h) = (decoded.width(), decoded.height());
+    let long_side = w.max(h);
+    if long_side <= side {
+        return None;
+    }
+    let scale = f64::from(side) / f64::from(long_side);
+    let target = |length: u32| {
+        (f64::from(length) * scale).round().max(1.0) as u32
+    };
+    // `thumbnail` 是盒式降采样,比 Lanczos 快一个量级,重采样质量在这里看不出来。
+    Some(decoded.thumbnail(target(w), target(h)).to_rgba8())
+}
+
+/// 长边收进 `side` 的那张,本来就小的原样留着。
+fn shrunk_to(
+    side: u32,
     decoded: &image::DynamicImage,
     full: &image::RgbaImage,
 ) -> CoverPixels {
-    let (w, h) = full.dimensions();
-    let long_side = w.max(h);
-    let shrunk = if long_side > COVER_TEXTURE_SIZE {
-        // `thumbnail` 是盒式降采样,比 Lanczos 快一个量级,
-        // 重采样质量在这里看不出来。
-        let scale = f64::from(COVER_TEXTURE_SIZE)
-            / f64::from(long_side);
-        let target = |side: u32| {
-            (f64::from(side) * scale).round().max(1.0)
-                as u32
-        };
-        decoded.thumbnail(target(w), target(h)).to_rgba8()
-    } else {
-        full.clone()
-    };
+    let shrunk = fitted(decoded, side)
+        .unwrap_or_else(|| full.clone());
     let (pw, ph) = shrunk.dimensions();
     CoverPixels {
         width: pw,
@@ -91,7 +98,7 @@ pub fn clear_playing(ui: &MainWindow) {
         .set_playing_tones(ToneSet::default());
 }
 
-/// 海报上那张封面:长边至多 [`COVER_TEXTURE_SIZE`],连同它的颜色与印成网点的浓度。
+/// 海报上那张封面:长边至多 [`POSTER_SIZE`],连同它的颜色与印成网点的浓度。
 pub struct PosterCover {
     pub pixels: SharedPixelBuffer<Rgba8Pixel>,
     pub tones: Option<ToneSet>,
@@ -112,8 +119,11 @@ pub async fn decode_poster_off_thread(
 
 fn decode_poster(bytes: &[u8]) -> Option<PosterCover> {
     let decoded = image::load_from_memory(bytes).ok()?;
-    let pixels =
-        cover_pixels(&decoded, &decoded.to_rgba8());
+    let pixels = shrunk_to(
+        POSTER_SIZE,
+        &decoded,
+        &decoded.to_rgba8(),
+    );
     Some(PosterCover {
         tones: tones_of(&pixels),
         halftone: Halftone::of(
@@ -230,7 +240,7 @@ fn decode_detached(bytes: &[u8]) -> Option<DecodedCover> {
     let decoded = image::load_from_memory(bytes).ok()?;
     let full = decoded.to_rgba8();
     let (w, h) = full.dimensions();
-    let pixels = cover_pixels(&decoded, &full);
+    let sampled = shrunk_to(POSTER_SIZE, &decoded, &full);
     Some(DecodedCover {
         full: SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
             full.as_raw(),
@@ -238,8 +248,12 @@ fn decode_detached(bytes: &[u8]) -> Option<DecodedCover> {
             h,
         ),
         blurred: blurred_of(&decoded),
-        tones: tones_of(&pixels),
-        pixels,
+        tones: tones_of(&sampled),
+        pixels: shrunk_to(
+            COVER_TEXTURE_SIZE,
+            &decoded,
+            &full,
+        ),
     })
 }
 
@@ -267,22 +281,10 @@ pub fn decode_thumbnail(
     side: u32,
 ) -> Option<Thumbnail> {
     let decoded = image::load_from_memory(bytes).ok()?;
-    let (w, h) = (decoded.width(), decoded.height());
-
-    let long_side = w.max(h);
-    let small = if long_side > side {
-        // 与场景那一路同一个理由用 `thumbnail`:盒式降采样,快一个量级,
-        // 而这么小的图上看不出重采样质量的差别。
-        let scale = f64::from(side) / f64::from(long_side);
-        let target = |length: u32| {
-            (f64::from(length) * scale).round().max(1.0)
-                as u32
-        };
-        decoded.thumbnail(target(w), target(h)).to_rgba8()
-    } else {
-        // 比预算还小的原样留着 —— 放大只会糊,一个像素也多不出来。
-        decoded.to_rgba8()
-    };
+    let shrunk = fitted(&decoded, side);
+    let resized = shrunk.is_some();
+    let small =
+        shrunk.unwrap_or_else(|| decoded.to_rgba8());
 
     let (tw, th) = small.dimensions();
     Some(Thumbnail {
@@ -291,7 +293,7 @@ pub fn decode_thumbnail(
             tw,
             th,
         ),
-        shrunk: long_side > side,
+        shrunk: resized,
     })
 }
 
@@ -381,9 +383,11 @@ mod tests {
         let pixels = decode_detached(&png(1200, 800))
             .map(|d| d.pixels)
             .expect("合法 PNG 应能解码");
-        assert_eq!(pixels.width, COVER_TEXTURE_SIZE);
-        // 1200:800 = 3:2,512 宽对应 341 高(四舍五入)。
-        assert_eq!(pixels.height, 341);
+        // 1200:800 = 3:2,1024 宽对应 683 高(四舍五入)。
+        assert_eq!(
+            (pixels.width, pixels.height),
+            (1024, 683)
+        );
         assert_eq!(
             pixels.rgba.len() as u32,
             pixels.width * pixels.height * 4,

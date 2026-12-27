@@ -84,6 +84,8 @@ pub struct FlowControls {
     /// 同 [`PressControls::audio`]。
     pub audio: Option<[u8; VIZ_AUDIO_BYTES]>,
     pub cover: CoverUpdate,
+    /// 这张封面是停画期间到的:直接到位,不从更早那张渐变过来。
+    pub still: bool,
     /// 窗口的物理像素尺寸。
     pub width: u32,
     pub height: u32,

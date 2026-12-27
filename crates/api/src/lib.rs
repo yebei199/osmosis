@@ -30,6 +30,10 @@ mod catalog;
 #[cfg(not(target_arch = "wasm32"))]
 mod download;
 
+// 封面的远近图。取法与 `download` 同一条,只有原生端有。
+#[cfg(not(target_arch = "wasm32"))]
+mod depth;
+
 mod error;
 mod feedback;
 mod group;
@@ -73,6 +77,9 @@ pub use catalog::{
 // 或一次 <a download>),与两个原生端共用不了同一个写入口。
 #[cfg(not(target_arch = "wasm32"))]
 pub use download::download;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use depth::{cover_depth, depth_is_busy};
 
 // 重 CPU 活的后台入口。wasm 没有线程,web 冻结中(#105),先只给原生。
 #[cfg(not(target_arch = "wasm32"))]

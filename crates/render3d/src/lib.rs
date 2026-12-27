@@ -10,7 +10,8 @@
 //! - bevy 与 Slint 共享同一 wgpu 大版本(现为 29),纹理类型才是同一个,才能被 Slint 采样。
 //!
 //! 播放页每帧产出**一张**图,画在透明底上,UI 侧把它铺满整窗、叠在流动背景之上。
-//! 画的是哪个效果由入口选:封面实物在 bevy 场景里,见 [`Scene`];化字 [`Words`] 不进 bevy,
+//! 画的是哪个效果由入口选:封面实物在 bevy 场景里,见 [`Scene`];化字 [`Words`]、声音地形
+//! [`Terrain`]、走进封面 [`Diorama`] 不进 bevy,
 //! 显示它的时候 bevy 一帧不跑。没在显示的那个也收着封面(`keep`),切过去不等图。
 //!
 //! 不进 bevy 的画面还有海报的底 [`Press`] 与播放页的流动背景 [`Flow`],
@@ -33,7 +34,9 @@ mod seam;
 
 mod canvas;
 mod curve;
+mod diorama;
 mod flow;
+mod lyric;
 mod mips;
 mod motion;
 mod press;
@@ -43,14 +46,16 @@ mod turnover;
 mod words;
 
 pub use canvas::{Gpu, Painted};
+pub use diorama::{Diorama, Handover};
 pub use flow::{Flow, FlowFrame};
 pub use press::{
     Press, PressColors, PressFrame, PressLayout,
 };
 pub use scene::Scene;
 pub use seam::{
-    CoverUpdate, LyricUpdate, Placement, Pointer,
-    SharedTexture, Verse, VizFrame, WordStage, WordsFrame,
+    CoverUpdate, DepthUpdate, DioramaFrame, LyricUpdate,
+    Placement, Pointer, SharedTexture, Verse, VizFrame,
+    WordStage, WordsFrame,
 };
 pub use terrain::{Terrain, TerrainFrame};
 pub use words::Words;

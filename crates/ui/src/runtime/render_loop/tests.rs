@@ -8,6 +8,8 @@ use super::*;
 use crate::runtime::pace::{self, AMBIENT_IDLE};
 use crate::viz::CoverUpdate;
 
+/// 效果自己铺满底时流动背景怎么停、怎么接回来。
+mod grounds;
 /// 化字什么时候画、收到什么歌词。
 mod words;
 
@@ -84,9 +86,13 @@ struct Calls {
     shots: RefCell<Vec<Shot>>,
     /// 场景每一次画时封面摆在哪。
     placements: RefCell<Vec<VizPlacement>>,
+    /// 场景每一次画时收到的:封面动作的代号,与有没有远近图。
+    depths: RefCell<Vec<(u8, bool)>>,
     /// 场景与流动背景最近一次收到的封面动作,见 [`cover_code`]。
     scene_cover: Cell<u8>,
     flow_cover: Cell<u8>,
+    /// 流动背景最近一次换封面是不是直接到位。
+    flow_still: Cell<bool>,
     press: Board,
     flow: Board,
     /// 海报收到过的浓度,按到达次序。
@@ -107,6 +113,10 @@ impl Painter for Recorder {
         let calls = &self.0;
         calls.scene.set(calls.scene.get() + 1);
         calls.scene_cover.set(cover_code(&controls.cover));
+        calls.depths.borrow_mut().push((
+            cover_code(&controls.cover),
+            matches!(controls.depth, DepthUpdate::Show(_)),
+        ));
         calls
             .placements
             .borrow_mut()
@@ -149,6 +159,7 @@ impl Painter for Recorder {
     fn flow(&mut self, controls: &FlowControls) -> Painted {
         let calls = &self.0;
         calls.flow_cover.set(cover_code(&controls.cover));
+        calls.flow_still.set(controls.still);
         calls.flow.paint(controls.delta)
     }
 }
@@ -158,6 +169,7 @@ fn setup() -> (MainWindow, FrameLoop, Rc<Pace>, Rc<Calls>) {
     i_slint_backend_testing::init_no_event_loop();
     let ui = MainWindow::new().expect("建不出主窗口");
     ui.global::<Session>().set_logged_in(true);
+    viz::effect::tell_grounds(&ui);
     let pace = pace::bind(&ui);
     // bind 会读本机的设置文件;测试钉在默认值,不随开发机上存的值变。
     pace.set_stop(AmbientStop::default(), Instant::now());
@@ -204,6 +216,21 @@ fn open_play_page(ui: &MainWindow) {
     ui.global::<Shell>().set_play_page_open(true);
 }
 
+/// 同上,效果是封面实物:底下垫着流动背景。
+fn open_sleeve_page(ui: &MainWindow) {
+    open_play_page(ui);
+    ui.global::<Viz>().set_viz_effect(1);
+}
+
+/// 随便一张封面。
+fn some_cover() -> std::sync::Arc<VizCover> {
+    std::sync::Arc::new(VizCover {
+        width: 1,
+        height: 1,
+        rgba: vec![0; 4],
+    })
+}
+
 /// 定格之后任何输入立即恢复满帧。
 #[test]
 fn user_input_resumes_frames() {
@@ -224,7 +251,7 @@ fn user_input_resumes_frames() {
 #[test]
 fn the_scene_stops_after_the_idle_limit() {
     let (ui, mut frame_loop, _, calls) = setup();
-    open_play_page(&ui);
+    open_sleeve_page(&ui);
     ui.global::<Player>().set_is_playing(true);
 
     frame_loop.frame(&ui, Instant::now());
@@ -426,7 +453,7 @@ fn the_play_page_takes_over_from_the_poster() {
     let (ui, mut frame_loop, calls, start) =
         playing_poster();
 
-    open_play_page(&ui);
+    open_sleeve_page(&ui);
     assert!(
         frame_loop
             .frame(&ui, start + Duration::from_secs(5))
@@ -502,7 +529,7 @@ fn a_blank_canvas_keeps_frames_coming() {
     calls.press.blank.set(false);
     assert!(!frame_loop.frame(&ui, idle()));
 
-    open_play_page(&ui);
+    open_sleeve_page(&ui);
     calls.flow.blank.set(true);
     frame_loop.frame(&ui, idle());
     assert!(frame_loop.frame(&ui, idle()));
@@ -516,7 +543,7 @@ fn a_blank_canvas_keeps_frames_coming() {
 #[test]
 fn the_flow_finishes_its_cover_change_while_paused() {
     let (ui, mut frame_loop, _, calls) = setup();
-    open_play_page(&ui);
+    open_sleeve_page(&ui);
     frame_loop.frame(&ui, idle());
     assert!(!frame_loop.frame(&ui, idle()));
 
@@ -539,8 +566,7 @@ fn the_flow_finishes_its_cover_change_while_paused() {
 #[test]
 fn a_cover_arriving_while_frozen_reaches_both_canvases() {
     let (ui, mut frame_loop, pace, calls) = setup();
-    ui.global::<Player>().set_has_track(true);
-    ui.global::<Shell>().set_play_page_open(true);
+    open_sleeve_page(&ui);
     frame_loop.frame(&ui, Instant::now());
     let later = idle();
     frame_loop.frame(&ui, later);
@@ -548,14 +574,7 @@ fn a_cover_arriving_while_frozen_reaches_both_canvases() {
     let scenes = calls.scene.get();
 
     // 封面到了:它经 pace 放行一小段,循环在那一段里把封面交出去。
-    frame_loop.feeds.cover.replace(
-        &ui,
-        std::sync::Arc::new(VizCover {
-            width: 1,
-            height: 1,
-            rgba: vec![0; 4],
-        }),
-    );
+    frame_loop.feeds.cover.replace(&ui, some_cover());
     assert!(
         pace.live(Instant::now()),
         "封面到了没叫醒循环"
@@ -631,4 +650,62 @@ fn a_texture_that_is_not_ready_keeps_frames_coming() {
         !frame_loop.frame(&ui, idle()),
         "纹理到手之后该停下"
     );
+}
+
+/// 选中走进封面,`https://cdn/1.jpg` 那张封面刚有着落。
+fn enter_the_cover(
+    ui: &MainWindow,
+    frame_loop: &mut FrameLoop,
+) {
+    open_play_page(ui);
+    ui.global::<Viz>().set_viz_effect(3);
+    frame_loop.feeds.cover.came_from("https://cdn/1.jpg");
+}
+
+/// 眼下这张封面的远近图取到了。
+fn deliver_depth(ui: &MainWindow, frame_loop: &FrameLoop) {
+    let (turn, _) = frame_loop
+        .feeds
+        .cover
+        .origin()
+        .expect("刚摆上一张封面");
+    depth::tests::deliver(&frame_loop.depth, ui, turn);
+}
+
+/// 远近图到了:定格着也补画一帧交给场景,交一次就没了。封面先到,它才轮得上。
+#[test]
+fn a_depth_map_reaches_the_frozen_scene_once() {
+    let (ui, mut frame_loop, _, calls) = setup();
+    enter_the_cover(&ui, &mut frame_loop);
+    frame_loop.feeds.cover.replace(&ui, some_cover());
+    let later = idle();
+    frame_loop.frame(&ui, later);
+    // 换封面放行的那一小段过去之后。
+    let later = later + Duration::from_secs(5);
+    frame_loop.frame(&ui, later);
+    assert!(!frame_loop.frame(&ui, later));
+    calls.depths.borrow_mut().clear();
+
+    deliver_depth(&ui, &frame_loop);
+    assert!(frame_loop.frame(&ui, later));
+    frame_loop.frame(&ui, later);
+
+    let seen = calls.depths.borrow().clone();
+    assert_eq!(seen.first(), Some(&(0, true)));
+    assert!(seen[1..].iter().all(|(_, depth)| !depth));
+}
+
+/// 取到了还没交出去就换了歌:上一张的远近图不跟着新封面走。
+#[test]
+fn a_depth_map_never_outlives_its_cover() {
+    let (ui, mut frame_loop, _, calls) = setup();
+    enter_the_cover(&ui, &mut frame_loop);
+    frame_loop.frame(&ui, Instant::now());
+    deliver_depth(&ui, &frame_loop);
+
+    frame_loop.feeds.cover.clear(&ui);
+    frame_loop.frame(&ui, Instant::now());
+
+    let seen = calls.depths.borrow().clone();
+    assert_eq!(seen.last(), Some(&(1, false)));
 }

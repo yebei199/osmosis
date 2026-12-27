@@ -99,16 +99,12 @@ impl Uniforms {
     ) -> Self {
         let canvas = UVec2::from(size).as_vec2();
         let aspect = canvas.x / canvas.y;
-        let axis = placement.axis();
         let kicks = motion.kicks();
         let [a, b, c] = kicks;
         let covered = stains.iter().any(Option::is_some);
         Self {
             canvas,
-            centre: Vec2::new(
-                (axis.x * 2.0 - 1.0) * aspect,
-                1.0 - axis.y * 2.0,
-            ),
+            centre: placement.centre(aspect),
             turn: Vec2::from(motion.pulled()) * LEAN,
             // 长度以半个窗高为单位,直径以窗高为单位,数值正好相等。
             radius: drawable_side(placement.side),

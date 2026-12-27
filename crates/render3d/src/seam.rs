@@ -41,15 +41,34 @@ pub(crate) fn is_whole(
     height: u32,
     rgba: &[u8],
 ) -> bool {
-    let expected = width as usize * height as usize * 4;
-    let whole = expected > 0 && rgba.len() == expected;
+    fills((width, height), 4, rgba)
+}
+
+/// 同 [`is_whole`],一个像素 `pixel` 个字节。
+pub(crate) fn fills(
+    (width, height): (u32, u32),
+    pixel: usize,
+    bytes: &[u8],
+) -> bool {
+    let expected = width as usize * height as usize * pixel;
+    let whole = expected > 0 && bytes.len() == expected;
     if !whole {
         log::warn!(
-            "render3d: 封面像素不合法({width}x{height},{} 字节),这一次不换",
-            rgba.len()
+            "render3d: 图的像素不合法({width}x{height},{} 字节),这一次不换",
+            bytes.len()
         );
     }
     whole
+}
+
+/// 封面的远近图这一帧的去向。镜像 `ui::DepthUpdate`。
+/// 它总是属于最近一次 [`CoverUpdate::Show`] 的那张封面;换封面(Clear 或 Show)即作废。
+#[derive(Clone, Copy, Debug, Default)]
+pub enum DepthUpdate<'a> {
+    #[default]
+    Unchanged,
+    /// 宽、高、逐行紧排的单通道,255 最近。
+    Show(u32, u32, &'a [u8]),
 }
 
 /// 一句歌词。时刻是歌曲里的毫秒。
@@ -102,6 +121,15 @@ impl Placement {
             Vec2::splat(0.5)
         }
     }
+
+    /// 封面中心离窗口中心多远。单位是半个窗高,y 朝上。
+    pub(crate) fn centre(&self, aspect: f32) -> Vec2 {
+        let axis = self.axis();
+        Vec2::new(
+            (axis.x * 2.0 - 1.0) * aspect,
+            1.0 - axis.y * 2.0,
+        )
+    }
 }
 
 /// 封面边长夹在一段画得出的范围里:0 会让变换矩阵不可逆,非有限的数
@@ -124,6 +152,9 @@ pub struct WordStage {
     pub width: f32,
     /// 字此刻有多显:展开整栏时界面把它收到 0,粒子随之回到封面上。
     pub presence: f32,
+    /// 字能站的上下界。走进封面自己挑地方,只在这中间挑;化字不看。
+    pub top: f32,
+    pub bottom: f32,
 }
 
 /// 封面实物一帧要的全部输入,POD。镜像 `ui::VizControls` 加上视口尺寸。
@@ -167,4 +198,11 @@ pub struct WordsFrame<'a> {
     /// 画布的物理像素尺寸。
     pub width: u32,
     pub height: u32,
+}
+
+/// 走进封面一帧要的全部输入:化字要的那些,加上封面的远近图。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DioramaFrame<'a> {
+    pub words: WordsFrame<'a>,
+    pub depth: DepthUpdate<'a>,
 }

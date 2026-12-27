@@ -14,8 +14,8 @@ use crate::lyrics_page::{
 };
 use crate::{element, playback_window, present};
 
-/// 播放页展开、放着一首带译文的歌,唱到第 5 句。
-fn singing(
+/// 播放页展开、停着一首带译文的歌,唱到第 5 句。
+pub(crate) fn singing(
     (width, height): (f32, f32),
     compact: bool,
 ) -> MainWindow {
@@ -44,7 +44,7 @@ fn presence(ui: &MainWindow) -> f32 {
     ui.global::<Viz>().get_word_stage().presence
 }
 
-fn expanded(ui: &MainWindow) -> bool {
+pub(crate) fn expanded(ui: &MainWindow) -> bool {
     ui.global::<Viz>().get_lyrics_expanded()
 }
 
@@ -61,7 +61,7 @@ fn sizes() -> impl Iterator<Item = ((f32, f32), bool)> {
         .chain(NARROW.map(|size| (size, true)))
 }
 
-/// 宽窄都一样:封面居中,字不压顶上那行、不压播放条;歌名不压封面也不压字。
+/// 宽窄都一样:封面居中,封面和字都不压顶上那行、不压播放条;歌名只在播放条上。
 #[test]
 fn the_cover_and_the_line_clear_the_bars() {
     let ui = singing(WIDE[0], false);
@@ -69,7 +69,6 @@ fn the_cover_and_the_line_clear_the_bars() {
         resize(&ui, size, compact);
         let cover = cover(&ui, size);
         let line = word_block(&ui, size);
-        let title = area_of(&ui, "PlayPage::single-title");
         let entry = area_of(&ui, "PlayPage::effect-entry");
         let bar = area_of(&ui, "PlayPage::player-bar");
 
@@ -85,13 +84,12 @@ fn the_cover_and_the_line_clear_the_bars() {
                 && line.bottom <= bar.top,
             "{size:?}:字 {line:?} 播放条 {bar:?}"
         );
-        assert!(
-            title.top >= entry.bottom
-                && (title.bottom <= cover.top
-                    || title.right <= cover.left),
-            "{size:?}:歌名 {title:?} 封面 {cover:?}"
-        );
-        assert!(title.bottom < line.top, "{size:?}");
+        for title in ["solo-title", "play-title"] {
+            assert!(!present(
+                &ui,
+                &format!("PlayPage::{title}")
+            ));
+        }
         assert_eq!(presence(&ui), 1.0);
         assert!(!present(&ui, "PlayPage::lyrics"));
     }
@@ -147,7 +145,6 @@ fn tapping_the_picture_opens_the_whole_sheet() {
                 || aside.bottom < lyrics.top,
             "{size:?}:封面 {aside:?} 压到歌词 {lyrics:?}"
         );
-        assert!(!present(&ui, "PlayPage::single-title"));
 
         click(&ui, "PlayPage::lyrics");
         settle(&ui);
@@ -248,7 +245,6 @@ fn a_song_without_lyrics_has_nothing_to_open() {
 
     assert_eq!(presence(&ui), 0.0);
     assert!(present(&ui, "PlayPage::solo-title"));
-    assert!(!present(&ui, "PlayPage::single-title"));
     assert!(!present(&ui, "PlayPage::lyrics-entry"));
     click(&ui, "PlayPage::picture");
     assert!(!expanded(&ui));
@@ -261,5 +257,53 @@ fn the_line_steps_aside_for_the_queue() {
     ui.global::<Viz>().set_queue_page_open(true);
     settle(&ui);
     assert_eq!(presence(&ui), 0.0);
-    assert!(!present(&ui, "PlayPage::single-title"));
+}
+
+/// 有译文时「翻译」在顶上那排、「歌词」的左边,点一下就关;展开之后它在歌手那一行,这里不再摆一颗。
+#[test]
+fn the_translation_switch_sits_beside_the_lyrics_entry() {
+    const SWITCH: &str = "PlayPage::translation-entry";
+    let ui = singing(WIDE[0], false);
+    let on = || ui.global::<Viz>().get_translation_on();
+    let at = area_of(&ui, SWITCH);
+    let lyrics = area_of(&ui, "PlayPage::lyrics-entry");
+    assert!(at.right <= lyrics.left);
+    assert_eq!(at.top, lyrics.top);
+    assert_eq!(
+        element(&ui, SWITCH).accessible_checked(),
+        Some(true)
+    );
+
+    click(&ui, SWITCH);
+    assert!(!on());
+    assert!(!expanded(&ui));
+    assert_eq!(
+        element(&ui, SWITCH).accessible_checked(),
+        Some(false)
+    );
+
+    ui.global::<Viz>().set_lyrics_expanded(true);
+    settle(&ui);
+    assert!(!present(&ui, SWITCH));
+    assert!(present(&ui, "PlayPage::translation-toggle"));
+
+    ui.global::<Viz>().set_lyrics_expanded(false);
+    put(&ui, sheet(3, false), 0);
+    settle(&ui);
+    assert!(!present(&ui, SWITCH), "没有译文还摆着开关");
+}
+
+/// 最窄的手机上,三颗药丸加上名字最长的效果,也不压到左边的队列入口。
+#[test]
+fn the_top_row_fits_the_narrowest_phone() {
+    let ui = singing(NARROW[2], true);
+    ui.global::<Viz>().set_queue_total(999);
+    ui.global::<Viz>().set_viz_effect(3);
+    settle(&ui);
+    let queue = area_of(&ui, "PlayPage::queue-entry");
+    let first = area_of(&ui, "PlayPage::translation-entry");
+    assert!(
+        queue.right <= first.left,
+        "队列入口 {queue:?} 压到 {first:?}"
+    );
 }

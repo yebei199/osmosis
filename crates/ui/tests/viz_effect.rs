@@ -69,7 +69,7 @@ fn picking_a_row_switches_the_effect_and_closes_the_menu() {
 
     open_menu(&ui);
     let rows = options(&ui);
-    assert_eq!(rows.len(), 3, "三个效果各一行");
+    assert_eq!(rows.len(), 4, "四个效果各一行");
 
     rows[1].mock_single_click(
         slint::platform::PointerEventButton::Left,
@@ -127,18 +127,26 @@ fn settle() {
     }
 }
 
+/// 宽窄两种窗口:宽、高、是不是紧凑版式。
+const SHAPES: [(f32, f32, bool); 2] =
+    [(1280.0, 800.0, false), (400.0, 800.0, true)];
+
+fn reshape(
+    ui: &MainWindow,
+    (width, height, compact): (f32, f32, bool),
+) {
+    ui.window()
+        .set_size(slint::LogicalSize::new(width, height));
+    ui.global::<Shell>().set_compact(compact);
+}
+
 /// 场景图在两种版式下都铺满整窗:封面摆在哪由 render3d 的相机移轴做,
 /// 不再把整张图挪出窗外。
 #[test]
 fn the_scene_image_covers_the_whole_window() {
     let ui = play_window(1280.0, 800.0, false);
-    for (width, height, compact) in
-        [(1280.0, 800.0, false), (400.0, 800.0, true)]
-    {
-        ui.window().set_size(slint::LogicalSize::new(
-            width, height,
-        ));
-        ui.global::<Shell>().set_compact(compact);
+    for (width, height, compact) in SHAPES {
+        reshape(&ui, (width, height, compact));
         ui.global::<Viz>().set_viz_scene(picture());
         let image = element(&ui, "PlayPage::scene-image")
             .expect("有场景图时该摆出来");
@@ -154,5 +162,61 @@ fn the_scene_image_covers_the_whole_window() {
             (width, height),
             "compact = {compact}"
         );
+    }
+}
+
+/// 走进封面与化字同一套版式:封面、字摆的地方一样,两者才接得上;点一下画面展开整栏。
+#[test]
+fn the_diorama_shares_the_words_layout() {
+    let ui = play_window(1280.0, 800.0, false);
+    let viz = ui.global::<Viz>();
+    viz.set_lyric_rows(one_line());
+    settle();
+    let layout =
+        || (viz.get_placement(), viz.get_word_stage());
+    let words = layout();
+
+    viz.set_viz_effect(3);
+    settle();
+    assert!(layout() == words);
+    assert!(element(&ui, "PlayPage::lyrics").is_none());
+
+    element(&ui, "PlayPage::picture")
+        .expect("画面点得到")
+        .mock_single_click(
+            slint::platform::PointerEventButton::Left,
+        );
+    settle();
+    assert!(viz.get_lyrics_expanded());
+    assert_eq!(viz.get_word_stage().presence, 0.0);
+}
+
+/// 字只在顶上那排下沿与播放条上沿之间挑地方;那排与播放条后面各垫着一层暗。
+#[test]
+fn the_diorama_keeps_clear_of_the_top_row_and_the_bar() {
+    let ui = play_window(1280.0, 800.0, false);
+    let viz = ui.global::<Viz>();
+    viz.set_lyric_rows(one_line());
+    viz.set_viz_effect(3);
+    for (width, height, compact) in SHAPES {
+        reshape(&ui, (width, height, compact));
+        settle();
+        let edges = |id: &str| {
+            let found = element(&ui, id)
+                .unwrap_or_else(|| panic!("找不到 {id}"));
+            let top = found.absolute_position().y;
+            [top, top + found.size().height]
+        };
+        let row = edges("PlayPage::effect-entry");
+        let bar = edges("PlayPage::player-bar");
+        let stage = viz.get_word_stage();
+        assert!((stage.top * height - row[1]).abs() < 1.0);
+        assert!(stage.bottom * height <= bar[0] + 0.5);
+        assert!(stage.bottom - stage.top > 0.4);
+
+        let head = edges("PlayPage::head-veil");
+        let foot = edges("PlayPage::foot-veil");
+        assert!(head[0] <= 0.0 && head[1] > row[1]);
+        assert!(foot[0] < bar[0] && foot[1] >= height);
     }
 }

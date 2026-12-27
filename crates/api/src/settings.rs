@@ -64,6 +64,8 @@ pub enum PlayEffect {
     Object,
     /// 声音地形:频谱铺成的山脉,封面是地平线上的太阳。
     Terrain,
+    /// 走进封面:封面按远近做成布景,镜头往里走,字站在前景后面。
+    Diorama,
 }
 
 /// 动效停止时间的默认值,单位分钟(用户 2026-12-26 定)。
@@ -376,6 +378,7 @@ mod tests {
             (PlayEffect::Words, "words"),
             (PlayEffect::Object, "object"),
             (PlayEffect::Terrain, "terrain"),
+            (PlayEffect::Diorama, "diorama"),
         ] {
             let settings = Settings {
                 play_effect: effect,

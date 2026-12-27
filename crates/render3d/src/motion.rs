@@ -1,8 +1,8 @@
-//! 化字与声音地形里跟着时间走的那些量:时钟、鼓点、响度、拖动。不碰 GPU。
+//! 化字、声音地形与走进封面里跟着时间走的那些量:时钟、鼓点、响度、拖动。不碰 GPU。
 
 use crate::drag::Drag;
 use crate::levels::{Levels, band_levels};
-use crate::seam::Pointer;
+use crate::seam::{Pointer, WordsFrame};
 use crate::sleeve::beat::{Onset, RIPPLE_ONSET};
 use crate::sleeve::motion::{Glow, Tilt};
 
@@ -34,6 +34,18 @@ pub(crate) struct Tick<'a> {
     pub pointer: Pointer,
     /// 窗口的物理像素尺寸。
     pub size: (u32, u32),
+}
+
+impl<'a> From<&WordsFrame<'a>> for Tick<'a> {
+    fn from(frame: &WordsFrame<'a>) -> Self {
+        Self {
+            time: frame.time,
+            still: frame.still,
+            audio: frame.audio,
+            pointer: frame.pointer,
+            size: (frame.width, frame.height),
+        }
+    }
 }
 
 pub(crate) struct Motion {

@@ -21,6 +21,7 @@ mod playlists;
 mod poster;
 mod profile;
 mod queue_page;
+mod resting_page;
 mod search;
 mod settings_page;
 mod status_strips;

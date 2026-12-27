@@ -192,3 +192,20 @@ fn an_unusable_cover_changes_nothing() {
     assert_eq!(turnover.sides(), [None, Some(&7)]);
     assert!(!turnover.moving());
 }
+
+/// 接替别的效果:手上这张当作早已散着,从散着拼起来;手上没有就悬着,到了再拼。
+#[test]
+fn taking_over_gathers_from_the_pieces() {
+    let mut held = holding("一");
+    held.regather();
+    let seen = run(&mut held);
+    assert_eq!(seen.first(), Some(&1.0));
+    assert_eq!(seen.last(), Some(&0.0));
+    assert_eq!(held.sides(), [None, Some(&"一")]);
+
+    let mut empty = Turnover::default();
+    empty.regather();
+    assert_eq!(empty.scatter(), 1.0);
+    empty.show("二");
+    assert!(empty.moving());
+}

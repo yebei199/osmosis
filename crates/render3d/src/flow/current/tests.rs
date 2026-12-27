@@ -83,6 +83,16 @@ fn a_turn_rises_from_zero_to_one() {
     assert_eq!(last, 1.0);
 }
 
+/// 停画期间换的封面:一回来就是新的颜色。
+#[test]
+fn a_settled_turn_is_already_over() {
+    let mut current = Current::default();
+    current.turn_over();
+    current.settle();
+    assert_eq!(current.turn(), 1.0);
+    assert!(!current.settling());
+}
+
 #[test]
 fn a_cover_change_while_paused_is_painted_out() {
     let mut current = Current::default();

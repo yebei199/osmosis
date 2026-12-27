@@ -76,7 +76,7 @@ struct Look {
     size: slint::PhysicalSize,
     effect: i32,
     placement: VizPlacement,
-    /// 只有化字把歌词画进场景。
+    /// 只有把歌词画进场景的效果才有。
     words: Option<Wording>,
 }
 
@@ -98,10 +98,11 @@ pub(super) struct Cue {
     moving: bool,
 }
 
-/// 一帧场景要的东西里,与流动背景分着用的那两样。
-pub(super) struct Shared {
+/// 一帧场景要的东西里,由渲染循环取来的几样。前两样与流动背景分着用。
+pub(super) struct Taken {
     pub(super) audio: [u8; VIZ_AUDIO_BYTES],
     pub(super) cover: CoverUpdate,
+    pub(super) depth: DepthUpdate,
 }
 
 /// 场景的跨帧状态。
@@ -124,7 +125,7 @@ impl Scene {
         self.clock.last = None;
     }
 
-    /// 这一帧要不要画。`live`:在活跃期内;`news`:有封面在等人取。
+    /// 这一帧要不要画。`live`:在活跃期内;`news`:有封面或远近图在等人取。
     pub(super) fn due(
         &mut self,
         ui: &MainWindow,
@@ -134,8 +135,8 @@ impl Scene {
         news: bool,
     ) -> Option<Cue> {
         let viz = ui.global::<Viz>();
-        let worded = viz.get_viz_effect() == effect::WORDS;
-        // 「动态效果」关着,化字只换句,不逐帧动。
+        let worded = effect::sings(viz.get_viz_effect());
+        // 「动态效果」关着,画歌词的那两个只换句,不逐帧动。
         let ambient = live
             && (!worded
                 || ui.global::<Shell>().get_motion_on());
@@ -176,7 +177,7 @@ impl Scene {
         painter: &mut dyn Painter,
         lyrics: &LyricFeed,
         cue: Cue,
-        shared: Shared,
+        taken: Taken,
         now: Instant,
     ) -> bool {
         let Cue { look, moving } = cue;
@@ -189,8 +190,9 @@ impl Scene {
                 time: self.clock.time,
                 position_ms: self.head.at_ms,
                 still: self.head.still,
-                audio: shared.audio,
-                cover: shared.cover,
+                audio: taken.audio,
+                cover: taken.cover,
+                depth: taken.depth,
                 pointer: pointer(&viz),
                 effect: look.effect,
                 lyrics: self.hand_over(
@@ -253,6 +255,8 @@ fn word_stage(viz: &Viz<'_>) -> VizWordStage {
         gloss_size,
         width,
         presence,
+        top,
+        bottom,
     } = viz.get_word_stage();
     VizWordStage {
         line_y,
@@ -260,6 +264,8 @@ fn word_stage(viz: &Viz<'_>) -> VizWordStage {
         gloss_size,
         width,
         presence,
+        top,
+        bottom,
     }
 }
 

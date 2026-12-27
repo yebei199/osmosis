@@ -5,9 +5,10 @@ use bevy::math::{Rect, UVec2, Vec2, Vec4};
 use bevy::render::render_resource::ShaderType;
 
 use super::casting::{Clearing, GRID};
-use super::script::{FLY, LAG, SPAN};
-use super::type_setting::TypeSpec;
 use crate::curve::smoothstep;
+use crate::lyric;
+use crate::lyric::script::{FLY, LAG, SPAN};
+use crate::lyric::type_setting::TypeSpec;
 use crate::motion::Motion;
 use crate::seam::{WordStage, WordsFrame, drawable_side};
 use crate::turnover::Turnover;
@@ -19,6 +20,9 @@ const CLEARING_STEPS: f32 = 20.0;
 /// 光晕的明度门槛,与每一步隔几个像素。
 const GLOW_CUT: f32 = 0.5;
 const GLOW_STRIDE: f32 = 1.3;
+/// 实字、译文显全了各有多浓。实字留一点缝,透得出底下的粒子。
+const WORDS_INK: f32 = 0.92;
+const GLOSS_INK: f32 = 0.8;
 
 /// 与 `words.wgsl` 的 `struct Words` 逐字段对应。
 #[derive(Clone, Copy, Default, ShaderType)]
@@ -167,43 +171,20 @@ impl Room {
         size: (u32, u32),
     ) -> Self {
         let canvas = UVec2::from(size).as_vec2();
-        let axis = frame.placement.axis();
-        let aspect = canvas.x / canvas.y;
-        let presence = frame.words.presence;
         Self {
             canvas,
-            centre: Vec2::new(
-                (axis.x * 2.0 - 1.0) * aspect,
-                1.0 - axis.y * 2.0,
-            ),
+            centre: frame
+                .placement
+                .centre(canvas.x / canvas.y),
             side: drawable_side(frame.placement.side),
             words: frame.words,
-            presence: if presence.is_finite() {
-                presence.clamp(0.0, 1.0)
-            } else {
-                0.0
-            },
+            presence: lyric::presence(&frame.words),
         }
     }
 
-    /// 照什么尺寸排版。字收起来了、或界面还没量出尺寸时是 `None`,这一帧就没有字。
-    ///
-    /// 取整到像素:界面那边的浮点抖一下不值得重排。
+    /// 照什么尺寸排版,见 [`lyric::type_spec`]。
     pub(crate) fn spec(&self) -> Option<TypeSpec> {
-        let spec = TypeSpec {
-            width_px: (self.words.width * self.canvas.x)
-                .round(),
-            size_px: (self.words.size * self.canvas.y)
-                .round(),
-            gloss_px: (self.words.gloss_size
-                * self.canvas.y)
-                .round(),
-        };
-        let shown = self.presence > 0.0
-            && self.words.line_y.is_finite()
-            && spec.width_px >= 1.0
-            && spec.size_px >= 1.0;
-        shown.then_some(spec)
+        lyric::type_spec(&self.words, self.canvas)
     }
 
     /// 浓度图的左上角落在画布的哪个像素。左右居中,第一行的中线对到界面说的地方。
@@ -253,8 +234,8 @@ impl Show {
     fn coming(since: f32) -> Self {
         Self {
             along: (since - FLY * 0.82) / SPAN,
-            words: 1.0,
-            gloss: 0.8 * smoothstep(0.9, 1.7, since),
+            words: WORDS_INK,
+            gloss: GLOSS_INK * smoothstep(0.9, 1.7, since),
         }
     }
 
@@ -263,8 +244,8 @@ impl Show {
         let left = 1.0 - smoothstep(0.0, 0.2, since);
         Self {
             along: 2.0,
-            words: left,
-            gloss: 0.8 * left,
+            words: WORDS_INK * left,
+            gloss: GLOSS_INK * left,
         }
     }
 

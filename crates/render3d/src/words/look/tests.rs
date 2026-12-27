@@ -18,6 +18,7 @@ fn frame() -> WordsFrame<'static> {
             gloss_size: 0.04,
             width: 0.88,
             presence: 1.0,
+            ..Default::default()
         },
         ..Default::default()
     }
@@ -109,6 +110,7 @@ fn letters_wait_for_the_grains() {
     assert_eq!(early.gloss, 0.0);
     let late = Show::coming(60.0);
     assert!(late.along > 2.0);
+    assert_near(late.words, 0.92);
     assert_near(late.gloss, 0.8);
 }
 
@@ -116,7 +118,8 @@ fn letters_wait_for_the_grains() {
 #[test]
 fn a_leaving_line_fades_out_quickly() {
     let start = Show::leaving(0.0);
-    assert_near(start.words, 1.0);
+    assert_near(start.words, 0.92);
+    assert_near(start.gloss, 0.8);
     let gone = Show::leaving(0.3);
     assert_eq!((gone.words, gone.gloss), (0.0, 0.0));
 }

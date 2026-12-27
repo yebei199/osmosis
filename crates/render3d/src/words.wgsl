@@ -1,11 +1,11 @@
 // 化字:封面由一层粒子铺成,唱到一句,字背后那片飞到前面拼成这句(docs/adr/0047)。四趟:
-//   grain   每颗粒子一个朝着镜头的小方片,片元里切成圆点
+//   grain   先铺一层近黑的底(backdrop),再画粒子:每颗一个朝着镜头的小方片,片元里切成圆点
 //   blur    四分之一尺寸,横竖各一趟高斯,只留亮的部分当光晕
 //   join    粒子加上光晕
 //   lettering 粒子到齐之后显出来的实字与译文,字后一层暗影
 //
 // 位置只由这一帧的 uniform 算出来,不依赖上一帧。长度的单位是半个窗高,原点在封面中心,
-// y 朝上,z 朝人。颜色全程用编码后的 sRGB 值。输出预乘 alpha,没画到的地方透明。
+// y 朝上,z 朝人。颜色全程用编码后的 sRGB 值。底铺满整张画布,画出来是不透明的。
 //
 // 字段顺序与 words/look.rs 的 `Uniforms` 手工对齐。
 
@@ -52,24 +52,33 @@ struct Words {
 // 眼睛离封面多远,字浮在封面前面多远。
 const EYE: f32 = 3.2;
 const FRONT: f32 = 0.42;
+// 比粒子总数大的一个数:错开它再取随机数,就和每颗自己的那两个不相干。
+const CROWD: u32 = 1048576u;
 const HALF_TURN: f32 = 3.14159265;
-
-fn brightness(c: vec3<f32>) -> f32 {
-    return dot(c, vec3<f32>(0.3, 0.59, 0.11));
-}
 
 fn brightest(c: vec3<f32>) -> f32 {
     return max(c.r, max(c.g, c.b));
 }
 
-// ── 粒子 ──────────────────────────────────────────────────────────────
+// ── 底 ────────────────────────────────────────────────────────────────
 
-// 每颗粒子自己的随机数,`0..1`。整数散列:各家显卡算出来都一样。
-fn chance(n: u32) -> f32 {
-    let state = n * 747796405u + 2891336453u;
-    let mixed = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-    return f32(((mixed >> 22u) ^ mixed) >> 8u) / 16777216.0;
+// 两张封面在 `uv` 处的颜色,按 `part` 混起来,糊到第 `level` 级(见 `cover_level`)。
+fn printed(uv: vec2<f32>, level: f32, part: f32) -> vec3<f32> {
+    return mix(
+        textureSampleLevel(first, smooth_sampler, uv, cover_level(first, level)).rgb,
+        textureSampleLevel(second, smooth_sampler, uv, cover_level(second, level)).rgb,
+        part,
+    );
 }
+
+@fragment
+fn backdrop(in: Corner) -> @location(0) vec4<f32> {
+    let spot = night_spot(in.uv, words.canvas, words.time);
+    let c = printed(spot, NIGHT_LEVEL, smoothstep(0.0, 1.0, words.swap));
+    return vec4<f32>(night(c, in.uv, words.canvas, words.energy), 1.0);
+}
+
+// ── 粒子 ──────────────────────────────────────────────────────────────
 
 // 一股缓慢的暗流,飘散和飞行都顺着它走。
 fn stream(p: vec3<f32>) -> vec3<f32> {
@@ -92,28 +101,26 @@ fn ripple(r: f32) -> f32 {
     return height;
 }
 
-// 两张封面在 `uv` 处的颜色,按 `part` 混起来,取第 `level` 级的糊度。
-fn printed(uv: vec2<f32>, level: f32, part: f32) -> vec3<f32> {
-    return mix(
-        textureSampleLevel(first, smooth_sampler, uv, level).rgb,
-        textureSampleLevel(second, smooth_sampler, uv, level).rgb,
-        part,
-    );
-}
-
 struct Skin {
     paint: vec3<f32>,
     // 比整张封面的平均亮多少。
     relief: f32,
+    // 整张有多偏白,`0..1`。
+    pale: f32,
 }
 
 fn skin(uv: vec2<f32>, r: f32, seed: f32) -> Skin {
     // 换封面:从中心往外一圈圈换过去,`swap` 走到 1 时四角也换完了。
     let part = smoothstep(0.0, 1.0, clamp((words.swap * 1.15 - r * 0.35 - seed * 0.15) / 0.5, 0.0, 1.0));
-    // 起伏用糊过的明暗,细线条不会把封面扯出裂缝;整张太亮的封面压下来。
+    // 起伏用糊过的明暗,细线条不会把封面扯出裂缝。
     let mean = brightness(printed(uv, 9.0, part));
-    let paint = printed(uv, 0.0, part) * min(1.0, 0.46 / max(mean, 0.01)) * 1.08;
-    return Skin(paint, brightness(printed(uv, 3.5, part)) - mean);
+    // 偏亮的封面压中间调、留住高光:整张等比压暗会灰成一片。
+    let raw = printed(uv, 0.0, part);
+    let pale = smoothstep(0.46, 0.7, mean);
+    let power = clamp(log(0.4) / log(clamp(mean, 0.02, 0.98)), 1.0, 2.4);
+    let level = min(1.0, mix(0.46, 0.6, pale) / pow(mean, power));
+    let paint = raw * pow(max(brightness(raw), 0.001), power - 1.0) * level * 1.08;
+    return Skin(paint, brightness(printed(uv, 3.5, part)) - mean, pale);
 }
 
 // 浓度图上的落点搬到场景里:隔着透视看过去,正好落在浓度图摆的那个像素上。
@@ -150,6 +157,9 @@ fn grain_vertex(
     // 在封面上的位置:亮的地方凸起,鼓点推一圈波。
     var home = vec3<f32>(at, face.relief * 0.5 + hit * 0.28) * words.half_side;
     home.z += 0.05 * words.half_side * sin(at.x * 3.1 + words.time * 0.7) * cos(at.y * 2.7 - words.time * 0.5);
+    // 点排得太齐会和像素格子打架,亮处起一片条纹:各自错开不到一格。
+    let nudge = vec2<f32>(chance((id + CROWD) * 2u), chance((id + CROWD) * 2u + 1u)) - 0.5;
+    home += vec3<f32>(nudge * mix(1.5, 2.0, face.pale) * words.half_side / words.grid, 0.0);
     home += stream(home * 2.0 + seed * 3.0) * words.scatter * (0.18 + 0.3 * seed);
 
     // 边上的粒子一直在往外飘散。
@@ -178,18 +188,19 @@ fn grain_vertex(
     let away = (home.y - words.band) / (words.half_side * 0.3);
     // 散着的时候每颗明暗不一,有前有后。
     let shade = mix(1.0, 0.35 + 0.9 * other, words.scatter);
-    let body = face.paint * shade * (1.0 + hit * 0.9) * (1.0 - words.hush * 0.72 * exp(-away * away));
+    let body = face.paint * shade * (1.0 + hit * mix(0.9, 0.2, face.pale))
+        * (1.0 - words.hush * 0.72 * exp(-away * away));
     let lit = mix(vec3<f32>(1.0), face.paint / max(brightest(face.paint), 0.2), 0.22);
     let color = mix(mix(body, lit, word), face.paint * 1.5 + 0.22, loft * 0.8);
 
-    // 封面上的要盖得住缝,字上的要填得满笔画;到了一阵之后让位给实字,只留零星几颗闪着,
-    // 不然字的边是毛的。
+    // 字上的要填得满笔画;到了一阵之后缩小,留在实字上发亮。
     let near = max((EYE - p.z) / EYE, 0.1);
     let pitch = words.half_side / words.grid * words.canvas.y;
     let landed = now_word * smoothstep(0.0, 0.5, words.since - wait - words.fly);
-    // 打散之后缩小:还那么大就糊成一整块,看不出是粒子。
-    let on_cover = max(pitch * 2.4, 3.0) * mix(1.0, 0.55, max(loose, words.scatter));
-    let in_word = mix(words.ink[0].w, words.ink[1].w, now.z) * mix(1.0, 0.5 * step(0.94, other), landed);
+    // 偏白的封面点收小,露出黑底:挤满了就是一块白板。打散之后也缩小,不然糊成一整块。
+    let on_cover = max(pitch * mix(2.4, 1.35, face.pale), mix(3.0, 2.0, face.pale))
+        * mix(1.0, 0.55, max(loose, words.scatter));
+    let in_word = mix(words.ink[0].w, words.ink[1].w, now.z) * mix(1.0, 0.55, landed);
     // 少数几颗离镜头近,失了焦:又大又淡。
     let blob = loft * step(0.985, other) * 5.0 + loose * step(0.93, other) * 5.0 * age;
     let size = max(mix(on_cover, in_word, word) * (1.0 + blob) / near, 1.0 - landed);
@@ -214,8 +225,8 @@ fn grain_vertex(
 @fragment
 fn grain_fragment(in: Grain) -> @location(0) vec4<f32> {
     let d = length(in.corner);
-    // 圆点的边要么有要么没有:半透明的边也写深度,会挡住后面的点,封面上就是一道道缝。
-    let crisp = step(d, 0.96);
+    // 软边是暗的,也写深度,挡住后面的点:一颗颗之间因此有一圈暗缝,看得出封面是粒子铺的。
+    let crisp = 1.0 - smoothstep(0.8, 1.05, d);
     let soft = 1.0 - smoothstep(0.0, 1.0, d);
     let a = in.color.a * mix(crisp, soft, in.blurred);
     if a < 0.02 {
@@ -261,7 +272,7 @@ fn inked(mask: texture_2d<f32>, extent: vec2<f32>, at: vec2<f32>, level: f32) ->
     return select(vec2<f32>(0.0), found, within);
 }
 
-// 一句在这个像素上:x 是字有多浓,y 是字后的暗影有多浓。
+// 一句在这个像素上:x 是字有多浓,y 是译文后面的暗影有多浓。原文自己发光,后面不垫影子。
 fn written(mask: texture_2d<f32>, line: i32, pixel: vec2<f32>) -> vec2<f32> {
     let spot = words.spot[line];
     let ink = words.ink[line];
@@ -283,7 +294,7 @@ fn written(mask: texture_2d<f32>, line: i32, pixel: vec2<f32>) -> vec2<f32> {
         let reach = vec2<f32>(cos(angle), sin(angle)) * em * 0.16;
         soft += inked(mask, spot.zw, at + reach, level);
     }
-    let shade = dot(soft / 9.0, vec2<f32>(words_now * 0.4, show.z * 1.4));
+    let shade = soft.y / 9.0 * show.z * 1.4;
     return vec2<f32>(max(sharp.x, sharp.y), min(shade, 0.8));
 }
 

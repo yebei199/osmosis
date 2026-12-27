@@ -174,3 +174,72 @@ fn absurd_times_still_give_an_answer() {
         assert!(stage(&verses, position).since >= 0.0);
     }
 }
+
+/// 一段里各句的 (下标, 起, 止)。
+fn stays(section: &Section) -> Vec<(usize, f32, f32)> {
+    section
+        .stays
+        .iter()
+        .map(|stay| (stay.verse, stay.from, stay.to))
+        .collect()
+}
+
+/// 间奏把歌分成几段;段内每句唱到下一句开口,末句唱到散场。
+#[test]
+fn an_interlude_splits_the_song_into_sections() {
+    let verses = [
+        verse(10_000, 14_000),
+        verse(15_000, 19_000),
+        verse(40_000, 44_000),
+    ];
+    let sections = sections(&verses);
+    assert_eq!(sections.len(), 2);
+    assert_eq!(
+        stays(&sections[0]),
+        [(0, 10.0, 15.0), (1, 15.0, 19.0)]
+    );
+    assert_eq!(stays(&sections[1]), [(2, 40.0, 44.0)]);
+    assert!(sections.iter().all(|section| section.ends));
+}
+
+/// 台上哪一刻有字,那一刻就在某一段里;段与段之间台上是空的。
+#[test]
+fn sections_agree_with_who_is_on_stage() {
+    let verses = [
+        verse(10_000, 14_000),
+        verse(16_400, 20_000),
+        verse(22_600, 22_600),
+        blank(30_000),
+        verse(50_000, 52_000),
+        verse(50_000, 53_000),
+    ];
+    let sections = sections(&verses);
+    for ms in (9_000..70_000).step_by(100) {
+        let t = ms as f32 / 1_000.0;
+        let singing = sections.iter().any(|section| {
+            let stays = &section.stays;
+            let from = stays[0].from - LEAD;
+            let to = stays[stays.len() - 1].to;
+            (from + 0.05..to - 0.05).contains(&t)
+        });
+        if singing {
+            assert!(path(&verses, ms).1.is_some(), "{ms}");
+        }
+    }
+    let sung: Vec<usize> = sections
+        .iter()
+        .flat_map(|section| &section.stays)
+        .map(|stay| stay.verse)
+        .collect();
+    assert_eq!(sung, [0, 1, 2, 5]);
+}
+
+/// 表里没说末句什么时候唱完:它不散场。没有字的歌一段也没有。
+#[test]
+fn a_last_verse_without_an_end_never_leaves() {
+    let open = sections(&[verse(10_000, 10_000)]);
+    assert!(!open[0].ends);
+    assert!(open[0].stays[0].to > 10.0);
+    assert!(sections(&[]).is_empty());
+    assert!(sections(&[blank(1_000)]).is_empty());
+}

@@ -134,6 +134,7 @@ pub(in crate::music) fn play_current(
                         &ui, decoded,
                     ),
                 );
+                cover.came_from(&url);
                 cover.replace(&ui, pixels.clone());
                 media.set_art(pixels);
                 crate::media::push(&ui, &playback, &media);

@@ -298,3 +298,22 @@ fn the_sleeve_ignores_line_changes() {
 
     assert_rests(&ui, &mut frame_loop, &calls, now);
 }
+
+/// 走进封面也自己画歌词:停着时换句同样补画一帧。
+#[test]
+fn the_diorama_follows_line_changes() {
+    let (ui, mut frame_loop, calls) = singing(2_000);
+    ui.global::<Viz>().set_viz_effect(3);
+    let now = idle();
+    frame_loop.frame(&ui, now);
+    assert_rests(&ui, &mut frame_loop, &calls, now);
+
+    frame_loop.feeds.lyrics.stage_at(5_100);
+
+    assert_one_still_frame(
+        &ui,
+        &mut frame_loop,
+        &calls,
+        now,
+    );
+}

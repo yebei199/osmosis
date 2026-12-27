@@ -40,9 +40,24 @@ pub(crate) struct VerseEdition {
 #[derive(Clone, Default)]
 pub(crate) struct CoverFeed {
     pending: Rc<RefCell<crate::viz::CoverUpdate>>,
+    /// 摆着的那张封面从哪来,与它是第几张。换歌之后、新的到之前没有地址。
+    origin: Rc<RefCell<(u64, Option<String>)>>,
 }
 
 impl CoverFeed {
+    /// 接下来 [`Self::replace`] 的那张封面的地址。远近图按它去取。
+    pub(crate) fn came_from(&self, url: &str) {
+        let mut origin = self.origin.borrow_mut();
+        origin.0 += 1;
+        origin.1 = Some(url.to_owned());
+    }
+
+    /// 摆着的是第几张、从哪个地址来。没有封面、或不知道从哪来是 `None`。
+    pub(crate) fn origin(&self) -> Option<(u64, String)> {
+        let origin = self.origin.borrow();
+        Some((origin.0, origin.1.clone()?))
+    }
+
     /// 有没有动作在等人取。渲染循环据此决定定格时也要画一帧播放页。
     pub(crate) fn pending(&self) -> bool {
         !matches!(
@@ -61,6 +76,7 @@ impl CoverFeed {
     /// 排上队就经 pace 放行一小段(#153):渲染循环可能正定格着,没人叫醒的话
     /// 这个动作要等到下一次触摸才被取走。
     pub(crate) fn clear(&self, ui: &MainWindow) {
+        self.origin.borrow_mut().1 = None;
         *self.pending.borrow_mut() =
             crate::viz::CoverUpdate::Clear;
         crate::runtime::pace::settle(ui);

@@ -1,7 +1,7 @@
 //! 化字:封面由约十万颗粒子铺成,唱到一句,字背后那片封面碎开,飞到前面拼成这句
 //! (docs/adr/0047)。播放页的默认效果。
 //!
-//! - `script` 由行表与播放位置说此刻从哪句去哪句,`type_setting` 排版,`casting` 给粒子分落点;
+//! - `crate::lyric` 说此刻从哪句去哪句、排版,`casting` 给粒子分落点;
 //! - `lines` 把要上台的几句备好,`crate::stage` 管时钟、鼓点、拖动、换封面与画布;
 //! - `look` 把上面这些换算成一块 uniform,`brush` 照着画。
 
@@ -9,8 +9,6 @@ mod brush;
 mod casting;
 mod lines;
 mod look;
-mod script;
-mod type_setting;
 
 use slint::wgpu_29::wgpu;
 
@@ -28,6 +26,8 @@ pub struct Words {
     brush: Brush,
     lines: Lines,
     stage: Stage<wgpu::TextureView>,
+    /// 上一次画的时候台上没有字。
+    bare: bool,
 }
 
 impl Words {
@@ -40,6 +40,7 @@ impl Words {
             brush: Brush::new(gpu),
             lines: Lines::new(fonts),
             stage: Stage::default(),
+            bare: true,
         }
     }
 
@@ -47,13 +48,7 @@ impl Words {
         &mut self,
         frame: &WordsFrame<'_>,
     ) -> Painted {
-        self.stage.step(&Tick {
-            time: frame.time,
-            still: frame.still,
-            audio: frame.audio,
-            pointer: frame.pointer,
-            size: (frame.width, frame.height),
-        });
+        self.stage.step(&Tick::from(frame));
         self.change_cover(frame.cover);
         self.change_lyrics(frame.lyrics);
         if frame.still {
@@ -75,6 +70,16 @@ impl Words {
         self.change_cover(cover);
         self.change_lyrics(lyrics);
         self.stage.rest();
+    }
+
+    /// 台上没有字,封面也拼好了:样子就是界面摆的那张封面,这时换别的来画接得上。
+    pub fn resting(&self) -> bool {
+        self.bare && !self.stage.turnover.moving()
+    }
+
+    /// 手上的封面从散着的样子拼起来。接替刚把旧封面收起来的那个效果时用。
+    pub fn gather(&mut self) {
+        self.stage.turnover.regather();
     }
 
     /// 坏尺寸、超出显卡上限的封面当没来过。
@@ -109,6 +114,7 @@ impl Words {
         );
         let act =
             self.lines.act(self.brush.gpu(), &room, frame);
+        self.bare = act.lines.iter().all(Option::is_none);
         look.write(
             &room,
             act.lines.map(|line| line.map(|l| &l.sheet)),

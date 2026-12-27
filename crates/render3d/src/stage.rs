@@ -1,4 +1,4 @@
-//! 封面做主角、又不进 bevy 的几个效果(化字、声音地形)共用的台:时钟与拖动、换封面、画布。
+//! 封面做主角、又不进 bevy 的几个效果(化字、声音地形、走进封面)共用的台:时钟与拖动、换封面、画布。
 
 use crate::canvas::{Canvas, Gpu, Painted};
 use crate::motion::{Motion, Tick};
