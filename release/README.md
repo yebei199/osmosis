@@ -25,7 +25,9 @@ just release-build v0.7.0       # 只编不发,产物在 dist/release/v0.7.0/
 2. **编译**。[`Dockerfile`](Dockerfile) 的容器,经 `heavy-run` 排队。内存、CPU、时长的上限和依据在
    [`limits.ts`](limits.ts)。cargo 的下载和 target 留在 `osmosis-release-cargo`、`osmosis-release-target` 两个卷里,
    怀疑缓存有问题就 `docker volume rm` 掉它们再来。同一提交、同样配方编好过的直接沿用。
-3. **校验、压缩**。烘的是线上地址、编进了 MCP、嵌了元素调试信息,少一样就停。
+   听拍子的权重(`crates/audio/beat-model.sha256` 钉住的那份)从 `beat-model` 这个 Release 下到
+   `~/.cache/osmosis-beat-model/`,核对哈希后挂进容器。那个 Release 不是一版软件,建的时候要带 `--latest=false`。
+3. **校验、压缩**。烘的是线上地址、编进了 MCP、嵌了元素调试信息、编进了听拍子的权重,少一样就停。
 4. **发布**。建草稿,只传缺的和对不上的资产,从 GitHub 读回哈希核对,最后才公开。已公开且一致就什么都不做;
    已公开但对不上就报错,不覆盖。说明是 `release/<tag>.md` 的正文,脚本在后面补比较链接和服务端镜像的 digest。
    镜像还没编好就等,最多 30 分钟,等不到就写明缺席,照发。

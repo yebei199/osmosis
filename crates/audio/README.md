@@ -36,9 +36,12 @@ android 走 AAudio、web 将来走 WebAudio)。与 `api`、`render3d` 平行,`ap
 - `src/spectrum.rs`:播放页可视化的数据源。接 `Tee` 支路收 PCM,折单声道进
   环形缓冲,rustfft 2048 点 FFT 加快起慢落包络,产出 Shadertoy 音频纹理布局
   (512 频谱 + 512 波形,u8 两行)的 `VizFrame`。只产数据,不碰 GPU。
-- `src/loudness.rs`:整首歌各处有多响,播放条上那排网点波形的数据(`docs/adr/0050`)。整首下完
-  (`StreamHealth::whole_file`)之后,另起一个最低优先级的线程从头解码一遍,边解边累计成 240 份,
-  不留 PCM。同一时刻只量一首,又来一首就放下手上的。
+- `src/survey.rs`:整首下完(`StreamHealth::whole_file`)之后通读一遍。另起一个最低优先级的线程从头解码,
+  一遍解码同时喂给响度与节奏,不留 PCM。响度先交,节奏晚十几秒。同一时刻只读一首,又来一首就放下手上的。
+- `src/loudness.rs`:整首歌各处有多响,播放条上那排网点波形的数据(`docs/adr/0050`),240 份。
+- `src/rhythm.rs`:整首歌的小节:从哪到哪、几拍、多少分贝;没有稳定拍子的地方如实说没有。
+  `resampler.rs`、`mel.rs` 做出模型训练时的那种对数梅尔谱,`model.rs` 一段 30 秒地跑模型,`peaks.rs` 挑拍点,
+  `grid.rs` 把漏听、多听的首拍修成一排小节。超过 15 分钟的歌不听。
 - `src/stream_source.rs`:`ChannelSource` 与 `buffered`。前者把一条采样通道
   包装成 rodio 源,没数据时给静音而不是结束 —— 断流等于无声,不等于播完。
   后者把本机播放的解码挪到自己的线程上,
@@ -56,3 +59,14 @@ android 走 AAudio、web 将来走 WebAudio)。与 `api`、`render3d` 平行,`ap
   成了就向前解码丢弃回目标点 —— 位置照旧诚实,那一秒解码顺带填满比特池。
 - `tests/`:联机测试(`--ignored`),自己打 axum 后端拿真实直链验证整条
   下载解码链。不走 `api` crate,免得两个平行能力层串成依赖链。
+
+## 听拍子的模型
+
+[Beat This!](https://github.com/CPJKU/beat_this) 的 small0,代码与权重都是 MIT(全文在 `MODEL-LICENSE`),
+转成半精度 ONNX,4.3 MB。它原配的另一种后处理(madmom 的 DBN)不许商用,没有用。
+
+权重不进仓库,`beat-model.sha256` 钉住它的哈希与文件名。编译时把路径放进环境变量 `OSMOSIS_BEAT_MODEL`,
+`build.rs` 核对哈希后编进库里;不给这个变量也编得过,只是没有节奏。桌面安装包由 `release/beat-model.ts` 备好;
+安卓包还没接上。
+
+时间注意力是逐个头拆开导出的:照原样一次算,单这一步就要 288 MB,拆开是 9 MB。换权重时别把它合回去。

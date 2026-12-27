@@ -88,6 +88,26 @@ pub enum LyricUpdate<'a> {
     Show(&'a [Verse]),
 }
 
+/// 歌里的一段:有稳定拍子的一个小节,或一段没有的。镜像 `ui::VizStretch`。时刻是歌曲里的秒。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stretch {
+    pub start: f64,
+    pub end: f64,
+    /// 这一段的均方根响度,分贝,满幅是 0。
+    pub loudness: f32,
+    /// 从首拍起均分成几拍;0 是没有稳定的拍子。
+    pub beats: u8,
+}
+
+/// 换了一份节奏才给。还没听出来、换歌了 = 空的一份。
+#[derive(Clone, Copy, Debug, Default)]
+pub enum RhythmUpdate<'a> {
+    #[default]
+    Unchanged,
+    /// 首尾相接,从歌开头排到结尾。
+    Show(&'a [Stretch]),
+}
+
 /// 主体(封面)摆在窗口的哪儿、多大。镜像 `ui::VizPlacement`。
 ///
 /// 版式由界面算,这里只照做:主轴对到 (x, y) 上,封面按 `side` 定尺寸。换版式时界面把这三个数
@@ -189,6 +209,8 @@ pub struct News<'a> {
     /// 属于最近的那张封面,所以先收封面再收它。
     pub depth: DepthUpdate<'a>,
     pub lyrics: LyricUpdate<'a>,
+    /// 只有化字用得上。
+    pub rhythm: RhythmUpdate<'a>,
 }
 
 /// 化字与走进封面一帧要的全部输入。

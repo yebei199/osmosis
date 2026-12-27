@@ -21,7 +21,7 @@ export function recipe(source: Source): string {
 }
 
 /** 编出 `<out>/osmosis-desktop`,返回用时与资源。 */
-export function compile(source: Source, out: string): Stats {
+export function compile(source: Source, model: string, out: string): Stats {
   const context = mkdtempSync(join(tmpdir(), "osmosis-builder-"));
   try {
     // 层缓存在时几秒就过;构建上下文是空目录,镜像里没有仓库的内容。
@@ -35,7 +35,7 @@ export function compile(source: Source, out: string): Stats {
   // 持有进程是本进程而不是 container.ts:本进程被杀时后者可能还活着。
   run([
     "heavy-run", "--mem", MEMORY, "--",
-    "bun", join(here, "container.ts"), IMAGE, source.dir, out, String(process.pid),
+    "bun", join(here, "container.ts"), IMAGE, source.dir, model, out, String(process.pid),
   ]);
   return JSON.parse(readFileSync(join(out, "stats.json"), "utf8"));
 }

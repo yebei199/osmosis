@@ -19,7 +19,8 @@ pub use viz::{
     LYRIC_FONTS, Painted, Painter, PressColors,
     PressControls, PressLayout, VIZ_AUDIO_BYTES,
     VizControls, VizCover, VizLyrics, VizPlacement,
-    VizPointer, VizVerse, VizWordStage,
+    VizPointer, VizRhythm, VizStretch, VizVerse,
+    VizWordStage,
 };
 
 // 封面的解码与两套缓存。只在原生 target 上编,理由见模块开头。

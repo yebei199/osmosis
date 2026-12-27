@@ -176,6 +176,17 @@ fn letters_fade_first_and_a_shut_scene_hangs_nothing() {
     assert_near(look.place[2].w, 0.0);
 }
 
+/// 场景铺开 `open` 成时封面那一层。
+fn opened(open: f32) -> Uniforms {
+    let mut frame = frame();
+    frame.words.open = open;
+    Uniforms::cover(
+        &Room::new(&frame, SIZE),
+        &Motion::default(),
+        &Turnover::<()>::default(),
+    )
+}
+
 /// 收成一张封面:远近与旋开都没有。坏值当收着。
 #[test]
 fn a_shut_scene_is_flat_and_still() {
@@ -185,14 +196,7 @@ fn a_shut_scene_is_flat_and_still() {
         (f32::NAN, 0.0),
         (3.0, 1.0),
     ] {
-        let mut frame = frame();
-        frame.words.open = open;
-        let room = Room::new(&frame, SIZE);
-        let mut look = Uniforms::cover(
-            &room,
-            &Motion::default(),
-            &Turnover::<()>::default(),
-        );
+        let mut look = opened(open);
         look.scenery(0.8, 0.6, 7);
         assert_near(look.open, share);
         assert_near(look.risen, 0.8 * share);
@@ -282,4 +286,43 @@ fn the_shader_reads_what_this_side_writes() {
     crate::canvas::checks::assert_matches::<Uniforms>(
         include_str!("../../words.wgsl"),
     );
+}
+
+/// 立起来、铺开着的一帧,照 `close` 切近与否。重心在封面右上。
+fn danced(open: f32, close: bool) -> Uniforms {
+    let mut look = opened(open);
+    look.scenery(1.0, 0.0, 7);
+    let moves = Moves {
+        pulse: Pulse {
+            beats: 0.2,
+            power: 0.9,
+            fall: 0.5,
+        },
+        close,
+        ..Default::default()
+    };
+    let shape = Shape {
+        heart: Vec2::new(0.4, 0.2),
+        ..Default::default()
+    };
+    look.dance(&moves, &shape);
+    look
+}
+
+/// 切近时封面放大,亮的那一处留在原地;收成一张封面时不切。
+#[test]
+fn a_close_shot_grows_around_the_bright_spot() {
+    let (wide, close) =
+        (danced(1.0, false), danced(1.0, true));
+    assert!(close.half_side > wide.half_side * 1.1);
+    let heart = |look: &Uniforms| {
+        look.centre + Vec2::new(0.4, 0.2) * look.half_side
+    };
+    assert!((heart(&wide) - heart(&close)).length() < 1e-5);
+    assert_eq!(wide.pulse.y, 0.9);
+
+    let (wide, close) =
+        (danced(0.0, false), danced(0.0, true));
+    assert_eq!(wide.half_side, close.half_side);
+    assert_eq!(wide.centre, close.centre);
 }

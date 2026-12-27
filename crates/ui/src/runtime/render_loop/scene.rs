@@ -2,6 +2,8 @@
 //!
 //! 动着的时候逐帧画。停着的时候只补画:屏上那帧照着画的输入([`Look`])变了哪一样才画一帧。
 
+use std::sync::Arc;
+
 use web_time::Instant;
 
 use crate::Viz;
@@ -103,6 +105,8 @@ pub(super) struct Taken {
     pub(super) audio: [u8; VIZ_AUDIO_BYTES],
     pub(super) cover: CoverUpdate,
     pub(super) depth: DepthUpdate,
+    /// 在放的这首歌的节奏,还没听出来是 `None`。
+    pub(super) rhythm: Option<Arc<[VizStretch]>>,
 }
 
 /// 场景的跨帧状态。
@@ -114,6 +118,8 @@ pub(super) struct Scene {
     shown: Option<Look>,
     /// 交给场景的是哪一份歌词。
     given: Option<VerseEdition>,
+    /// 交给场景的是哪一份节奏。
+    beat: Option<Arc<[VizStretch]>>,
     settling: bool,
     /// 连着几帧交不出图了。
     blanks: u32,
@@ -199,6 +205,7 @@ impl Scene {
                     lyrics,
                     viz.get_translation_on(),
                 ),
+                rhythm: self.hand_beat(taken.rhythm),
                 placement: look.placement,
                 words: word_stage(&viz),
             },
@@ -224,6 +231,25 @@ impl Scene {
         } else {
             VizLyrics::Show(lyrics.verses(glossed))
         }
+    }
+
+    /// 换了一份节奏才整份交出去。
+    fn hand_beat(
+        &mut self,
+        heard: Option<Arc<[VizStretch]>>,
+    ) -> VizRhythm {
+        let same = match (&self.beat, &heard) {
+            (Some(given), Some(heard)) => {
+                Arc::ptr_eq(given, heard)
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return VizRhythm::Unchanged;
+        }
+        self.beat.clone_from(&heard);
+        VizRhythm::Show(heard)
     }
 
     /// 记下画出来的结果。交不出图的话等 [`PATIENCE`] 帧,再不行就等别的原因来的帧。

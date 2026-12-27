@@ -5,14 +5,18 @@ use bevy::math::{UVec2, Vec2, Vec4};
 use bevy::render::render_resource::ShaderType;
 
 use super::casting::GRID;
+use super::cloud::{CRESTS, Shape};
 use crate::curve::smoothstep;
 use crate::lyric;
 use crate::lyric::script::{FLY, LAG, SPAN};
 use crate::lyric::type_setting::TypeSpec;
 use crate::motion::Motion;
+use crate::score::{POURS, Pulse, Sand};
 use crate::seam::{WordStage, WordsFrame, drawable_side};
 use crate::turnover::Turnover;
 
+/// 进了新段落镜头切近,封面放大到几倍。
+const CLOSER: f32 = 1.17;
 /// 场景转的幅度是封面实物那一套的几成:有了真实远近,原样转过头。
 const TURN: f32 = 0.65;
 /// 挂着的下一句是当前句的几倍大。
@@ -30,6 +34,29 @@ const RISE: f32 = 0.05;
 const NEAR_STRIDE: f32 = 1.3;
 const FAR_STRIDE: f32 = 1.5;
 const GLOW_CUT: f32 = 0.35;
+
+/// 备选的几处沙从哪儿滑下来。`Default` 只给到三十二个的数组,所以包一层。
+#[derive(Clone, Copy, ShaderType)]
+struct Crests {
+    spots: [Vec4; CRESTS],
+}
+
+impl Default for Crests {
+    fn default() -> Self {
+        Self {
+            spots: [Vec4::ZERO; CRESTS],
+        }
+    }
+}
+
+/// 此刻跟着拍子的那几样。
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Moves {
+    pub pulse: Pulse,
+    pub sands: [Sand; POURS],
+    /// 镜头切近了。
+    pub close: bool,
+}
 
 /// 与 `words.wgsl` 的 `struct Words` 逐字段对应。
 #[derive(Clone, Copy, Default, ShaderType)]
@@ -53,8 +80,11 @@ pub(crate) struct Uniforms {
     hush: f32,
     band: f32,
     seed: u32,
-    ages: Vec4,
-    strengths: Vec4,
+    pulse: Vec4,
+    core: Vec4,
+    wind: Vec2,
+    pours: [Vec4; POURS],
+    crests: Crests,
     place: [Vec4; 3],
     sheet: [Vec4; 3],
     ink: [Vec4; 3],
@@ -83,13 +113,12 @@ impl Uniforms {
         ]
     }
 
-    /// 封面这一层:摆在哪、朝哪、换到几成、鼓点。
+    /// 封面这一层:摆在哪、朝哪、换到几成。
     pub(crate) fn cover<T>(
         room: &Room,
         motion: &Motion,
         turnover: &Turnover<T>,
     ) -> Self {
-        let [a, b, c] = motion.kicks();
         // 没有封面可拼:一直是旋开的星系。
         let scatter = match turnover.sides() {
             [None, None] => 1.0,
@@ -109,10 +138,6 @@ impl Uniforms {
             swap: turnover.swap(),
             scatter,
             energy: motion.energy(),
-            ages: Vec4::new(a.age, b.age, c.age, 0.0),
-            strengths: Vec4::new(
-                a.strength, b.strength, c.strength, 0.0,
-            ),
             ..Self::default()
         }
     }
@@ -127,6 +152,35 @@ impl Uniforms {
         self.risen = risen * self.open;
         self.whirl = whirl * self.open;
         self.seed = seed;
+    }
+
+    /// 跟着拍子的那几样落到这张封面上。在 [`Self::scenery`] 之后:立起来几成,镜头就切近几成。
+    pub(crate) fn dance(
+        &mut self,
+        moves: &Moves,
+        shape: &Shape,
+    ) {
+        let Pulse { beats, power, fall } = moves.pulse;
+        self.pulse = Vec4::new(beats, power, fall, 0.0);
+        self.core = shape.core.extend(0.0);
+        self.wind = shape.wind;
+        self.crests.spots = shape.crests;
+        self.pours = moves.sands.map(|sand| {
+            Vec4::new(
+                sand.age,
+                sand.much,
+                sand.nth as f32,
+                0.0,
+            )
+        });
+        if moves.close {
+            let side = self.half_side
+                * (1.0 + (CLOSER - 1.0) * self.risen);
+            // 亮的那一处留在原地,别的往四周放大。
+            self.centre +=
+                shape.heart * (self.half_side - side);
+            self.half_side = side;
+        }
     }
 
     /// 字的那几项。`lines` 是离场的、当前的、下一句;换场走了 `since` 秒,

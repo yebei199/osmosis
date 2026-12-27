@@ -39,6 +39,7 @@ mod lyric;
 mod mips;
 mod motion;
 mod press;
+mod score;
 mod stage;
 mod terrain;
 mod turnover;
@@ -53,8 +54,8 @@ pub use press::{
 pub use scene::Scene;
 pub use seam::{
     CoverUpdate, DepthUpdate, LyricUpdate, News, Placement,
-    Pointer, SharedTexture, Verse, VizFrame, WordStage,
-    WordsFrame,
+    Pointer, RhythmUpdate, SharedTexture, Stretch, Verse,
+    VizFrame, WordStage, WordsFrame,
 };
 pub use terrain::{Terrain, TerrainFrame};
 pub use words::Words;

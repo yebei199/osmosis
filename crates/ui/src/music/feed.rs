@@ -2,12 +2,13 @@
 
 use super::*;
 
-/// 渲染循环从音乐这一侧取的四样。
+/// 渲染循环从音乐这一侧取的几样。
 pub(crate) struct Feeds {
     pub(crate) audio: crate::viz::Source,
     pub(crate) lyrics: LyricFeed,
     pub(crate) cover: CoverFeed,
     pub(crate) ink: InkFeed,
+    pub(crate) rhythm: RhythmFeed,
 }
 
 /// 换了一份歌词时交给界面的全部内容。
@@ -174,14 +175,14 @@ impl LyricFeed {
         self.staged.set(Some(at_ms));
     }
 
-    /// 歌放到第几毫秒。没播放器时给 `None`。
+    /// 此刻听到第几毫秒。没播放器时给 `None`。
     pub(crate) fn position_ms(&self) -> Option<i64> {
         #[cfg(test)]
         if let Some(at_ms) = self.staged.get() {
             return Some(at_ms);
         }
         let player = self.player.as_ref().as_ref().ok()?;
-        Some(player.position().as_millis() as i64)
+        Some(player.heard().as_millis() as i64)
     }
 
     /// 唱到第几行。没歌词、还在前奏、或没播放器时给 `None`。

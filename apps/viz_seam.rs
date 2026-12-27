@@ -47,12 +47,12 @@ impl Stage {
     fn words(
         &mut self,
         controls: &ui::VizControls,
-        lyrics: render3d::LyricUpdate<'_>,
+        scored: Scored<'_>,
         width: u32,
         height: u32,
     ) -> ui::Painted {
         painted(self.words.paint(&words_frame(
-            controls, lyrics, width, height,
+            controls, scored, width, height,
         )))
     }
 
@@ -60,18 +60,18 @@ impl Stage {
     fn diorama(
         &mut self,
         controls: &ui::VizControls,
-        lyrics: render3d::LyricUpdate<'_>,
+        scored: Scored<'_>,
         width: u32,
         height: u32,
     ) -> ui::Painted {
-        let news = news(controls, lyrics);
+        let news = news(controls, scored);
         let opens = self.handover.opens(
             self.diorama.ready(),
             self.words.resting(),
         );
         if opens {
             let shown = self.diorama.paint(&words_frame(
-                controls, lyrics, width, height,
+                controls, scored, width, height,
             ));
             if self.diorama.ready() {
                 self.words.keep(news);
@@ -85,7 +85,7 @@ impl Stage {
             self.diorama.prepare();
         }
         let mut shown =
-            self.words(controls, lyrics, width, height);
+            self.words(controls, scored, width, height);
         // 没在放歌时也要等到布景备好、换过去的那一帧。
         shown.settling |= self.diorama.preparing()
             || (self.diorama.ready()
@@ -139,10 +139,10 @@ impl Stage {
     fn keep_others(
         &mut self,
         controls: &ui::VizControls,
-        lyrics: render3d::LyricUpdate<'_>,
+        scored: Scored<'_>,
     ) {
         let kept = cover(&controls.cover);
-        let news = news(controls, lyrics);
+        let news = news(controls, scored);
         let effect = controls.effect;
         if !matches!(effect, WORDS | DIORAMA) {
             self.words.keep(news);
@@ -160,22 +160,30 @@ impl Stage {
     }
 }
 
+/// 换了才有的两份谱子。
+#[derive(Clone, Copy)]
+struct Scored<'a> {
+    lyrics: render3d::LyricUpdate<'a>,
+    rhythm: render3d::RhythmUpdate<'a>,
+}
+
 /// 化字与走进封面都要收的消息。
 fn news<'a>(
     controls: &'a ui::VizControls,
-    lyrics: render3d::LyricUpdate<'a>,
+    scored: Scored<'a>,
 ) -> render3d::News<'a> {
     render3d::News {
         cover: cover(&controls.cover),
         depth: depth(&controls.depth),
-        lyrics,
+        lyrics: scored.lyrics,
+        rhythm: scored.rhythm,
     }
 }
 
 /// 化字与走进封面都要的那一份。
 fn words_frame<'a>(
     controls: &'a ui::VizControls,
-    lyrics: render3d::LyricUpdate<'a>,
+    scored: Scored<'a>,
     width: u32,
     height: u32,
 ) -> render3d::WordsFrame<'a> {
@@ -195,7 +203,7 @@ fn words_frame<'a>(
         position_ms: controls.position_ms,
         still: controls.still,
         audio: &controls.audio,
-        news: news(controls, lyrics),
+        news: news(controls, scored),
         pointer: pointer(controls.pointer),
         placement: placement(controls.placement),
         words: render3d::WordStage {
@@ -227,20 +235,27 @@ impl ui::Painter for Stage {
         height: u32,
     ) -> Option<ui::Painted> {
         let verses = verses(&controls.lyrics);
-        let lyrics = verses.as_deref().map_or(
-            render3d::LyricUpdate::Unchanged,
-            render3d::LyricUpdate::Show,
-        );
-        self.keep_others(controls, lyrics);
+        let stretches = stretches(&controls.rhythm);
+        let scored = Scored {
+            lyrics: verses.as_deref().map_or(
+                render3d::LyricUpdate::Unchanged,
+                render3d::LyricUpdate::Show,
+            ),
+            rhythm: stretches.as_deref().map_or(
+                render3d::RhythmUpdate::Unchanged,
+                render3d::RhythmUpdate::Show,
+            ),
+        };
+        self.keep_others(controls, scored);
         Some(match controls.effect {
             WORDS => {
-                self.words(controls, lyrics, width, height)
+                self.words(controls, scored, width, height)
             }
             TERRAIN => {
                 self.terrain(controls, width, height)
             }
             DIORAMA => self
-                .diorama(controls, lyrics, width, height),
+                .diorama(controls, scored, width, height),
             _ => self.sleeve(controls, width, height),
         })
     }
@@ -330,6 +345,32 @@ fn verses(
             text,
             gloss,
         }
+    });
+    Some(copied.collect())
+}
+
+/// 换了一份节奏才有;没有新消息是 `None`,还没听出来是空的一份。
+fn stretches(
+    rhythm: &ui::VizRhythm,
+) -> Option<Vec<render3d::Stretch>> {
+    let ui::VizRhythm::Show(stretches) = rhythm else {
+        return None;
+    };
+    let copied = stretches.iter().flat_map(|all| {
+        all.iter().map(|stretch| {
+            let ui::VizStretch {
+                start,
+                end,
+                loudness,
+                beats,
+            } = *stretch;
+            render3d::Stretch {
+                start,
+                end,
+                loudness,
+                beats,
+            }
+        })
     });
     Some(copied.collect())
 }

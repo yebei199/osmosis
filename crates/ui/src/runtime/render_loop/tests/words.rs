@@ -317,3 +317,29 @@ fn the_diorama_follows_line_changes() {
         now,
     );
 }
+
+/// 节奏听出来了才给,一首给一次;换了歌,旧的当场撤掉。
+#[test]
+fn a_rhythm_is_handed_over_once_per_song() {
+    let (ui, mut frame_loop, calls) = singing(0);
+    let now = Instant::now();
+    let heard = frame_loop.feeds.rhythm.clone();
+    let mut handed = |song: &str| {
+        ui.global::<Player>().set_now_id(song.into());
+        frame_loop.frame(&ui, now);
+        last(&calls, |shot| shot.passages)
+    };
+    let passage = audio::rhythm::Passage {
+        start: 0.0,
+        end: 2.0,
+        level: -12.0,
+        beats: None,
+    };
+    assert_eq!(handed("a"), None, "还没听出来");
+
+    heard.store("a".to_owned(), &[passage; 3]);
+    assert_eq!(handed("a"), Some(3));
+    assert_eq!(handed("a"), None, "同一份又给了一遍");
+    assert_eq!(handed("b"), Some(0), "旧的没撤");
+    assert_eq!(handed("b"), None);
+}

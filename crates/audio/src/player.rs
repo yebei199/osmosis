@@ -193,6 +193,11 @@ impl Player {
         self.shared.position()
     }
 
+    /// 此刻听到第几秒,逐帧连续(见 [`SyncShared::heard`])。画面照它走。
+    pub fn heard(&self) -> core::time::Duration {
+        self.shared.heard(crate::clock::monotonic_ns())
+    }
+
     /// 跳到某个时间点。**下场有两种,别只看返回值。**
     ///
     /// `Err`:当场就知道跳不动 —— 格式不支持、这条流只进不退、或者压根没有

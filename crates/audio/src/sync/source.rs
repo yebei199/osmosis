@@ -85,6 +85,9 @@ impl<S: Source + Send + 'static> Feed for SourceFeed<S> {
 type SeekRequest =
     (Duration, mpsc::Sender<Result<(), SeekError>>);
 
+/// 推出来的位置与刚交给声卡的差过这么多,是配对过时了(刚跳转、断过流),不照它推。
+const STALE_NS: u64 = 500_000_000;
+
 /// 回调线程攒着、还没被持流线程取走的诊断最多这么多条。每类一秒最多一条，持流线程
 /// 至多 250ms 醒一次，64 条是好几倍的余量;满了就丢，不等。
 const NOTE_BACKLOG: usize = 64;
@@ -291,6 +294,29 @@ impl SyncShared {
     /// 放到媒体的哪里：最近出声的那一帧;跳转之后立刻是跳到的那一刻，暂停着也一样。
     pub fn position(&self) -> Duration {
         let ns = self.position_ns.load(Ordering::Relaxed);
+        Duration::from_nanos(ns.max(0) as u64)
+    }
+
+    /// 本机单调时钟走到 `now_ns` 这一刻,耳朵听到媒体的哪里。[`Self::position`] 一块一块地跳,
+    /// 这里按最近一块的呈现时刻推,块与块之间也连续,画面照它动才不会一顿一顿。
+    pub fn heard(&self, now_ns: i64) -> Duration {
+        let written =
+            self.position_ns.load(Ordering::Relaxed);
+        let heard = self
+            .pairing()
+            .filter(|_| {
+                self.sounding.load(Ordering::Relaxed)
+                    && !self.is_paused()
+            })
+            .map(|(present, media)| {
+                media.saturating_add(
+                    now_ns.saturating_sub(present),
+                )
+            })
+            .filter(|heard| {
+                heard.abs_diff(written) < STALE_NS
+            });
+        let ns = heard.unwrap_or(written);
         Duration::from_nanos(ns.max(0) as u64)
     }
 

@@ -570,6 +570,35 @@ fn each_block_pairs_its_presentation_time_with_the_media_position()
     );
 }
 
+/// 耳朵听到的位置跟着时钟连续走:一块交出去还没响,就还在它前面;跳转、暂停后不照旧配对推。
+#[test]
+fn the_heard_position_runs_smoothly_between_blocks() {
+    let shared = SyncShared::new();
+    let mut source = SyncSource::new(
+        FakeFeed::mono(10_000),
+        shared.clone(),
+    );
+    let ms = |n| Duration::from_millis(n);
+    assert_eq!(shared.heard(5_000 * MS), ms(0), "还没有块");
+
+    shared.block(5_000 * MS, 20);
+    take(&mut source, 20);
+    shared.block(5_020 * MS, 20);
+    take(&mut source, 20);
+    assert_eq!(shared.position(), ms(39), "整块已经交了");
+    assert_eq!(shared.heard(5_012 * MS), ms(12));
+    assert_eq!(shared.heard(5_020 * MS), ms(20));
+    assert_eq!(shared.heard(5_033 * MS), ms(33));
+    assert_eq!(
+        shared.heard(9_000 * MS),
+        ms(39),
+        "断流之后不接着往前推"
+    );
+
+    shared.pause();
+    assert_eq!(shared.heard(5_030 * MS), ms(39));
+}
+
 /// 跳到两帧之间(跟随器按时间线算出来的位置几乎都带小数):从那一帧插值往下放，不越界。
 /// 从前把手上的起点按四舍五入定、读指针按向下取整算，差出的一帧让下标成了负数，
 /// 声卡回调线程当场 panic,那台从此一声不出(⑤ 多实例验证时撞上)。

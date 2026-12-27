@@ -5,7 +5,8 @@ use bevy::math::UVec2;
 use slint::wgpu_29::wgpu;
 use slint::wgpu_29::wgpu::util::DeviceExt;
 
-use super::casting::{GRID, LOOSE};
+use super::casting::{GRID, LOOSE, SAND};
+use super::cloud::{Cloud, Shape};
 use super::lines::Act;
 use super::look::Uniforms;
 use crate::canvas::{
@@ -15,8 +16,9 @@ use crate::canvas::{
 
 /// 没有封面时粒子的颜色:中性的灰。`diorama.wgsl` 的 `BARE` 是同一个颜色。
 const BARE_PIXEL: [u8; 4] = [104, 106, 112, 255];
-/// 没有远近图时处处一样近:着色器按近处放大粒子,取中间偏近,图换上时大小不跳。
-const BARE_NEAR: u8 = 178;
+/// 没有远近图时的一片:中间偏近,正对着人,不鼓。
+const BARE_CHIP: [[f32; 4]; 2] =
+    [[0.7, 0.0, 0.0, 0.0], [0.0; 4]];
 
 /// 场景与光晕的格式:粒子的光是叠加的,会大于 1。
 const LIGHT: wgpu::TextureFormat =
@@ -26,8 +28,17 @@ const LIGHT: wgpu::TextureFormat =
 const NEAR_SHRINK: u32 = 4;
 const FAR_SHRINK: u32 = 16;
 
-/// 一颗粒子的落点是四个浮点数。
-const GOAL_BYTES: u64 = size_of::<[f32; 4]>() as u64;
+/// 实例数据四个浮点数一份。
+const ROW_BYTES: u64 = size_of::<[f32; 4]>() as u64;
+
+/// 一张封面的立体,传上显卡之后的样子。
+pub(crate) struct Figure {
+    front: wgpu::Buffer,
+    behind: wgpu::Buffer,
+    /// 背后那一层几片。
+    backed: u32,
+    pub shape: Shape,
+}
 
 /// 跟着画布尺寸走的中间纹理。
 struct Field {
@@ -69,6 +80,8 @@ pub(crate) struct Brush {
     program: Program,
     backdrop: wgpu::RenderPipeline,
     settled: wgpu::RenderPipeline,
+    behind: wgpu::RenderPipeline,
+    flow: wgpu::RenderPipeline,
     loose: wgpu::RenderPipeline,
     blur: wgpu::RenderPipeline,
     join: wgpu::RenderPipeline,
@@ -76,14 +89,14 @@ pub(crate) struct Brush {
     uniforms: wgpu::Buffer,
     /// 四趟模糊各自的 uniform。
     glow: [wgpu::Buffer; 4],
-    /// 谁都没有落点:游离的粒子全在星尘与丝带上。
+    /// 谁都没有落点:台上没有字。
     nowhere: wgpu::Buffer,
     /// 没有字的浓度图。
     blank: wgpu::TextureView,
     /// 没有封面时的那张。
     bare: wgpu::TextureView,
-    /// 没有远近图时的那张。
-    flat: wgpu::TextureView,
+    /// 没有远近图时的那一张平的。
+    flat: Figure,
     field: Option<Field>,
 }
 
@@ -104,10 +117,18 @@ impl Brush {
                 depth: Some(underneath()),
                 ..Style::sheet("backdrop", LIGHT)
             }),
-            settled: program.pipeline(&particles(
-                ["settled_vertex", "settled_fragment"],
+            settled: chip_pipeline(
+                &program,
+                "settled_vertex",
+            ),
+            behind: chip_pipeline(
+                &program,
+                "behind_vertex",
+            ),
+            flow: program.pipeline(&particles(
+                ["flow_vertex", "loose_fragment"],
                 &[],
-                true,
+                false,
             )),
             loose: loose_pipeline(&program),
             blur,
@@ -121,8 +142,9 @@ impl Brush {
             glow: std::array::from_fn(|_| {
                 program.uniforms::<Uniforms>()
             }),
-            nowhere: Self::goals(
+            nowhere: rows(
                 &gpu,
+                "words goals",
                 &vec![[0.0; 4]; LOOSE as usize],
             ),
             blank: pixel(
@@ -135,11 +157,22 @@ impl Brush {
                 wgpu::TextureFormat::Rgba8Unorm,
                 &BARE_PIXEL,
             ),
-            flat: pixel(
-                "words flat",
-                wgpu::TextureFormat::R8Unorm,
-                &[BARE_NEAR],
-            ),
+            flat: Figure {
+                front: rows(
+                    &gpu,
+                    "words flat",
+                    BARE_CHIP
+                        .repeat((GRID * GRID) as usize)
+                        .as_slice(),
+                ),
+                behind: rows(
+                    &gpu,
+                    "words nothing behind",
+                    &[[0.0; 4]; 2],
+                ),
+                backed: 0,
+                shape: Shape::default(),
+            },
             field: None,
             program,
             gpu,
@@ -155,18 +188,32 @@ impl Brush {
         gpu: &Gpu,
         goals: &[[f32; 4]],
     ) -> wgpu::Buffer {
-        let bytes: Vec<u8> = goals
-            .as_flattened()
-            .iter()
-            .flat_map(|value| value.to_ne_bytes())
-            .collect();
-        gpu.device.create_buffer_init(
-            &wgpu::util::BufferInitDescriptor {
-                label: Some("words goals"),
-                contents: &bytes,
-                usage: wgpu::BufferUsages::VERTEX,
-            },
-        )
+        rows(gpu, "words goals", goals)
+    }
+
+    /// 算好的一张封面传上去。
+    pub(crate) fn figure(&self, cloud: &Cloud) -> Figure {
+        let nothing = [[0.0; 4]; 2];
+        let behind = if cloud.behind.is_empty() {
+            &nothing
+        } else {
+            cloud.behind.as_slice()
+        };
+        Figure {
+            front: rows(
+                &self.gpu,
+                "words front",
+                &cloud.front,
+            ),
+            behind: rows(&self.gpu, "words behind", behind),
+            backed: (cloud.behind.len() / 2) as u32,
+            shape: cloud.shape,
+        }
+    }
+
+    /// 没有远近图时画的那一张。
+    pub(crate) fn flat(&self) -> &Figure {
+        &self.flat
     }
 
     /// 封面按原有的编码存,着色器里也这么算;带整条 mip 链,平均明暗从高几级取。
@@ -180,20 +227,6 @@ impl Brush {
             size,
             wgpu::TextureFormat::Rgba8Unorm,
             rgba,
-        )
-    }
-
-    /// 远近图:单通道,255 最近。
-    pub(crate) fn depth(
-        &self,
-        size: (u32, u32),
-        near: &[u8],
-    ) -> wgpu::TextureView {
-        self.gpu.upload(
-            "words depth",
-            size,
-            wgpu::TextureFormat::R8Unorm,
-            near,
         )
     }
 
@@ -218,12 +251,12 @@ impl Brush {
         }
     }
 
-    /// 画一帧。`covers` 是换封面的两头,`None` 是没有封面;`depth` 是远近图。
+    /// 画一帧。`covers` 是换封面的两头,`None` 是没有封面;`figure` 是封面的立体。
     pub(crate) fn paint(
         &self,
         canvas: &Canvas,
         covers: [Option<&wgpu::TextureView>; 2],
-        depth: Option<&wgpu::TextureView>,
+        figure: &Figure,
         act: &Act<'_>,
         look: &Uniforms,
     ) {
@@ -243,13 +276,20 @@ impl Brush {
             line.map_or(&self.nowhere, |line| &line.goals)
         });
         let goals = [leaving, coming];
+        let (front, behind) =
+            ([&figure.front], [&figure.behind]);
         let scene = &field.scene;
         let [near_across, near] = &field.near;
         let [far_across, far] = &field.far;
-        let scene_bind = bind(
-            &self.uniforms,
-            [was, now, depth.unwrap_or(&self.flat)],
-        );
+        let scene_bind =
+            bind(&self.uniforms, [was, now, &self.blank]);
+        let grains = |pipeline, buffers, instances| Draw {
+            pipeline,
+            bind: &scene_bind,
+            buffers,
+            vertices: 4,
+            instances,
+        };
         // 四趟模糊,一趟吃上一趟的结果。
         let blurs = [
             (scene, near_across),
@@ -274,20 +314,14 @@ impl Brush {
             depth: Some(&field.depth),
             draws: vec![
                 Draw::sheet(&self.backdrop, &scene_bind),
-                Draw {
-                    pipeline: &self.settled,
-                    bind: &scene_bind,
-                    buffers: &[],
-                    vertices: 4,
-                    instances: GRID * GRID,
-                },
-                Draw {
-                    pipeline: &self.loose,
-                    bind: &scene_bind,
-                    buffers: &goals,
-                    vertices: 4,
-                    instances: LOOSE,
-                },
+                grains(&self.settled, &front, GRID * GRID),
+                grains(
+                    &self.behind,
+                    &behind,
+                    figure.backed,
+                ),
+                grains(&self.flow, &[], SAND),
+                grains(&self.loose, &goals, LOOSE),
             ],
         }];
         passes.extend(blur_binds.iter().zip(blurs).map(
@@ -339,27 +373,72 @@ fn particles<'a>(
     }
 }
 
-/// 游离的粒子:离场的、当前的一句里的落点各占一份实例数据。
+/// 游离的粒子:离场的、当前的一句里的落点各占一块缓冲。
 fn loose_pipeline(
     program: &Program,
 ) -> wgpu::RenderPipeline {
-    let slots = [0, 1].map(|shader_location| {
-        [wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x4,
-            offset: 0,
-            shader_location,
-        }]
-    });
-    let buffers = slots.each_ref().map(|attributes| {
-        wgpu::VertexBufferLayout {
-            array_stride: GOAL_BYTES,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes,
-        }
-    });
+    let slots = [[row(0, 0)], [row(1, 0)]];
+    let buffers = slots
+        .each_ref()
+        .map(|slot| instanced(slot, ROW_BYTES));
     program.pipeline(&particles(
         ["loose_vertex", "loose_fragment"],
         &buffers,
         false,
     ))
+}
+
+/// 封面的一片两份实例数据,挨着排在同一块缓冲里。
+fn chip_pipeline(
+    program: &Program,
+    vertex: &str,
+) -> wgpu::RenderPipeline {
+    let slots = [row(0, 0), row(1, ROW_BYTES)];
+    program.pipeline(&particles(
+        [vertex, "settled_fragment"],
+        &[instanced(&slots, 2 * ROW_BYTES)],
+        true,
+    ))
+}
+
+fn row(
+    shader_location: u32,
+    offset: u64,
+) -> wgpu::VertexAttribute {
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset,
+        shader_location,
+    }
+}
+
+fn instanced(
+    attributes: &[wgpu::VertexAttribute],
+    array_stride: u64,
+) -> wgpu::VertexBufferLayout<'_> {
+    wgpu::VertexBufferLayout {
+        array_stride,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes,
+    }
+}
+
+/// 实例数据传上显卡。不能是空的。
+fn rows(
+    gpu: &Gpu,
+    label: &str,
+    rows: &[[f32; 4]],
+) -> wgpu::Buffer {
+    let bytes: Vec<u8> = rows
+        .as_flattened()
+        .iter()
+        .flat_map(|value| value.to_ne_bytes())
+        .collect();
+    gpu.device.create_buffer_init(
+        &wgpu::util::BufferInitDescriptor {
+            label: Some(label),
+            contents: &bytes,
+            usage: wgpu::BufferUsages::VERTEX,
+        },
+    )
 }

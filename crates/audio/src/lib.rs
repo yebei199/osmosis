@@ -15,9 +15,11 @@ mod output;
 pub use output::route::{Route, current as route};
 pub mod pcm;
 mod range_stream;
+pub mod rhythm;
 pub mod spectrum;
 mod stream_client;
 mod stream_source;
+pub mod survey;
 pub mod sync;
 
 pub use stream_source::{

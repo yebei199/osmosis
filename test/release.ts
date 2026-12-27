@@ -20,7 +20,9 @@ process.on("exit", () => rmSync(work, { recursive: true, force: true }));
 const TAG = "v7.8.9";
 const API = "https://api.example.invalid";
 const DIGEST = `sha256:${"a".repeat(64)}`;
-const GOOD_BINARY = `\0${API}\0Slint MCP server listening on http://\0MainWindow\0`;
+const MODEL = "weights";
+const MODEL_HASH = createHash("sha256").update(MODEL).digest("hex");
+const GOOD_BINARY = `\0${API}\0Slint MCP server listening on http://\0MainWindow\0${MODEL}\0`;
 const ASSETS = ["osmosis-desktop-x86_64-linux.zst", "io.github.osmosis.desktop", "io.github.osmosis.svg", "sha256sums.txt"];
 
 type FakeRelease = { isDraft: boolean; assets: { name: string; state: string; digest: string }[]; notes: string };
@@ -34,6 +36,8 @@ type World = {
   corruptUploads: boolean;
   viewError: string;
   moveTagTo: string;
+  /** GitHub 上那份权重的内容,空的就是没有。 */
+  model: string;
 };
 
 // ---- 假命令:都读写同一份 world.json,调用逐条记进 calls ----
@@ -81,6 +85,9 @@ else die("假 gh 不认识:" + args.join(" "), 2);`),
   docker: fake(`
 if (args[0] === "wait") console.log(world.buildExit);
 else if (args[0] !== "build" && args[0] !== "logs") die("假 docker 不认识:" + args.join(" "), 2);`),
+  curl: fake(`
+if (!world.model) die("curl: (22) 404", 22);
+fs.writeFileSync(after("-o"), world.model);`),
   "heavy-run": fake(`
 const cmd = args.slice(args.indexOf("--") + 1);
 process.exit(require("node:child_process").spawnSync(cmd[0], cmd.slice(1), { stdio: "inherit" }).status);`),
@@ -123,6 +130,8 @@ class Case {
     writeFileSync(join(this.repo, "rust-toolchain.toml"), '[toolchain]\nchannel = "nightly-2000-01-01"\n');
     writeFileSync(join(this.repo, "assets/io.github.osmosis.desktop"), "desktop");
     writeFileSync(join(this.repo, "assets/io.github.osmosis.svg"), "svg");
+    mkdirSync(join(this.repo, "crates/audio"), { recursive: true });
+    writeFileSync(join(this.repo, "crates/audio/beat-model.sha256"), `${MODEL_HASH}  beat.onnx\n`);
     writeFileSync(join(this.repo, "marker"), "committed");
     sh(["git", "init", "-q", "-b", "master"], this.repo);
     sh(["git", "add", "-A"], this.repo);
@@ -135,7 +144,7 @@ class Case {
     this.world = {
       canWrite: true, release: null, digestNote: `server-image-digest=${DIGEST}\n\nghcr.io/x/y@${DIGEST}\n`,
       run: { databaseId: 1, status: "completed", conclusion: "success", url: "https://run.invalid/1" },
-      binary: GOOD_BINARY, buildExit: 0, corruptUploads: false, viewError: "", moveTagTo: "", ...world,
+      binary: GOOD_BINARY, buildExit: 0, corruptUploads: false, viewError: "", moveTagTo: "", model: MODEL, ...world,
     };
   }
 
@@ -275,6 +284,7 @@ const BAD_BINARIES: [string, string, string][] = [
   ["混进了本机地址", `${GOOD_BINARY}http://127.0.0.1:3000`, "地址"],
   ["没编进 MCP", GOOD_BINARY.replace("Slint MCP server listening on http://", ""), "MCP"],
   ["没嵌调试信息", GOOD_BINARY.replace("MainWindow", ""), "调试信息"],
+  ["没编进权重", GOOD_BINARY.replace(MODEL, ""), "权重"],
 ];
 for (const [name, binary, message] of BAD_BINARIES) {
   console.log(`产物校验:${name}`);
@@ -304,6 +314,23 @@ for (const [name, make, message] of REFUSALS) {
   const c = make();
   const r = c.run();
   check("报错,没编没建 Release", !r.ok && r.output.includes(message) && !r.calls.includes(COMPILED) && c.world.release === null, r.output);
+}
+
+{
+  console.log("听拍子的权重");
+  const c = new Case();
+  const r = c.run("build");
+  const called = (...parts: string[]) => r.calls.split("\n").some((line) => parts.every((part) => line.includes(part)));
+  check("没有就按钉住的名字下", r.ok && called("curl ", "/o/r/releases/download/beat-model/beat.onnx"), r.calls);
+  check("交给了容器", called(".onnx:/beat-model.onnx:ro ", "OSMOSIS_BEAT_MODEL=/beat-model.onnx"), r.calls);
+  rmSync(join(c.dir, "out"), { recursive: true });
+  const again = c.run("build");
+  check("下过就不再下", again.ok && !again.calls.includes("curl "), again.calls);
+  for (const [what, model] of [["下不到", ""], ["内容对不上哈希", "tampered"]] as const) {
+    const bad = new Case({ model });
+    const refused = bad.run("build");
+    check(`${what}:停下,不编`, !refused.ok && !refused.calls.includes(COMPILED), refused.output);
+  }
 }
 
 {

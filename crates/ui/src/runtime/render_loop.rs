@@ -260,6 +260,9 @@ impl FrameLoop {
                 &self.feeds.lyrics,
                 cue,
                 Taken {
+                    rhythm: self.feeds.rhythm.of(&ui
+                        .global::<Player>()
+                        .get_now_id()),
                     audio,
                     cover,
                     depth: self.depth.take(),

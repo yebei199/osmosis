@@ -28,3 +28,8 @@ Third-party notices:
   flowing cover backdrop in crates/render3d/src/flow.rs,
   crates/render3d/src/flow/ and crates/render3d/src/flow.wgsl from its
   fluid_backdrop.rs and fluid_backdrop.hlsl. All are modified.
+
+  Beat This! - https://github.com/CPJKU/beat_this
+  Licensed under the MIT License (full text in crates/audio/MODEL-LICENSE).
+  The desktop packages embed its "small0" weights, converted to ONNX in half
+  precision, to find the beats of a song.

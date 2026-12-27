@@ -1,9 +1,10 @@
 use std::num::NonZero;
-use std::sync::mpsc;
+use std::time::Duration;
 
 use rodio::buffer::SamplesBuffer;
 
 use super::*;
+use crate::survey::listen;
 
 const RATE: u32 = 48_000;
 
@@ -27,6 +28,16 @@ fn square(
         NonZero::new(RATE).expect("非零"),
         samples,
     )
+}
+
+fn levels_of(
+    source: SamplesBuffer,
+    duration: Duration,
+    wanted: &dyn Fn() -> bool,
+) -> Option<Vec<f32>> {
+    let mut energy = Energy::default();
+    listen(source, wanted, |power, _| energy.push(power))?;
+    energy.levels(duration.as_secs_f64() * f64::from(RATE))
 }
 
 fn heard(
@@ -148,89 +159,4 @@ fn resampling_averages_what_each_part_covers() {
     close(resample(&[0.0, 1.0], 4), &[0.0, 0.0, 1.0, 1.0]);
     // 三份变两份:第一份盖住整个 0 与半个 0.6,第二份盖住另外半个与整个 0.9
     close(resample(&[0.0, 0.6, 0.9], 2), &[0.2, 0.8]);
-}
-
-/// 一个真的 WAV 文件,与播完它的那一路流。
-fn whole_song(dir: &Path, name: &str) -> StreamHealth {
-    let path = dir.join(name);
-    std::fs::write(
-        &path,
-        crate::loader::tests::wav(44_100),
-    )
-    .expect("写测试音频");
-    let health = StreamHealth::default();
-    health.keep_file(path);
-    health
-}
-
-/// 手上正忙时又排了两首:只量最新那首,中间那首直接丢掉。
-#[test]
-fn only_the_latest_song_in_line_is_measured() {
-    let dir = tempfile::tempdir().expect("临时目录");
-    let meter = Meter::default();
-    meter.0.bench().working = true;
-    let (sender, done) = mpsc::channel();
-    for name in ["早", "晚"] {
-        let sender = sender.clone();
-        assert!(meter.measure(
-            &whole_song(dir.path(), name),
-            Duration::ZERO,
-            move |levels| {
-                sender
-                    .send((name, levels.len()))
-                    .expect("还在等");
-            },
-        ));
-    }
-    drop(sender);
-    meter.0.work();
-    assert_eq!(
-        done.iter().collect::<Vec<_>>(),
-        [("晚", PARTS)]
-    );
-    assert!(!meter.0.bench().working);
-}
-
-/// 整首没下完不量;解不开的不交结果,台子照样空出来给下一首。
-#[test]
-fn unfinished_or_broken_songs_yield_nothing() {
-    let dir = tempfile::tempdir().expect("临时目录");
-    let meter = Meter::default();
-    assert!(!meter.measure(
-        &StreamHealth::default(),
-        Duration::ZERO,
-        |_| panic!("还没下完就量了"),
-    ));
-
-    let broken = dir.path().join("broken");
-    std::fs::write(&broken, b"<html>403</html>")
-        .expect("写坏文件");
-    let health = StreamHealth::default();
-    health.keep_file(broken);
-    meter.0.bench().working = true;
-    assert!(meter.measure(&health, Duration::ZERO, |_| {
-        panic!("解不开还交了结果")
-    }));
-    meter.0.work();
-    assert!(!meter.0.bench().working);
-}
-
-/// 后台线程那条路:量完在别的线程上交结果。
-#[test]
-fn a_song_is_measured_off_this_thread() {
-    let dir = tempfile::tempdir().expect("临时目录");
-    let (sender, done) = mpsc::channel();
-    assert!(Meter::default().measure(
-        &whole_song(dir.path(), "song"),
-        Duration::ZERO,
-        move |levels| {
-            let here = std::thread::current().id();
-            sender.send((here, levels)).expect("还在等");
-        },
-    ));
-    let (worker, levels) = done
-        .recv_timeout(Duration::from_secs(30))
-        .expect("该量得出来");
-    assert_ne!(worker, std::thread::current().id());
-    assert_eq!(levels.len(), PARTS);
 }

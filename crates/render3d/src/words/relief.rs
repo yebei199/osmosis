@@ -1,4 +1,4 @@
-//! 化字封面的远近:手上是哪张远近图、显出来几成。不碰 GPU,`T` 是一张远近图的贴图。
+//! 化字封面的远近:手上是哪张封面的立体、立起来几成。不碰 GPU,`T` 是传上显卡的那一份。
 //!
 //! 换封面时旧图先收平;新图到了、且已经收平,才换上并升起来。没图时是平的。
 
@@ -37,7 +37,7 @@ impl<T> Relief<T> {
         self.stale = self.map.is_some();
     }
 
-    /// 眼下这张封面的远近图到了。
+    /// 眼下这张封面的立体算好了。
     pub(crate) fn arrive(&mut self, map: T) {
         self.next = Some(map);
         self.stale = self.map.is_some();

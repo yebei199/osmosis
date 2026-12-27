@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { beatModel } from "./beat-model.ts";
 import { compile, recipe, type Stats } from "./compile.ts";
 import { run } from "./exec.ts";
 import type { Source } from "./source.ts";
@@ -36,8 +37,8 @@ export function parseSums(text: string): Hashes {
   );
 }
 
-/** 只看构建没报错不够:下面三样漏掉时构建照样成功,错在产物里。 */
-export function verify(binary: string): void {
+/** 只看构建没报错不够:下面四样漏掉时构建照样成功,错在产物里。 */
+export function verify(binary: string, model: string): void {
   const bytes = readFileSync(binary);
   const online = process.env.OSMOSIS_API_BASE ?? "";
   if (!bytes.includes(online) || bytes.includes("http://127.0.0.1:3000"))
@@ -48,6 +49,8 @@ export function verify(binary: string): void {
   // app.slint 根组件的类型名,嵌了调试信息才会写进二进制。缺了它端口照样通,元素树却是空壳(#99)。
   if (!bytes.includes("MainWindow"))
     throw new Error("产物没有嵌元素调试信息:SLINT_EMIT_DEBUG_INFO 没生效");
+  if (!bytes.includes(readFileSync(model)))
+    throw new Error("产物没有编进听拍子的权重:OSMOSIS_BEAT_MODEL 没生效");
 }
 
 type Record = { recipe: string; stats: Stats };
@@ -73,9 +76,10 @@ export function build(source: Source): Build {
 
   // 配方在开编前算:编译期间有人改了 release/,记下的也得是这次真正用的那份。
   const recipeUsed = recipe(source);
-  const stats = compile(source, partial);
+  const model = beatModel(source);
+  const stats = compile(source, model, partial);
   const binary = join(partial, "osmosis-desktop");
-  verify(binary);
+  verify(binary, model);
   run(["zstd", "-q", "-19", "-o", join(partial, BINARY), binary]);
   rmSync(binary);
   for (const name of ENTRY_FILES) copyFileSync(join(source.dir, "assets", name), join(partial, name));

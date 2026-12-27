@@ -570,12 +570,14 @@ dependencies = [
  "rodio",
  "rustfft",
  "serde_json",
+ "sha2",
  "similar-asserts",
  "stream-download",
  "tempfile",
  "tokio",
  "tower-layer",
  "tower-service",
+ "tract-onnx",
  "zbus 6.9.0",
 ]
 

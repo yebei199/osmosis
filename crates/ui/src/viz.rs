@@ -30,6 +30,8 @@ pub struct VizControls {
     pub effect: i32,
     /// 整首歌词,换了一份才给。
     pub lyrics: VizLyrics,
+    /// 整首歌的节奏,换了一份才给。
+    pub rhythm: VizRhythm,
     /// 主体摆在窗口的哪儿、多大。版式由 `playpage.slint` 算,render3d 只管照做。
     pub placement: VizPlacement,
     /// 字摆在哪、多大、显几成。同样由 `playpage.slint` 算。
@@ -52,6 +54,25 @@ pub enum VizLyrics {
     #[default]
     Unchanged,
     Show(std::rc::Rc<[VizVerse]>),
+}
+
+/// 歌里的一段:有稳定拍子的一个小节,或一段没有的。时刻是歌曲里的秒。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VizStretch {
+    pub start: f64,
+    pub end: f64,
+    /// 这一段的均方根响度,分贝,满幅是 0。
+    pub loudness: f32,
+    /// 从首拍起均分成几拍;0 是没有稳定的拍子。
+    pub beats: u8,
+}
+
+/// 节奏这一帧的去向。还没听出来、换歌了 = `Show(None)`。
+#[derive(Clone, Debug, Default)]
+pub enum VizRhythm {
+    #[default]
+    Unchanged,
+    Show(Option<std::sync::Arc<[VizStretch]>>),
 }
 
 /// 字摆在哪。归一到窗口宽高(0..1,左上原点)。

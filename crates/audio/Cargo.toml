@@ -13,6 +13,9 @@ stream-download.workspace = true
 tempfile.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
 rustfft = "6"
+# 听拍子的模型(见 src/rhythm)。纯 Rust,安卓不必带别的库;与 depth 同一版。
+# 缺省特性只多出几种用不到的注意力算子。
+tract-onnx = { version = "0.23.12", default-features = false }
 # 只用来记流的失联与重连。各平台入口已各自装好 logger。
 log.workspace = true
 # 自定义流(见 src/range_stream.rs)要实现 Stream,以及转发 Bytes。
@@ -50,6 +53,10 @@ ndk = { version = "0.9", default-features = false, features = ["audio", "api-lev
 # jni 0.22;JavaVM 与 Activity 从 android-activity 登记的 ndk-context 里取。
 jni = "0.22"
 ndk-context = "0.1"
+
+# 核对编进去的那份权重(见 build.rs)。与 server 同一版。
+[build-dependencies]
+sha2 = "0.11"
 
 [dev-dependencies]
 similar-asserts.workspace = true

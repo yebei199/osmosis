@@ -9,7 +9,7 @@ if [ "$(du -sm /cache/target | cut -f1)" -gt "$TARGET_CAP_MIB" ]; then
 fi
 
 # mcp feature 与 SLINT_EMIT_DEBUG_INFO 缺一不可,理由见 apps/desktop/Cargo.toml 的 [features]。
-# OSMOSIS_API_BASE 由调用方给:它是 option_env!,编译期烘进二进制。
+# OSMOSIS_API_BASE 与 OSMOSIS_BEAT_MODEL 由调用方给,都在编译期进二进制。
 SECONDS=0
 SLINT_EMIT_DEBUG_INFO=1 cargo build --locked --release -p app-desktop --features mcp
 cp "$CARGO_TARGET_DIR/release/osmosis-desktop" /out/osmosis-desktop

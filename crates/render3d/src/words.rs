@@ -1,19 +1,21 @@
-//! 化字:封面是一片有远近的粒子,歌词从游离的粒子里来、化开回到它们里去(docs/adr/0047)。
+//! 化字:封面是立体的一团沙,跟着拍子涨落;歌词从沙里来、化开回到沙里去(docs/adr/0047)。
 //! 播放页的默认效果。
 //!
-//! - 封面的粒子按服务端算的远近图摆在空间里;换封面先收平,新图到了再升起来。
-//! - 游离的粒子平时是星尘和丝带,唱到一句就成股流进字里,唱完化开。总颗数固定。
+//! - 封面按服务端算的远近图立起来(`cloud`);换封面先收平,新的算好了再立起来。
+//! - 每一拍整张鼓一下、落一批沙,进新段落时镜头切近(`crate::score`)。
+//! - 游离的粒子平时有一小部分是星尘,唱到一句就流进字里,唱完化开。总颗数固定。
 //! - 下一句提前挂在当前句下面,小一号、暗一些、读得清;唱到时移上来点亮。所以快歌里
 //!   一句能读的时间是上一句加这一句。
 //! - 间奏里封面外圈旋成星系,开口前收回;换歌时整片旋开,新封面到了再收拢。
-//! - 画面只由此刻算出来:歌曲位置、播放页时钟、封面、最近几下鼓。
+//! - 画面只由此刻算出来:歌曲位置、播放页时钟、封面。跳到歌的哪里都接得上。
 //!
 //! `crate::lyric` 说此刻从哪句去哪句、下一句是谁、旋开几成,并管排版;`casting` 给游离的
-//! 粒子分落点,`lines` 把要上台的几句备好,`relief` 管远近图,`crate::stage` 管时钟、鼓点、
+//! 粒子分落点,`lines` 把要上台的几句备好,`relief` 管立起来几成,`crate::stage` 管时钟、
 //! 拖动、换封面与画布;`look` 把这些换算成一块 uniform,`brush` 照着画。
 
 mod brush;
 mod casting;
+mod cloud;
 mod lines;
 mod look;
 mod relief;
@@ -23,22 +25,28 @@ use slint::wgpu_29::wgpu;
 use crate::canvas::{Canvas, Gpu, Painted};
 use crate::lyric::script::whirl;
 use crate::motion::Tick;
+use crate::score::Score;
 use crate::seam::{
     CoverUpdate, DepthUpdate, LyricUpdate, News,
-    WordsFrame, fills, is_whole,
+    RhythmUpdate, WordsFrame, fills, is_whole,
 };
 use crate::stage::Stage;
-use brush::Brush;
+use brush::{Brush, Figure};
+use cloud::{Carver, Depth, Print};
 use lines::Lines;
-use look::{Room, Uniforms, seed_of};
+use look::{Moves, Room, Uniforms, seed_of};
 use relief::Relief;
 
 pub struct Words {
     brush: Brush,
     lines: Lines,
     stage: Stage<wgpu::TextureView>,
-    relief: Relief<wgpu::TextureView>,
-    /// 这张封面的种子,丝带怎么走由它定。
+    relief: Relief<Figure>,
+    /// 眼下这张封面的像素,等着远近图来了一起算。
+    print: Option<Print>,
+    carver: Carver,
+    score: Score,
+    /// 这张封面的种子,沙怎么打旋由它定。
     seed: u32,
     /// 上一次画的时候台上没有字。
     bare: bool,
@@ -55,6 +63,9 @@ impl Words {
             lines: Lines::new(fonts),
             stage: Stage::default(),
             relief: Relief::default(),
+            print: None,
+            carver: Carver::default(),
+            score: Score::default(),
             seed: 0,
             bare: true,
         }
@@ -74,7 +85,10 @@ impl Words {
         if let Some(canvas) = &canvas {
             self.draw(frame, canvas);
         }
-        self.stage.painted(canvas, self.relief.moving())
+        self.stage.painted(
+            canvas,
+            self.relief.moving() || self.carver.busy(),
+        )
     }
 
     /// 这一帧没在显示:只收下,不画。换封面与远近直接落到终态,切回来不补放。
@@ -101,6 +115,12 @@ impl Words {
         if let LyricUpdate::Show(verses) = news.lyrics {
             self.lines.rehearse(verses);
         }
+        if let RhythmUpdate::Show(stretches) = news.rhythm {
+            self.score = Score::arrange(stretches);
+        }
+        if let Some(cloud) = self.carver.take() {
+            self.relief.arrive(self.brush.figure(&cloud));
+        }
     }
 
     /// 坏尺寸、超出显卡上限的封面当没来过。
@@ -108,20 +128,27 @@ impl Words {
         let limit = self.brush.gpu().limit();
         let mut changed =
             matches!(cover, CoverUpdate::Clear);
+        let mut print = None;
         self.stage.turnover.follow(cover, |size, rgba| {
             changed = is_whole(size.0, size.1, rgba)
                 && size.0.max(size.1) <= limit;
             changed.then(|| {
                 self.seed = seed_of(rgba);
+                print = Some(Print {
+                    size,
+                    rgba: rgba.to_vec(),
+                });
                 self.brush.cover(size, rgba)
             })
         });
         if changed {
+            self.print = print;
+            self.carver.forget();
             self.relief.clear();
         }
     }
 
-    /// 坏的远近图同样当没来过。
+    /// 坏的远近图同样当没来过。一张封面只算一次立体。
     fn change_depth(&mut self, depth: DepthUpdate<'_>) {
         let DepthUpdate::Show(width, height, near) = depth
         else {
@@ -129,10 +156,15 @@ impl Words {
         };
         let size = (width, height);
         if fills(size, 1, near)
-            && width.max(height) <= self.brush.gpu().limit()
+            && let Some(print) = self.print.take()
         {
-            self.relief
-                .arrive(self.brush.depth(size, near));
+            self.carver.ask(
+                print,
+                Depth {
+                    size,
+                    near: near.to_vec(),
+                },
+            );
         }
     }
 
@@ -161,6 +193,16 @@ impl Words {
             whirled,
             self.seed,
         );
+        let moves = if frame.still {
+            Moves::default()
+        } else {
+            moves(&self.score, frame.position_ms)
+        };
+        let figure = self
+            .relief
+            .map()
+            .unwrap_or_else(|| self.brush.flat());
+        look.dance(&moves, &figure.shape);
         let act = self.lines.act(
             self.brush.gpu(),
             room.spec(),
@@ -177,9 +219,18 @@ impl Words {
         self.brush.paint(
             canvas,
             self.stage.turnover.sides(),
-            self.relief.map(),
+            figure,
             &act,
             &look,
         );
+    }
+}
+
+fn moves(score: &Score, position_ms: i64) -> Moves {
+    let now = position_ms as f64 / 1000.0;
+    Moves {
+        pulse: score.pulse(now),
+        sands: score.sands(now),
+        close: score.close(now),
     }
 }

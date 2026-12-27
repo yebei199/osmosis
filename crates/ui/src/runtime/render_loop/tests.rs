@@ -72,6 +72,8 @@ struct Shot {
     still: bool,
     /// 这一次给了整份歌词的话,就是那一份。
     verses: Option<Vec<VizVerse>>,
+    /// 这一次给了节奏的话,它有几段;还没听出来是 0 段。
+    passages: Option<usize>,
     presence: f32,
 }
 
@@ -131,6 +133,12 @@ impl Painter for Recorder {
                     Some(verses.to_vec())
                 }
             },
+            passages: match &controls.rhythm {
+                VizRhythm::Unchanged => None,
+                VizRhythm::Show(all) => Some(
+                    all.as_ref().map_or(0, |all| all.len()),
+                ),
+            },
             presence: controls.words.presence,
         });
         Some(Painted {
@@ -182,6 +190,7 @@ fn setup() -> (MainWindow, FrameLoop, Rc<Pace>, Rc<Calls>) {
             lyrics: music::LyricFeed::silent(),
             cover: music::CoverFeed::default(),
             ink: music::InkFeed::default(),
+            rhythm: music::RhythmFeed::default(),
         },
     );
     (ui, frame_loop, pace, calls)

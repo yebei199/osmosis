@@ -10,7 +10,14 @@ pub(crate) const GRID: u32 = if cfg!(target_os = "android")
 } else {
     448
 };
-/// 游离的粒子多少颗:星尘、丝带,唱到一句就流进字里。
+/// 从封面上滑下来的沙最多多少颗,空中的几批平分。
+pub(crate) const SAND: u32 = if cfg!(target_os = "android")
+{
+    30_000
+} else {
+    90_000
+};
+/// 游离的粒子多少颗:一小部分是星尘,唱到一句就流进字里。
 pub(crate) const LOOSE: u32 = if cfg!(target_os = "android")
 {
     36_000
@@ -82,11 +89,11 @@ fn edges(inked: &[u32], width: u32) -> Option<[f32; 2]> {
 }
 
 /// splitmix64:同一个种子永远给同一串数。
-struct Noise(u64);
+pub(super) struct Noise(pub u64);
 
 impl Noise {
     /// `0..1`,分成 2 的 `bits` 次方档(不超过 24)。
-    fn unit(&mut self, bits: u32) -> f32 {
+    pub(super) fn unit(&mut self, bits: u32) -> f32 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
         z = (z ^ (z >> 30))
