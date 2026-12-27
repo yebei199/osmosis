@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 )]
 #[serde(rename_all = "snake_case")]
 pub enum PlaylistSource {
-    /// 「我喜欢的」。它**就是**平台的红心列表,不是本地副本,
-    /// 所以既不能删也不能改名(见 `CONTEXT.md`)。
+    /// 「我喜欢的」。真相在我们这边(`docs/adr/0033`),每个账号恰好一份,
+    /// 既不能删也不能改名(见 `CONTEXT.md`)。
     Liked,
     /// 音乐平台上的歌单:自建的或收藏来的。真相在平台那边。
     Platform,

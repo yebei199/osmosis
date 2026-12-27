@@ -4,7 +4,8 @@
 是否落实看 [changelog](../changelog/README.md),正在做什么看 [TODO.md](../../TODO.md)。
 
 一篇一个决定,按编号排在本目录。代码注释按编号引用它们,所以不改名、不挪目录,职责只在这份索引里分。
-被取代的旧篇不删,新旧两篇在状态行互相写明。操作步骤进 [note](../note/README.md),术语进 [CONTEXT.md](../../CONTEXT.md)。
+正文只写现在有效的决定和理由,经过留给 git 与 changelog。
+被取代的旧篇缩成几行留着,新旧两篇在状态行互相写明。操作步骤进 [note](../note/README.md),术语进 [CONTEXT.md](../../CONTEXT.md)。
 
 没标状态的都已实现。
 
@@ -19,14 +20,14 @@
 
 ## 渲染
 
-- [0005 wgpu device 作共同基座](0005-wgpu-device-as-shared-base.md)(「3D 由 feature 门控」由 0011 取代)
+- [0005 wgpu device 作共同基座](0005-wgpu-device-as-shared-base.md)(桌面渲染器由 0006 定,「3D 由 feature 门控」由 0011 取代)
 - [0006 桌面渲染器用 Skia](0006-desktop-renderer-skia.md)
 - [0011 bevy 是硬依赖](0011-bevy-is-a-hard-dependency-not-a-feature.md)
 - [0035 按需渲染,唤醒只走一处](0035-render-on-demand-with-one-wake-path.md)
 
 ## 播放页效果
 
-- [0010 装饰入 3D,功能留 2D](0010-play-page-decoration-in-3d-function-in-2d.md)(最底层由 0038 修订)
+- [0010 装饰入 3D,功能留 2D](0010-play-page-decoration-in-3d-function-in-2d.md)(歌词怎么摆归 0046、0047)
 - [0041 封面实物这个效果](0041-the-cover-as-an-object-is-the-default-effect.md)(背景与版式由 0046 修订,默认档由 0047 取代)
 - [0046 封面与歌词同在一页,各占一块](0046-cover-and-lyrics-share-the-play-page.md)(由 0047 修订)
 - [0047 歌词由封面的粒子拼成](0047-lyrics-are-made-of-the-cover.md)
@@ -37,15 +38,15 @@
 ## 界面
 
 - [0007 版式由窗口宽度决定](0007-layout-mode-by-width-not-by-platform.md)
-- [0029 播放条是主条加抽屉](0029-player-bar-is-main-bar-plus-drawer.md)(由 0036、0044、0050 修订)
-- [0036 九个一级目的地,一层导航](0036-one-level-of-music-destinations.md)
+- [0029 播放条是主条加抽屉](0029-player-bar-is-main-bar-plus-drawer.md)(主条归 0050)
+- [0036 十个一级目的地,一层导航](0036-one-level-of-music-destinations.md)
 - [0040 日夜开关是 unicat-switch](0040-the-day-night-switch-is-unicat-switch.md)
 - [0044 每一页是一张海报,颜色来自它的封面](0044-each-page-is-a-poster-coloured-by-its-cover.md)(播放条的材料由 0050 修订)
 - [0050 播放条是一条海报,进度画成整首歌的波形](0050-the-bar-is-a-poster-strip-and-the-song-is-its-progress-track.md)
 - 已被 0044 取代:[0023 绿是唯一的强调色](0023-green-is-the-only-accent.md)、
   [0025 卡墙是主视图](0025-card-wall-is-the-music-main-view.md)、
-  [0038 播放键是封面透镜](0038-the-play-key-is-a-cover-lens-not-a-shader.md)、
   [0039 强调色上的文字随明暗取对比](0039-accent-text-follows-the-accents-lightness.md)
+- 部分取代:[0038 光带与变形退役](0038-the-play-key-is-a-cover-lens-not-a-shader.md)(播放键的透镜归 0044、0050)
 - 已被 0036 取代:[0024 Home 是启动器](0024-home-is-the-shell-launcher.md)
 - 三面轮换已被 0029 取代:[0028 播放条收成一个组件](0028-player-bar-is-one-component-with-three-faces.md)
 
@@ -70,13 +71,13 @@
 - [0015 后端搬到一台远端主机](0015-backend-moves-to-one-remote-host.md)
 - [0017 账号自家,各绑网易云凭据](0017-accounts-with-per-user-platform-credentials.md)
 - [0018 平台曲目只缓存](0018-platform-tracks-are-cached-not-mirrored.md)(次序由 0021、歌单与红心由 0033 修订)
-- [0021 展示次序由后端定](0021-display-order-is-decided-by-the-backend.md)
+- [0021 展示次序由后端定](0021-display-order-is-decided-by-the-backend.md)(红心归 0033,排序归 0042)
 - [0022 bang-dream 只搬运平台字段](0022-bang-dream-passes-platform-fields-through.md)
 - [0033 歌单与红心归我们](0033-playlists-and-likes-are-ours.md)
 - [0042 喜爱度是一条有界的轴](0042-affinity-is-one-bounded-axis-anchored-by-what-you-said.md)
 - [0051 随机播放偏向喜欢的歌](0051-shuffle-leans-towards-what-you-like.md)
 - [0049 封面远近图由用完就退的子进程算](0049-cover-depth-is-computed-by-a-short-lived-process.md)
-- 已被 0033 取代:[0016 歌单按数据主权切分](0016-playlist-split-by-data-ownership.md)
+- 部分由 0033、0018 取代:[0016 歌单按数据主权切分](0016-playlist-split-by-data-ownership.md)
 
 ## 发布
 

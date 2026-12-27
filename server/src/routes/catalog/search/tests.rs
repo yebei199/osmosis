@@ -126,7 +126,7 @@ async fn daily_writes_its_tracks_into_the_cache() {
     assert_eq!(stored(&pool, case).await, response.tracks);
 }
 
-/// 过了推荐日,昨天没听的留着,听过的归「已听过」,红心的不再摆(ADR 0037)。
+/// 过了推荐日,昨天没听的留着,听过的归「已听过」,红心的不再摆。
 #[tokio::test]
 async fn yesterdays_unheard_picks_stay() {
     let case = "daily_keeps";

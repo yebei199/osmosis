@@ -1,52 +1,40 @@
 # xtask 拥有编译逻辑,但工具链供给仍归 nix 与 docker
 
-构建逻辑写在 `xtask/`(一个零依赖的 Rust bin,经 cargo alias 暴露为 `cargo xtask`),
-而 Android SDK/NDK/gradle 的**获取**仍由 `Android.nix` 与 `docker/Dockerfile` 负责。
-`justfile` 保留为入口目录,recipe 体只是转调 `cargo xtask`。
+构建逻辑写在 `xtask/`(Rust bin,经 cargo alias 暴露为 `cargo xtask`,正式依赖为空),
+Android SDK/NDK/gradle 的**获取**归 `Android.nix` 与 `docker/Dockerfile`。`just` 保留为命令目录。
 
 ## 为什么不让 xtask 也接管容器与 nix
 
-xtask 是一个 Rust 程序:它得先有 rustc 才能跑。而"怎么把 Android SDK 弄到这台机器上"
-恰恰是 nix 与 docker 在解决的问题。**xtask 无法自举出自己的工具链。**
-
-强行让它 `docker run`,就是让 Rust 去拼接挂载点、uid、缓存卷的命令行字符串 ——
-那是 shell 比 Rust 好写的东西。所以外层调用形态是:
+xtask 得先有 rustc 才能跑,**无法自举出自己的工具链**,而「怎么把 Android SDK 弄到这台机器上」
+正是 nix 与 docker 在解决的问题。让它去 `docker run`,就是用 Rust 拼挂载点、uid、缓存卷的命令行,
+那是 shell 比 Rust 好写的东西。外层调用形态是:
 
 ```sh
 nix-shell Android.nix --run 'cargo xtask android'
 docker run ... cargo xtask android
 ```
 
-## 为什么不继续用 shell
+## 为什么打包逻辑不用 shell
 
-`scripts/build-apk.sh` 里约九成是"调外部工具 + 拷文件",shell 的主场。搬到 Rust 里
-换来的只有两处正确性,但这两处都是安静地出错的那种:
+打 APK 大半是「调外部工具 + 拷文件」,本是 shell 的主场。用 Rust 换的是两处会安静出错的正确性:
 
-- **ABI → target triple 的映射**从 `case` 变成 `match`,漏掉一个 ABI 编译期就报错,
-  而不是产出一个装上去闪退的 APK。
-- **platform jar 的选择**从 `ls | sort -V | tail -1` 变成按 API level 数值取最大,
-  `android-9` 不会再赢过 `android-34`。
+- **ABI → target triple 的映射**是 `match`,漏一个 ABI 编译期就报错,而不是产出一个装上去闪退的 APK。
+- **platform jar 的选择**按 API level 数值取最大,`android-9` 不会赢过 `android-34`。
 
-顺带,这些逻辑现在有单元测试。
-
-代价是每一条 `cp` 都从一行变成三行。这笔账在只有一个端的时候是亏的;六个端、
-每端一套产物路径之后才划算 —— 这也是为什么这一步排在结构重构之后,而不是之前。
+这些逻辑因此也有单元测试。代价是拷文件的代码比 shell 啰嗦。
 
 ## 架构边界检查也归 xtask
 
-`cargo xtask boundaries` 把 ADR-0001 与 ADR-0002 的约束变成断言(contract 的依赖白名单、
-api 在 wasm 上无 tokio、app-core 能编到 wasm)。
+`cargo xtask boundaries` 把架构约束变成断言:`contract` 的依赖(0001)、`app-core` 的纯度(0002)、
+临时目录不用整机共享的固定名字、vendored `.proto` 与上游一致(没设 `BANG_DREAM_REPO` 时跳过)。
 
-它**不能**写成 CI workflow 里的一段 bash。写在那里,本地就永远跑不到同一份代码,
-只能靠手打一遍等价命令来"验证" —— 而那正是它要防的那类漂移。现在 CI 与
-`just ci` 调的是同一个二进制,且 `depends_on` 的前缀误报(`tokio-util` 不是 `tokio`)
-有单元测试兜着。
+它**不能**写成 CI workflow 里的一段 bash:那样本地跑不到同一份代码,只能手打等价命令来验证,
+正是它要防的那类漂移。CI 与 `just ci` 调的是同一个命令。
 
 ## 保留 just
 
-`just` 是命令目录,`just --list` 就是文档;`xtask` 是实现。换实现不换入口。
-`just dev` / `install-apk` / `adb-reverse` / `serve-apk` 这类"一行命令包一下 adb 或
-miniserve"的 recipe 不进 xtask —— 把它们包成 Rust 子命令是纯亏。
+`just --list` 就是文档;构建逻辑的实现在 `xtask`。包一下 adb 这类一行命令的 recipe 不进 xtask,
+包成 Rust 子命令是纯亏。
 
-`just ci` 是个例外中的例外:它逐字复述 `.github/workflows/ci.yml` 的命令序列。
-`dev` 分支上的 push 不触发 CI,因此提交前跑 `just ci` 是唯一的防线。
+`just ci` 对应 `.github/workflows/ci.yml` 的检查。CI 只在非 draft PR 和手动触发时跑,
+直接 push 任何分支都没有 CI,所以提交前跑 `just ci` 是那条路上唯一的防线。

@@ -166,8 +166,8 @@ component OutputSlot inherits HorizontalLayout {
     }
 }
 
-// 输出设备区:声音从哪台设备出来。第一颗永远是「本机」—— 选本机就是现在的
-// 行为,遥控器模式没有第二个模式开关(docs/adr/0030)。每颗芯片旁那颗小键把它加进 /
+// 输出设备区:声音从哪台设备出来。第一颗永远是「本机」;选别的设备就是和它一起放,
+// 没有另外的模式开关(docs/adr/0032)。每颗芯片旁那颗小键把它加进 /
 // 移出播放组，组那一行在芯片下面(#137 ⑤)。
 export component OutputStrip inherits VerticalLayout {
     in property <[DeviceRow]> devices;
