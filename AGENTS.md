@@ -27,6 +27,7 @@ Cargo workspace,依赖方向严格单向(`cargo xtask boundaries` 检查,ADR 000
 | `apps/android` | android 入口(cdylib)+ `gradle/` |
 | `apps/web`、`apps/ios` | 废弃,不是 workspace 成员;新代码不必兼容它们 |
 | `server/` | axum 后端,把 bang-dream(独立仓库)的 gRPC 翻成 HTTP/JSON;`proto/` 是上游契约副本,`migrations/` 是 Postgres |
+| `depth/` | 给一张封面算远近图的一次性程序 `osmosis-depth`,server 每算一张起它一次 |
 | `xtask/` | 构建逻辑(`cargo xtask android`、`boundaries`) |
 | `test/` | 端到端脚本、`headless/`(无头 sway 夹具) |
 | `release/` | `just rollout`:把已发布版本推到各设备与 nixos_config |
@@ -44,7 +45,7 @@ Cargo workspace,依赖方向严格单向(`cargo xtask boundaries` 检查,ADR 000
   白天都不跑。本机同一时刻只开一个 cargo 构建，截图、运行用的构建也算在内。
   agent 档依赖不优化，冷构建快一倍多，但 bevy 运行很慢,3D 帧率和手感要用 dev 档验证。
 - **裸 `cargo build/test` 只走 `default-members`**(桌面链路)。`audio`、`syncplay`、`server`、
-  `xtask` 要 `-p` 点名才会测;`apps/android` 在宿主 target 上编不过,只经 `cargo xtask android`
+  `osmosis-depth`、`xtask` 要 `-p` 点名才会测;`apps/android` 在宿主 target 上编不过,只经 `cargo xtask android`
   或 `--target aarch64-linux-android`。
 - **原生依赖来自 `nix-shell slint.nix`(桌面)与 `Android.nix`(安卓)**;工具链钉在
   `rust-toolchain.toml`。android 产物在 `target-android/`,默认只编 arm64-v8a;armv7 缺 skia

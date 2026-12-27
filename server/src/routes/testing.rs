@@ -631,6 +631,19 @@ pub(crate) fn track_ref(
     }
 }
 
+/// 在随机端口上起一个 HTTP 服务,返回它的地址。端口与寿命同 [`serve`]。
+pub(crate) async fn listen(app: axum::Router) -> String {
+    let listener =
+        tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("绑不上回环端口");
+    let addr = listener.local_addr().expect("取不到端口");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    format!("http://{addr}")
+}
+
 /// 起一个假上游,返回连过去的四个客户端。
 ///
 /// 端口交给内核挑(`:0`),并行的测试因此撞不上。监听套接字在 spawn 之前
@@ -723,6 +736,7 @@ pub(crate) fn state(
         apk_releases: crate::routes::apk::DEFAULT_RELEASES_BASE
             .to_owned(),
         archive: None,
+        depth: Default::default(),
     }
 }
 
@@ -802,6 +816,23 @@ impl server::objects::Objects for MemoryObjects {
                 .insert(key, bytes);
             Ok(())
         })
+    }
+
+    fn get(
+        &self,
+        key: &str,
+        limit: usize,
+    ) -> futures_util::future::BoxFuture<
+        '_,
+        server::objects::ObjectResult<Option<Vec<u8>>>,
+    > {
+        let found = match self.get(key) {
+            Some(bytes) if bytes.len() > limit => {
+                Err("响应体超过上限".to_owned())
+            }
+            found => Ok(found),
+        };
+        Box::pin(async move { found })
     }
 
     fn exists(

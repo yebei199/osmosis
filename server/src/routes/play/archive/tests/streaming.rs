@@ -34,11 +34,6 @@ async fn serve_big_flac(
     emitted: Arc<AtomicU64>,
     with_length: bool,
 ) -> String {
-    let listener =
-        tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("绑不上回环端口");
-    let addr = listener.local_addr().expect("取不到端口");
     let app = axum::Router::new().route(
         "/audio",
         axum::routing::get(move || {
@@ -80,10 +75,7 @@ async fn serve_big_flac(
             }
         }),
     );
-    tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
-    });
-    format!("http://{addr}/audio")
+    format!("{}/audio", testing::listen(app).await)
 }
 
 /// 只数不存的对象存储:收到多少、在路上最多有多少(每到一块时,上游已吐出的
@@ -122,6 +114,14 @@ impl Objects for Gauge {
             }
             Ok(())
         })
+    }
+
+    fn get(
+        &self,
+        _key: &str,
+        _limit: usize,
+    ) -> BoxFuture<'_, ObjectResult<Option<Vec<u8>>>> {
+        Box::pin(async { Ok(None) })
     }
 
     fn exists(

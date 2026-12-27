@@ -36,7 +36,7 @@ use server::bangdream::{Timed, UpstreamChannel};
 use server::error;
 use server::error::Failure;
 use server::gate::ratelimit::{self, Policies};
-use server::objects::{S3, S3Config};
+use server::objects::{Objects, S3, S3Config};
 use server::store::db;
 use server::syncplay::signaling::{
     self, AllowedOrigins, SharedRoster,
@@ -54,6 +54,7 @@ use routes::catalog::search::{
     artist_tracks, daily, daily_heard, search_artists,
     search_playlists, search_tracks,
 };
+use routes::covers::DepthMaps;
 use routes::library::blocks::{
     create_block, delete_block, list_blocks,
 };
@@ -144,6 +145,8 @@ pub(crate) struct AppState {
     /// 听过的歌存到哪(#126)。没配 `S3_ENDPOINT` 就是 `None`,整套归档不启用 ——
     /// 本机开发不必为它起一个 RustFS。
     archive: Option<Archive>,
+    /// 封面的远近图(见 `routes::covers`)。
+    depth: DepthMaps,
 }
 
 // 鉴权提取器只要池,不该认识别的东西 —— 见 server::gate::auth。
@@ -445,13 +448,21 @@ fn authenticated(
 }
 
 /// 按环境变量装配对象存储(见 `server::objects::S3Config::from_env`)。
-fn archive() -> Option<Archive> {
+fn object_store() -> Option<std::sync::Arc<dyn Objects>> {
     let Some(config) = S3Config::from_env() else {
-        tracing::info!("没设 S3_ENDPOINT,听过的歌不存");
+        tracing::info!(
+            "没设 S3_ENDPOINT,听过的歌与封面远近图都不存"
+        );
         return None;
     };
-    tracing::info!(endpoint = %config.endpoint, bucket = %config.bucket, "听过的歌存进对象存储");
+    tracing::info!(endpoint = %config.endpoint, bucket = %config.bucket, "听过的歌与封面远近图存进对象存储");
     let s3 = S3::new(config).expect("S3 配置不对");
+    Some(std::sync::Arc::new(s3))
+}
+
+fn archive(
+    objects: std::sync::Arc<dyn Objects>,
+) -> Archive {
     // 空间上限(#147),十进制 GB。不设就是默认的 85
     let cap_bytes = std::env::var("ARCHIVE_CAP_GB")
         .ok()
@@ -467,10 +478,7 @@ fn archive() -> Option<Archive> {
             routes::play::archive::DEFAULT_CAP_BYTES,
         );
     tracing::info!(cap_bytes, "存歌的空间上限");
-    Some(
-        Archive::new(std::sync::Arc::new(s3))
-            .with_cap(cap_bytes),
-    )
+    Archive::new(objects).with_cap(cap_bytes)
 }
 
 #[tokio::main]
@@ -509,6 +517,7 @@ async fn main() {
         .await
         .expect("连接数据库或跑迁移失败");
 
+    let objects = object_store();
     let state = AppState {
         upstream: clients,
         pool,
@@ -525,7 +534,8 @@ async fn main() {
                 routes::apk::DEFAULT_RELEASES_BASE
                     .to_owned()
             }),
-        archive: archive(),
+        archive: objects.clone().map(archive),
+        depth: DepthMaps::from_env(objects),
     };
     // 组放完一首就往下推一首(#142)。
     server::syncplay::group::spawn_roller(
@@ -670,6 +680,8 @@ async fn main() {
         // 会随参数变(JSON 还是音频流),而那是两件事,不是一件事的两个选项。
         .route("/download/{track_id}", get(download))
         .route("/lyric/{track_id}", get(lyric))
+        // 封面的远近图(ADR 0049),播放页「走进封面」用
+        .route("/covers/depth", get(routes::covers::depth))
         // 应用内升级的安装包(#129)。版本与哈希客户端直接问 GitHub,只有字节从这里过。
         .route(
             "/app/android/{file}",

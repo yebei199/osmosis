@@ -2,7 +2,7 @@
 resolver = "3"
 # apps/web 与 apps/ios 已废弃(#110),不是成员:它们的依赖不再参与解析,
 # 也就不再约束正在用的端。代码留在仓库里,要复活就把它们加回这一行。
-members = ["crates/*", "apps/android", "apps/desktop", "server", "xtask"]
+members = ["crates/*", "apps/android", "apps/desktop", "depth", "server", "xtask"]
 # 裸 `cargo build` / `cargo test` / IDE 的 cargo check 只走桌面链路。
 # apps/android 的 `android_main` 在宿主机 target 上编不过,靠 `-p` 显式构建。
 # 见 docs/adr/0003。

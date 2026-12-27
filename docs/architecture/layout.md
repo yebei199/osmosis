@@ -26,6 +26,7 @@ apps/android/      Android 平台入口(cdylib)+ gradle/ 打包工程
 apps/ios/          iOS 平台入口(staticlib)。冻结中(#105),打包需 macOS
 apps/web/          Web 平台入口(cdylib + wasm-bindgen)。冻结中(#105)
 server/            axum 后端:共享 contract,并把 bang-dream 的 gRPC 翻成 HTTP/JSON
+depth/             给一张封面算远近图的一次性程序(`osmosis-depth`),server 每算一张起它一次
 server/proto/      那份 gRPC 契约的副本。上游在 bang-dream,它是独立仓库
 assets/            图标源(一份 svg,三端都从它派生)与桌面的 .desktop
 docker/            Docker 构建工作流(给没有 nix 的机器);见 docker/README.md
@@ -42,5 +43,5 @@ release/           把已发布的 release 推到各设备与 nixos_config(`just
 各自把 bevy 装进自己渲染循环的事,ui 只收一张 `slint::Image`。
 
 裸 `cargo build` 只构建桌面链路(workspace 的 `default-members`)。
-`server`、`audio`、`syncplay`、`xtask` 要 `-p` 点名。`apps/android` 在宿主 target 上编不过,
+`server`、`osmosis-depth`、`audio`、`syncplay`、`xtask` 要 `-p` 点名。`apps/android` 在宿主 target 上编不过,
 走 `cargo xtask android`。`apps/web` 与 `apps/ios` 已冻结,不是 workspace 成员。

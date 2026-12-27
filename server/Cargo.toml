@@ -29,8 +29,9 @@ tonic.workspace = true
 tonic-prost.workspace = true
 prost.workspace = true
 # WebSocket 的收发两端要拆开跑(见 signaling::serve),故需要 StreamExt/SinkExt。
-# alloc 给电台当场探歌词的 buffer_unordered(#166)。
-futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+# alloc 给电台当场探歌词的 buffer_unordered(#166);std 给 `routes::covers` 的 Shared:
+# 几个请求问同一张封面时合成一次。
+futures-util = { version = "0.3", default-features = false, features = ["alloc", "std"] }
 # 存歌的流式 body(见 objects::ObjectBody);reqwest 与 axum 已经带着它。
 bytes = "1"
 # 信令走 JSON 文本帧。HTTP 那侧由 axum 的 Json 提取器负责,不必自己序列化;
@@ -67,6 +68,9 @@ governor = { version = "0.10", default-features = false, features = ["std", "qua
 # 听过的歌存进 RustFS(#126,见 `objects`)。只要它签名的那一半:HTTP 仍走上面
 # 那份 reqwest,xml 与 full 两组特性管的是列桶、批删这些用不上的动作。
 rusty-s3 = { version = "0.12", default-features = false, features = ["rustcrypto"] }
+# 给算远近图的子进程设内存上限与优先级(`routes::covers::engine`):从父进程按 pid 设,
+# 不必在 fork 之后跑 unsafe 代码。版本与锁文件里已有的那份对齐。
+rustix = { version = "1", features = ["process"] }
 
 [build-dependencies]
 tonic-prost-build.workspace = true

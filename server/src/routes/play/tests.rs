@@ -26,12 +26,6 @@ const BODY_LIMIT: usize = 16 * 1024 * 1024;
 ///
 /// 端口交给内核挑(`:0`):几条测试并行时互不相撞,也不必猜一个空闲端口。
 async fn serve_bytes(body: Vec<u8>) -> String {
-    let listener =
-        tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("绑不上回环端口");
-    let addr = listener.local_addr().expect("取不到端口");
-
     let app = axum::Router::new().route(
         "/audio",
         axum::routing::get(move || {
@@ -39,11 +33,7 @@ async fn serve_bytes(body: Vec<u8>) -> String {
             async move { body }
         }),
     );
-    tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
-    });
-
-    format!("http://{addr}/audio")
+    format!("{}/audio", testing::listen(app).await)
 }
 
 /// 一条上游源:地址指向 [`serve_bytes`] 摆出来的那段字节。
@@ -273,27 +263,17 @@ async fn the_file_name_follows_the_track_detail() {
 /// 而从头到尾没有任何一层报过错。
 #[tokio::test]
 async fn an_upstream_error_page_is_not_served_as_audio() {
-    let listener =
-        tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("绑不上回环端口");
-    let addr = listener.local_addr().expect("取不到端口");
-    tokio::spawn(async move {
-        let app = axum::Router::new().route(
-            "/audio",
-            axum::routing::get(|| async {
-                (
-                    StatusCode::FORBIDDEN,
-                    "<html>expired</html>",
-                )
-            }),
-        );
-        let _ = axum::serve(listener, app).await;
-    });
+    let app = axum::Router::new().route(
+        "/audio",
+        axum::routing::get(|| async {
+            (StatusCode::FORBIDDEN, "<html>expired</html>")
+        }),
+    );
+    let base = testing::listen(app).await;
 
     let (state, account) = fixture(
         "dl_expired",
-        source(format!("http://{addr}/audio"), "mp3"),
+        source(format!("{base}/audio"), "mp3"),
         vec![],
     )
     .await;

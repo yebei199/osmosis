@@ -132,7 +132,7 @@ jobs:
       - uses: taiki-e/install-action@nextest
       - run: cargo nextest run --locked --config 'profile.dev.package."*".opt-level=0'
       - run: cargo test --locked --doc --config 'profile.dev.package."*".opt-level=0'
-      - run: cargo nextest run --locked --config 'profile.dev.package."*".opt-level=0' -p audio -p syncplay -p server -p xtask
+      - run: cargo nextest run --locked --config 'profile.dev.package."*".opt-level=0' -p audio -p syncplay -p server -p osmosis-depth -p xtask
       - run: cargo test --locked --doc --config 'profile.dev.package."*".opt-level=0' -p audio -p syncplay -p server -p xtask
 
   clippy:
@@ -153,7 +153,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libasound2-dev protobuf-compiler dbus
 
       - run: cargo clippy --locked --config 'profile.dev.package."*".opt-level=0' --all-targets -- -D warnings
-      - run: cargo clippy --locked --config 'profile.dev.package."*".opt-level=0' --all-targets -p audio -p syncplay -p server -p xtask -- -D warnings
+      - run: cargo clippy --locked --config 'profile.dev.package."*".opt-level=0' --all-targets -p audio -p syncplay -p server -p osmosis-depth -p xtask -- -D warnings
 
   # 本地跑不动的端,至少保证它们**能编译** —— 否则 app-core/api 会悄悄长出
   # 这些 target 编不过的假设。见 issue #1。

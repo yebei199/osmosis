@@ -1,10 +1,10 @@
 //! 对象存储:听过的歌存在这里,再播时从这里交付(#126)。
 //!
-//! 只有四个动作 —— 存(流式,见 [`Objects::put`])、问在不在、删、签一条给客户端的只读链接。上面的归档逻辑
-//! 只认 [`Objects`] 这个 trait,路由测试拿内存实现替掉 S3,不必起容器。
+//! 只有五个动作 —— 存(流式,见 [`Objects::put`])、读一个小对象、问在不在、删、签一条给
+//! 客户端的只读链接。上面的归档逻辑只认 [`Objects`] 这个 trait,路由测试拿内存实现替掉 S3,不必起容器。
 //!
 //! S3 那一侧用 `rusty-s3`:它只**签名**、不带 HTTP,字节照旧走依赖树里已有的那份
-//! reqwest。完整的 SDK 为这四个动作要拖进一整棵 aws 依赖树。
+//! reqwest。完整的 SDK 为这几个动作要拖进一整棵 aws 依赖树。
 //!
 //! 两个端点分开配:服务端自己的读写走集群内端点(公网那条经 Cloudflare,空 body 的
 //! PUT 必 411),交给客户端的链接签在公网端点上 —— 客户端不在集群里。
@@ -15,6 +15,8 @@ use bytes::Bytes;
 use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
 use rusty_s3::{Bucket, Credentials, S3Action, UrlStyle};
+
+use crate::body::read_within;
 
 /// 失败只需要一句能进日志的话:调用方拿它什么也做不了,只能退回网易云。
 pub type ObjectResult<T> = Result<T, String>;
@@ -29,7 +31,7 @@ pub fn whole(bytes: impl Into<Bytes>) -> ObjectBody {
     futures_util::stream::iter([Ok(bytes.into())]).boxed()
 }
 
-/// 归档用得到的全部动作。
+/// 归档与封面远近图用得到的全部动作。
 ///
 /// 返回装箱的 future 而不是 `async fn`:后者做不成 `dyn`,而 `AppState` 要在
 /// S3 与测试替身之间换着装。
@@ -43,6 +45,13 @@ pub trait Objects: Send + Sync {
         length: u64,
         content_type: &'static str,
     ) -> BoxFuture<'_, ObjectResult<()>>;
+
+    /// 整个读进内存,只给小对象用。不在是 `None`;超过 `limit` 字节是 `Err`。
+    fn get(
+        &self,
+        key: &str,
+        limit: usize,
+    ) -> BoxFuture<'_, ObjectResult<Option<Vec<u8>>>>;
 
     /// 对象在不在。「不在」是正常回答,只有问不到才是 `Err`。
     fn exists(
@@ -113,7 +122,7 @@ const INTERNAL_SIGNATURE: Duration =
 const CLIENT_SIGNATURE: Duration =
     Duration::from_secs(6 * 3600);
 
-/// 问在不在、删这两件小事最多等多久。
+/// 问在不在、删、读一个小对象,这几件小事最多等多久。
 ///
 /// `/play` 每次都要先问一句在不在:RustFS 卡住时,宁可两秒后退回网易云,
 /// 也不能让点歌跟着一起卡住。上传不设总时限,理由同 `/download` 的 `CONNECT_TIMEOUT`。
@@ -238,6 +247,36 @@ impl Objects for S3 {
                 .await
                 .map_err(|err| err.to_string())?;
             check(response, "存对象").map(drop)
+        })
+    }
+
+    fn get(
+        &self,
+        key: &str,
+        limit: usize,
+    ) -> BoxFuture<'_, ObjectResult<Option<Vec<u8>>>> {
+        let url = self
+            .internal
+            .get_object(Some(&self.credentials), key)
+            .sign(INTERNAL_SIGNATURE);
+        Box::pin(async move {
+            let response = self
+                .http
+                .get(url)
+                .timeout(SMALL_REQUEST)
+                .send()
+                .await
+                .map_err(|err| err.to_string())?;
+            if response.status()
+                == reqwest::StatusCode::NOT_FOUND
+            {
+                return Ok(None);
+            }
+            let response = check(response, "读对象")?;
+            read_within(response, limit)
+                .await
+                .map(Some)
+                .map_err(|err| err.to_string())
         })
     }
 

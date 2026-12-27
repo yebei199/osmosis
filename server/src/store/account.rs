@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
 
 use crate::error::AppError;
+use crate::hex::to_hex;
 
 /// 会话 token 的字节数。32 字节 = 256 位,穷举不现实。
 const TOKEN_BYTES: usize = 32;
@@ -209,17 +210,6 @@ fn new_token() -> String {
 /// 这一步要挡的是「库泄露了,拿到的行能直接当会话用」。
 fn token_hash(token: &str) -> String {
     to_hex(&Sha256::digest(token.as_bytes()))
-}
-
-fn to_hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(
-        String::with_capacity(bytes.len() * 2),
-        |mut out, byte| {
-            use std::fmt::Write as _;
-            let _ = write!(out, "{byte:02x}");
-            out
-        },
-    )
 }
 
 #[cfg(test)]

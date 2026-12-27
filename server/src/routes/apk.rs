@@ -164,12 +164,6 @@ mod tests {
 
     /// 在随机端口上扮 GitHub:只认 `v0.1.16` 那一个资产,别的 404。
     async fn fake_releases(body: Vec<u8>) -> String {
-        let listener =
-            tokio::net::TcpListener::bind("127.0.0.1:0")
-                .await
-                .expect("绑不上回环端口");
-        let addr =
-            listener.local_addr().expect("取不到端口");
         let app = axum::Router::new().route(
             "/v0.1.16/osmosis-android-arm64-0.1.16.apk",
             axum::routing::get(move || {
@@ -177,10 +171,7 @@ mod tests {
                 async move { body }
             }),
         );
-        tokio::spawn(async move {
-            let _ = axum::serve(listener, app).await;
-        });
-        format!("http://{addr}")
+        testing::listen(app).await
     }
 
     async fn state(
@@ -290,18 +281,10 @@ mod tests {
                 axum::routing::get(android_apk),
             )
             .with_state(state);
-        let listener =
-            tokio::net::TcpListener::bind("127.0.0.1:0")
-                .await
-                .expect("绑不上回环端口");
-        let addr =
-            listener.local_addr().expect("取不到端口");
-        tokio::spawn(async move {
-            let _ = axum::serve(listener, app).await;
-        });
+        let base = testing::listen(app).await;
 
         let status = reqwest::get(format!(
-            "http://{addr}/app/android/0.1.16.apk"
+            "{base}/app/android/0.1.16.apk"
         ))
         .await
         .expect("连不上被测服务")

@@ -254,19 +254,12 @@ async fn the_sweep_keeps_the_row_when_the_object_cannot_be_deleted()
 async fn s3_answering(
     status: axum::http::StatusCode,
 ) -> server::objects::S3 {
-    let listener =
-        tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("绑不上回环端口");
-    let addr = listener.local_addr().expect("取不到端口");
     let app = axum::Router::new()
         .fallback(move || async move { status });
-    tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
-    });
+    let endpoint = testing::listen(app).await;
     server::objects::S3::new(server::objects::S3Config {
-        endpoint: format!("http://{addr}"),
-        public_endpoint: format!("http://{addr}"),
+        endpoint: endpoint.clone(),
+        public_endpoint: endpoint,
         bucket: "tracks".to_owned(),
         region: "us-east-1".to_owned(),
         access_key_id: "test".to_owned(),

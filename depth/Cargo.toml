@@ -1,0 +1,17 @@
+[package]
+name = "osmosis-depth"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "给一张图算远近图的一次性程序,由 server 起成子进程"
+publish = false
+
+[dependencies]
+# 与 crates/ui 同一版;只开网易云会给的三种格式。
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+tract-onnx = "0.23.12"
+# 只为 multithread-mm:不开它,矩阵乘是单线程的。版本要与 tract-onnx 一致。
+tract-linalg = { version = "0.23.12", features = ["multithread-mm"] }
+
+[dev-dependencies]
+similar-asserts.workspace = true

@@ -31,11 +31,6 @@ async fn serve_counted(
 ) -> (String, Arc<AtomicUsize>) {
     let hits = Arc::new(AtomicUsize::new(0));
     let counter = hits.clone();
-    let listener =
-        tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("绑不上回环端口");
-    let addr = listener.local_addr().expect("取不到端口");
     let app = axum::Router::new().route(
         "/audio",
         axum::routing::get(move || {
@@ -44,11 +39,7 @@ async fn serve_counted(
             async move { body }
         }),
     );
-    tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
-    });
-
-    (format!("http://{addr}/audio"), hits)
+    (format!("{}/audio", testing::listen(app).await), hits)
 }
 
 /// 一段最小的 FLAC 头:STREAMINFO 里给定采样率、双声道、给定位深。
@@ -433,6 +424,17 @@ impl server::objects::Objects for Unreachable {
     ) -> futures_util::future::BoxFuture<
         '_,
         server::objects::ObjectResult<()>,
+    > {
+        Box::pin(async { Err("连不上".to_owned()) })
+    }
+
+    fn get(
+        &self,
+        _key: &str,
+        _limit: usize,
+    ) -> futures_util::future::BoxFuture<
+        '_,
+        server::objects::ObjectResult<Option<Vec<u8>>>,
     > {
         Box::pin(async { Err("连不上".to_owned()) })
     }

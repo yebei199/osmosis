@@ -112,6 +112,29 @@ async fn presigned_link_honours_range() {
     s3.delete(key).await.expect("删应当成功");
 }
 
+/// 读回来的与存进去的一样;正好到上限照给,少一个字节就报错,不给半截。
+#[tokio::test]
+async fn a_small_object_reads_back_within_its_limit() {
+    let s3 = s3().await;
+    let key = &unique_key("small.png");
+    let bytes = payload();
+    let length = bytes.len();
+    s3.put(
+        key,
+        whole(bytes.clone()),
+        length as u64,
+        "image/png",
+    )
+    .await
+    .expect("存应当成功");
+
+    assert_eq!(s3.get(key, length).await, Ok(Some(bytes)));
+    assert!(s3.get(key, length - 1).await.is_err());
+
+    s3.delete(key).await.expect("删应当成功");
+    assert_eq!(s3.get(key, length).await, Ok(None));
+}
+
 /// 从来没存过的键答「不在」而不是报错;删它也不报错。
 #[tokio::test]
 async fn a_missing_key_is_absent_not_an_error() {
@@ -131,4 +154,5 @@ async fn an_unreachable_store_is_an_error() {
         .expect("配置应当合法");
 
     assert!(s3.exists("tests/any.mp3").await.is_err());
+    assert!(s3.get("tests/any.mp3", 1).await.is_err());
 }

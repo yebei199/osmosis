@@ -29,7 +29,7 @@
 - [0010 装饰入 3D,功能留 2D](0010-play-page-decoration-in-3d-function-in-2d.md)(最底层由 0038 修订)
 - [0041 封面实物这个效果](0041-the-cover-as-an-object-is-the-default-effect.md)(背景与版式由 0046 修订,默认档由 0047 取代)
 - [0046 封面与歌词同在一页,各占一块](0046-cover-and-lyrics-share-the-play-page.md)(由 0047 修订)
-- [0047 歌词由封面的粒子拼成](0047-lyrics-are-made-of-the-cover.md)(走进封面还没做)
+- [0047 歌词由封面的粒子拼成](0047-lyrics-are-made-of-the-cover.md)
 - [0045 中文歌词与中文译文不显示](0045-chinese-lyrics-are-not-shown.md)
 - 已被 0041 取代:[0014 视觉预设只留一档](0014-one-visual-preset-with-the-seam-left-in-place.md)
 - 已被 0047 取代:[0012 封面点云是一个 mesh](0012-cover-point-cloud-is-one-mesh-in-the-bevy-scene.md)
@@ -73,6 +73,7 @@
 - [0022 bang-dream 只搬运平台字段](0022-bang-dream-passes-platform-fields-through.md)
 - [0033 歌单与红心归我们](0033-playlists-and-likes-are-ours.md)
 - [0042 喜爱度是一条有界的轴](0042-affinity-is-one-bounded-axis-anchored-by-what-you-said.md)
+- [0049 封面远近图由用完就退的子进程算](0049-cover-depth-is-computed-by-a-short-lived-process.md)
 - 已被 0033 取代:[0016 歌单按数据主权切分](0016-playlist-split-by-data-ownership.md)
 
 ## 方向
