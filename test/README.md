@@ -119,6 +119,18 @@ nixos_config 换成临时 git 仓库加本地裸远端,断言:签名不对不上
 离线设备进汇总、设备上读回的 APK 哈希要对、nixos_config 不干净或 prefetch 对不上就不动、
 镜像要含 arm64。几秒跑完,改了 `release/` 就跑一遍。
 
+## release.ts —— 发桌面安装包的脚本还守得住吗
+
+```sh
+bun test/release.ts
+```
+
+`release/release.ts`(`just release`,ADR 0048)要编近十分钟、要往公开的 Release 上传,不能拿真的去试。
+这份把假的 `gh` / `docker` / `heavy-run` / `container-lease` 顶在 PATH 前面,远端是本地裸仓库,断言:
+没提交的改动不进产物、版本对不上或没有说明文件就不编、校验不过一个字节都不传、草稿接着传、
+已公开且一致就不动、不一致就停、镜像缺席照发。几秒跑完,改了 `release/` 就跑一遍。
+真的编译与上传不在里面,用 `just release-build <tag>` 试编。
+
 ## feedback-e2e.sh —— 三态赞踩,以及切歌补记听了多久(#157)
 
 前提:应用起着(`just desktop-dev` 或 `just mcp-android`)、已登录(`test/mcp-login.sh`),`just server-dev` 与 `osmosis-pg` 在跑。

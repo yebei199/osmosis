@@ -5,6 +5,12 @@
     "reason": "切到官方 Slint 1.19.1，滚轮补丁已上游化，窗口活动接口未使用",
     "date": "2026-12-16"
   },
+  "image:ubuntu": {
+    "version": "27.04",
+    "verdict": "decline",
+    "reason": "glibc 基线定在 24.04，新系统上编出来的包旧系统打不开，见 ADR 0048",
+    "date": "2026-12-27"
+  },
   "rust:argon2": {
     "version": "0.6.0",
     "verdict": "upgrade",

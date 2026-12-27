@@ -1,35 +1,31 @@
 # 服务端镜像:发版到部署
 
-release.yml 的 `server-image` job 在每次 `v*` tag 上把 arm64 镜像推到
-`ghcr.io/yebei199/osmosis-server`,digest 写进 GitHub Release 说明。之前这一段
-是手工的:2026-09-19 一天里主路由手工跑了四次 `docker buildx build` + `push`,
-一次因为本机磁盘打满导致 `docker inspect` 回空,空 digest 被错误地钉进过
-infra 清单(见 issue #101)。CI 化之后,本机不再需要 docker 构建。
+推 `v*` tag 之后不用人动手,线上自己升上去:
 
-## 三步
+1. `.github/workflows/release.yml` 编 arm64 镜像,推到 `ghcr.io/yebei199/osmosis-server`,
+   标签是版本号(不带 `v`)和 `sha-<提交>`。digest 留在这次 run 的 artifact `server-image-digest` 里。
+2. 集群里的 flux 每分钟看一次 ghcr,取版本号最大的正式版,把「标签 + digest」写回 infra 仓库的
+   `apps/music/k8s/osmosis/osmosis.yaml` 并部署。规则在 infra 的 `apps/flux/k8s/osmosis-images.yaml`:
+   只认 `主.次.修` 形式的标签,`dispatch` 和 `sha-…` 不会被部署。
+3. 确认线上:`/health` 返回 200,infra 里那一行的 digest 与 Release 说明里的一致。
 
-1. 打 tag(`git tag vX.Y.Z && git push origin vX.Y.Z`)。CI 并行跑出桌面产物
-   与 arm64 服务端镜像,Release 说明里附一行 digest,形如:
+镜像一推上去就会部署,不等桌面安装包。所以服务端的改动要能让上一版的客户端继续用。
 
-   ```
-   ghcr.io/yebei199/osmosis-server@sha256:...
-   ```
+## digest 写在哪
 
-2. 把这一行抄进 `infra/apps/music/k8s/osmosis.yaml` 的镜像字段,提交到
-   infra 仓库。
+`just release` 发桌面安装包时,按提交找到第 1 步那次 run,等它结束,把 digest 抄进 Release 说明。
+镜像构建失败,或等 30 分钟还没好,说明里写明缺席,桌面照发。digest 只供人核对,部署不读它。
 
-3. `kubectl apply` 那份清单,确认 `/health` 返回 200、容器里 `ffmpeg -version`
-   能跑通。
+从 artifact 取而不直接查 ghcr:包是私有的,本机的 gh 登录没有 `read:packages`。
 
-## 为什么不自动跑第 2、3 步
+## 为什么镜像还在 GitHub 上编
 
-infra 是另一个仓库的写权限,而部署要人看一眼——这两条本身就是拦住自动化的
-理由,不是能力不够。CI 只做它能安全做、也最容易做错的那部分:构建与推送。
+推 ghcr 要 `write:packages`,本机没有这个权限。桌面安装包已经改在自己的机器上编,见
+[ADR 0048](../adr/0048-desktop-packages-are-built-on-our-own-machine.md)。
 
-## workflow_dispatch 不建 Release
+从前是手工在本机 `docker buildx build` 再推:2026-09-19 一天跑了四次,一次因为磁盘打满让
+`docker inspect` 回空,空 digest 被钉进了 infra(#101)。
 
-不打 tag 手动跑这个 workflow,`server-image` job 照常构建推送镜像(tag 用
-`dispatch` 占位),但 `release` job 的 `if` 条件只认 `push` + `refs/tags/*`,
-不会创建 Release、也不会把 digest 写进任何地方——要拿 digest 得去 Actions
-日志里的 `build_push` 步骤输出找。这与 `build` job 现有的 push-only Release
-是同一条约定。
+## 不打 tag 试编
+
+手动触发 workflow_dispatch 会照常构建并推送,标签用 `dispatch` 占位,不留 digest,也不会被部署。

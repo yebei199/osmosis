@@ -1,17 +1,54 @@
-# release —— 把一个已发布的 release 推到所有设备
+# release —— 发一版,再推到所有设备
 
-`v*` tag 推上去以后,CI(`.github/workflows/release.yml`)只出桌面二进制与服务端镜像。
-剩下的事归这里:安卓 APK、装到用户的设备、抬 nixos_config、给 infra 一个镜像引用。
+两条命令,先后跑:
+
+| 命令 | 做什么 |
+|---|---|
+| `just release <tag>` | 编桌面安装包,发到 GitHub Release |
+| `just rollout [tag]` | 出安卓 APK、装到用户的设备、抬 nixos_config、打印镜像引用 |
+
+服务端镜像不在这里:推 `v*` tag 后由 CI 编、由 flux 部署,见
+[`docs/note/server-image-release.md`](../docs/note/server-image-release.md)。
+
+## 发桌面安装包
+
+```sh
+git push origin v0.7.0          # 先推 tag,并写好 release/v0.7.0.md
+just release v0.7.0
+just release-build v0.7.0       # 只编不发,产物在 dist/release/v0.7.0/
+```
+
+在 pc3 上跑,为什么见 [ADR 0048](../docs/adr/0048-desktop-packages-are-built-on-our-own-machine.md)。断在哪都可以原样重跑:
+
+1. **核对**。tag 在远端、那个提交里 `Cargo.toml` 的版本与 tag 一致、当前 gh 账号能写仓库、说明文件存在。
+   源码按提交取到 `~/.cache/osmosis-release-desktop`,主检出里没提交的改动进不去。
+2. **编译**。[`Dockerfile`](Dockerfile) 的容器,经 `heavy-run` 排队。内存、CPU、时长的上限和依据在
+   [`limits.ts`](limits.ts)。cargo 的下载和 target 留在 `osmosis-release-cargo`、`osmosis-release-target` 两个卷里,
+   怀疑缓存有问题就 `docker volume rm` 掉它们再来。同一提交、同样配方编好过的直接沿用。
+3. **校验、压缩**。烘的是线上地址、编进了 MCP、嵌了元素调试信息,少一样就停。
+4. **发布**。建草稿,只传缺的和对不上的资产,从 GitHub 读回哈希核对,最后才公开。已公开且一致就什么都不做;
+   已公开但对不上就报错,不覆盖。说明是 `release/<tag>.md` 的正文,脚本在后面补比较链接和服务端镜像的 digest。
+   镜像还没编好就等,最多 30 分钟,等不到就写明缺席,照发。
+5. **汇总**。用时、内存峰值、各资产的哈希、镜像 digest。
+
+退出码 75 是另一个 `just release` 还在跑。它要用到全局装的 `heavy-run` 与 `container-lease`(都来自 nixos_config)。
+
+资产名是对外约定,nixos_config 与 `rollout` 都照它取,不要改:`osmosis-desktop-x86_64-linux.zst`(`zstd -19`)、
+`io.github.osmosis.desktop`、`io.github.osmosis.svg`、`sha256sums.txt`。
+
+回归检查:[`test/release.ts`](../test/release.ts)。
+
+## 推到各设备
 
 ```sh
 just rollout            # 最新的 release
 just rollout v0.1.15    # 指定 tag
 ```
 
-**不管的**:打 tag、出桌面二进制与镜像(CI 管)、部署桌面(推上 nixos_config 后各主机自动追平)、
-改 infra 仓库(交给 infra 会话)。
+**不管的**:打 tag、出桌面安装包(`just release`)与镜像(CI 管)、部署桌面(推上 nixos_config 后各主机自动追平)、
+改 infra 仓库(flux 自动升)。
 
-## 四步
+### 四步
 
 每步独立,某步失败只进结尾汇总,不拦后面的;有失败时退出码非零。
 
@@ -55,7 +92,7 @@ release APK 用的是 gradle 的 debug 构建类型,签名密钥是 pc1 当初�
 | `osmosis-android-arm64-<ver>.apk` | arm64-v8a 的 release APK,连生产后端,证书指纹 = `release_cert_sha256` |
 | `osmosis-android-arm64-<ver>.apk.sha256` | 一行 `sha256sum` 格式:`<64 位小写十六进制>  osmosis-android-arm64-<ver>.apk` |
 
-- 校验文件单独一份,不并进 `sha256sums.txt`:后者由 CI 生成,补 APK 时改它就得 `--clobber`
+- 校验文件单独一份,不并进 `sha256sums.txt`:后者由 `just release` 生成,补 APK 时改它就得 `--clobber`
   一个已发布的资产。两份 APK 资产上传后同样不再覆盖。
 - APK 内的 `versionName` = workspace 版本(同 `<ver>`),`versionCode` = `major*1000000 +
   minor*1000 + patch`(0.1.15 → 1015),由 `cargo xtask android` 传给 gradle。v0.1.14 及以前

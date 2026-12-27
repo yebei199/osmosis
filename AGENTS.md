@@ -30,7 +30,7 @@ Cargo workspace,依赖方向严格单向(`cargo xtask boundaries` 检查,ADR 000
 | `depth/` | 给一张封面算远近图的一次性程序 `osmosis-depth`,server 每算一张起它一次 |
 | `xtask/` | 构建逻辑(`cargo xtask android`、`boundaries`) |
 | `test/` | 端到端脚本、`headless/`(无头 sway 夹具) |
-| `release/` | `just rollout`:把已发布版本推到各设备与 nixos_config |
+| `release/` | `just release`:出桌面安装包并发布;`just rollout`:把已发布版本推到各设备与 nixos_config |
 | `docs/note/` | 操作手册与调查记录;日常命令和验证的坑在 [`dev-workflow.md`](docs/note/dev-workflow.md) |
 
 ## 会咬人的事实
@@ -73,7 +73,8 @@ Cargo workspace,依赖方向严格单向(`cargo xtask boundaries` 检查,ADR 000
 - **桌面上 safe-area inset 恒为 0、长宽比与手机相反**:贴屏幕边或随窗口变形的几何,桌面结论不
   代表真机。
 - **发版**:版本在 `Cargo.toml` 的 `workspace.package.version`;推 `v*` tag 触发
-  `release.yml`,只出桌面二进制与服务端镜像;APK、设备安装与 nixos_config 的 pin
+  `release.yml`,只出服务端镜像,推上去 flux 就自动部署。桌面安装包和 GitHub Release 由 pc3 上的
+  `just release <tag>` 出(ADR 0048),先写好 `release/<tag>.md`。APK、设备安装与 nixos_config 的 pin
   (`home/features/desktop/osmosis.nix`)归 `just rollout`。桌面端由 nixos_config 部署,不由本仓库安装。
 
 ## 边界

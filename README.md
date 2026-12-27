@@ -33,7 +33,7 @@ desktop / android。这条更贵的路买到了什么、还能长成什么,见
 **提交前跑 `just ci`** —— 它逐字复述 `.github/workflows/ci.yml` 的命令序列。
 CI 只在 PR 上跑,直接 push 的改动没有 CI,这是唯一的防线。
 
-**发布**:推一个 `v*` tag(如 `v0.1.0`)触发 `.github/workflows/release.yml`,
+**发布**:推一个 `v*` tag(如 `v0.1.0`),再在自己的机器上 `just release <tag>`(见 [`release/`](release/README.md)),
 产出 `osmosis-desktop-x86_64-linux.zst`(zstd -19 压缩)、`io.github.osmosis.desktop`、
 `io.github.osmosis.svg` 与 `sha256sums.txt` 到该 tag 的 GitHub Release;
 NixOS 侧由 `nixos_config` 的 `fetchurl` 钉住这份产物、解压后消费。

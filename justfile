@@ -15,9 +15,10 @@ desktop_mcp_port := "8091"
 # 两个后端跑在 main-vps 的 k3s 上(infra#67);music.cryptorust.uk 经 Cloudflare Tunnel 公网可达(infra#83),
 # music.k3s.cryptorust.uk:32443 是 tailnet 内的直连入口,两者同一 backend。
 # 规则:**debug 连本机后端,release 连这里**,两者不能一样(AGENTS.md)。
-# 只有 release 配方(android-build / desktop-install)读它;dev 配方(desktop-dev / mcp-android)
+# 只有 release 配方(android-build / desktop-install / release)读它;dev 配方(desktop-dev / mcp-android)
 # 反而把这个变量清掉,落回 crates/api 的缺省 local_api。
-api_base := env('OSMOSIS_API_BASE', "https://music.cryptorust.uk")
+production_api_base := "https://music.cryptorust.uk"
+api_base := env('OSMOSIS_API_BASE', production_api_base)
 # debug 构建连的本机后端,即 crates/api 里 base_url() 的缺省值。只给 local-backend-up 探活用,
 # 不往构建里传:dev 配方反而要把 OSMOSIS_API_BASE 清掉(env -u),见 desktop-dev。
 local_api := "http://127.0.0.1:3000"
@@ -76,11 +77,11 @@ ci-test: pg rustfs
     CARGO_BUILD_JOBS=4 nix-shell slint.nix --run 'nice -n 19 cargo test --locked --doc'
     # 能力层与服务端都不在 default-members 里(它们由 ui 注入,不是它的依赖树入口),
     # 裸 `cargo test` 只编不测。不点名的话,同播那三条端到端测试一次都不会跑。
-    CARGO_BUILD_JOBS=4 nix-shell slint.nix --run 'nice -n 19 cargo nextest run --no-run --locked -p audio -p syncplay -p server -p xtask'
-    CARGO_BUILD_JOBS=4 nix-shell slint.nix --run 'cargo nextest run --locked -p audio -p syncplay -p server -p xtask'
+    CARGO_BUILD_JOBS=4 nix-shell slint.nix --run 'nice -n 19 cargo nextest run --no-run --locked -p audio -p syncplay -p server -p osmosis-depth -p xtask'
+    CARGO_BUILD_JOBS=4 nix-shell slint.nix --run 'cargo nextest run --locked -p audio -p syncplay -p server -p osmosis-depth -p xtask'
     CARGO_BUILD_JOBS=4 nix-shell slint.nix --run 'nice -n 19 cargo test --locked --doc -p audio -p syncplay -p server -p xtask'
     CARGO_BUILD_JOBS=4 nix-shell slint.nix --run 'nice -n 19 cargo clippy --locked --all-targets -- -D warnings'
-    CARGO_BUILD_JOBS=4 nix-shell slint.nix --run 'nice -n 19 cargo clippy --locked --all-targets -p audio -p syncplay -p server -p xtask -- -D warnings'
+    CARGO_BUILD_JOBS=4 nix-shell slint.nix --run 'nice -n 19 cargo clippy --locked --all-targets -p audio -p syncplay -p server -p osmosis-depth -p xtask -- -D warnings'
 
 # agent 的快速档(profile.agent,见 Cargo.toml):只验证编译和逻辑,不替代 `just ci`
 agent-build *args:
@@ -287,6 +288,21 @@ bang-dream repo=bang_dream_repo:
 [group('服务端')]
 bang-dream-login repo=bang_dream_repo:
     cd {{repo}} && go run ./cmd/qrlogin
+
+# 见 release/README.md「发桌面安装包」。断在哪都可以重跑。
+# 烘进去的地址不接受环境变量改写:发出去的包只连生产。
+# 在本机编桌面安装包并发到 GitHub Release。先推 tag、写好 release/<tag>.md
+[group('发布')]
+release tag: (_release "publish" tag)
+
+# 只编不发,产物在 dist/release/<tag>/
+[group('发布')]
+release-build tag: (_release "build" tag)
+
+# 同一时刻只许一个:两个一起跑会共用源码目录与 target 卷,也会同时改同一个 Release。退出码 75 就是另一个还在跑。
+_release step tag:
+    OSMOSIS_API_BASE={{production_api_base}} flock --nonblock --close --conflict-exit-code 75 \
+        ~/.cache/osmosis-release-desktop.lock bun release/release.ts {{step}} {{tag}}
 
 # 把一个已发布的 release 推到所有设备:pc3 编 APK 并补进 Release 资产、覆盖安装到
 # rollout_models、抬 nixos_config、打印给 infra 的镜像引用。不给 tag 就取最新 release。

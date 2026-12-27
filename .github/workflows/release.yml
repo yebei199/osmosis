@@ -1,3 +1,4 @@
+# 只编服务端镜像。桌面安装包与 GitHub Release 由 `just release <tag>` 在自己的机器上出(ADR 0048)。
 name: Release
 
 on:
@@ -5,26 +6,19 @@ on:
   push:
     tags:
       - 'v*'
-  # 不打 tag 也能把构建这半跑一遍 —— release job 的 if 挡住了它,
-  # 这条路径只产出 artifact,不建 GitHub Release。
+  # 不打 tag 也能试编:镜像 tag 用 `dispatch` 占位,不留 digest。
   workflow_dispatch:
 
-env:
-  CARGO_TERM_COLOR: always
-
-# 默认的 GITHUB_TOKEN 是只读的,没有这条 `gh release create` 会失败,
-# 报出来的错看着像认证问题、不像配置问题。`packages: write` 是 server-image
-# job 推 ghcr 要的那一份,同一个 token 两个 job 分别用。
+# `packages: write` 是推 ghcr 要的。Release 不由这里建,仓库内容只读就够。
 permissions:
-  contents: write
+  contents: read
   packages: write
 
 jobs:
   server-image:
     name: server-image
-    # 与 build job 并行、互不等待:两者产物不同(桌面二进制 vs 服务端镜像),
-    # 谁先谁后都不影响对方,串起来只是白白多等十几分钟。
     runs-on: ubuntu-24.04
+    # release/server-image.ts 最多也等这么久,改了要一起改。
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -48,7 +42,7 @@ jobs:
           password: ${{ secrets.GHCR_TOKEN || github.token }}
 
       # tag 是 v0.1.6 这样的 refname,ghcr 的版本号约定不带前导 v;workflow_dispatch
-      # 没有 tag,退回 `dispatch` 这个占位版本,与下面 push-only 的 Release 步骤
+      # 没有 tag,退回 `dispatch` 这个占位版本,与下面 push-only 的 digest 步骤
       # 是同一个 event_name 判据,行为上没有额外分支。
       - name: 计算镜像 tag
         id: image_tags
@@ -76,14 +70,10 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/yebei199/osmosis
 
-      # digest 是 infra 侧钉版本要的唯一凭据(见 issue #101 的教训:空 digest
-      # 曾被错误地钉进过 infra 清单)。只有打了 tag 的 push 才有 Release 可写,
-      # workflow_dispatch 路径与 build job 一致,只出镜像不碰 Release。
-      - name: 把 digest 写进 Release 说明
+      # digest 写进 Release 说明,供人核对线上跑的是哪一份。`just release` 按提交找到这次 run,下载这份 artifact,
+      # 取走它。ghcr 的包是私有的,那边没有直接去查的权限。
+      - name: 记下 digest
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
           {
             echo "server-image-digest=${{ steps.build_push.outputs.digest }}"
@@ -96,159 +86,3 @@ jobs:
         with:
           name: server-image-digest
           path: digest-note.txt
-
-  build:
-    name: build
-    # ubuntu-22.04 这个 label 从 2026-09-17 起进入弃用 brownout(到 2027-04-17
-    # 下线,见 actions/runner-images#14254),固定用它会在弃用窗口里被故意判失败。
-    # 第一版换成了裸 `container: ubuntu:22.04` 想让 glibc 基线不跟着镜像生命周期
-    # 走,但跳过头了:
-    # - glibc 2.39(24.04)≤ 2.42(消费方 NixOS)仍然满足约束,余量还在,不需要
-    #   多退一版去够 2.35。
-    # - Cargo.lock 里 skia-bindings 0.99.0 没开 build-from-source,正常靠下载
-    #   预编译库;一旦拿不到会退回 bindgen,那需要 clang + python3。托管镜像自带,
-    #   裸 ubuntu:22.04 两个都没有——「裸容器缺某个东西」这一整类首跑失败,换回
-    #   托管镜像就整类消失。
-    # - apt 依赖表抄的是 ci.yml test job 那张、已经在托管 ubuntu runner 上编过
-    #   app-desktop(含 skia)的表;换成裸容器,这份「已验证」的出处就对不上了。
-    # 代价是基线重新跟着镜像生命周期走,认了——24.04 退役还早,到时候也只是换一个
-    # label,和这次的动作一样;弃用公告给的迁移路径本来就是 ubuntu-24.04。
-    runs-on: ubuntu-24.04
-    # 空缓存的 --release 全量构建要编 992 个 crate,含 skia 与 bevy;ci.yml 那
-    # 37 分钟是靠 opt-level=0 按下来的,release 这边按不掉,60 分钟不够留余量。
-    timeout-minutes: 90
-    steps:
-      # apt 依赖表逐字照抄 ci.yml test job:libfontconfig1-dev 是 femtovg 后端
-      # 链接期要的,libasound2-dev 是 cpal→alsa,protobuf-compiler 是
-      # server/build.rs 的 codegen,dbus 是 MPRIS。
-      # 这次只编 app-desktop,若某一项实际编译时发现根本用不上,再删。
-      - name: 安装 native 依赖
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libasound2-dev protobuf-compiler dbus zstd
-
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: nightly-2026-10-28
-      - uses: Swatinem/rust-cache@v2
-
-      # OSMOSIS_API_BASE 是 crates/api 的 option_env!,编译期烘进二进制;
-      # 不设它默认回退 127.0.0.1:3000,发出去的包连不上线上后端(#90)。
-      # 地址与 justfile 的 api_base 默认值一字不差。
-      #
-      # --features mcp + SLINT_EMIT_DEBUG_INFO=1:开启内嵌 MCP server,让 AI
-      # 助手能连上装机包读元素树、截图、模拟点击。两者缺一不可、代价与安全
-      # 边界见 apps/desktop/Cargo.toml 的 [features] 注释,这里不重复。
-      - run: cargo build --release -p app-desktop --features mcp
-        env:
-          OSMOSIS_API_BASE: https://music.cryptorust.uk
-          SLINT_EMIT_DEBUG_INFO: "1"
-
-      # option_env! 是编译期常量,上一步漏设环境变量时构建照样成功,只有
-      # 产物烘错了地址——这类失败不会在构建阶段报错,必须另开一道门去查
-      # 产物本身。
-      - name: 校验产物烘的是线上地址
-        run: |
-          online_count=$(grep -a -c 'https://music.cryptorust.uk' target/release/osmosis-desktop || true)
-          local_count=$(grep -a -c 'http://127.0.0.1:3000' target/release/osmosis-desktop || true)
-          echo "online_count=$online_count local_count=$local_count"
-          if [ "$online_count" -lt 1 ] || [ "$local_count" -ne 0 ]; then
-            echo "产物烘的地址不对:期望线上地址 >=1、本机地址 =0" >&2
-            exit 1
-          fi
-
-      # mcp feature 是否真的编进去了,不能只看构建没报错——上一条校验步的教训
-      # 同样适用于它。字符串取自 slint mcp_server 的 run_server(它启动时打印
-      # 的监听行),只有编了 slint/mcp 才会存在这段代码。
-      - name: 校验产物编进了 MCP server
-        run: |
-          mcp_count=$(grep -a -c 'Slint MCP server listening on http://' target/release/osmosis-desktop || true)
-          echo "mcp_count=$mcp_count"
-          if [ "$mcp_count" -lt 1 ]; then
-            echo "产物没有编进 MCP server:--features mcp 没生效" >&2
-            exit 1
-          fi
-
-      # 前两条校验步只证明 mcp feature 编进去了,证明不了元素调试信息也编
-      # 进去了(#99):build.rs 若没接上 SLINT_EMIT_DEBUG_INFO,MCP 端口照样
-      # 通、get_element_tree 却只回一个空壳根。"MainWindow" 只有嵌了调试信息
-      # 才会作为元素类型名出现在产物字符串里(crates/ui/slint/app.slint 的
-      # 根组件名),没嵌时这个类型名不会被编译器写进二进制。
-      - name: 校验产物嵌了元素调试信息
-        run: |
-          debug_info_count=$(grep -a -c 'MainWindow' target/release/osmosis-desktop || true)
-          echo "debug_info_count=$debug_info_count"
-          if [ "$debug_info_count" -lt 1 ]; then
-            echo "产物没有嵌元素调试信息:SLINT_EMIT_DEBUG_INFO 没生效" >&2
-            exit 1
-          fi
-
-      # [[bin]] 声明的产物名是 osmosis-desktop(见 apps/desktop/Cargo.toml),
-      # 落在 target/release/osmosis-desktop;发布名加上 target 三元组前缀。
-      # zstd -19 把 65.8 MB 的裸二进制压到约 19 MB(issue #163 实测),换来
-      # 三条下载路径都变快;代价是消费方多一步 zstd -d,由 nixos_config 承担。
-      # 桌面入口与图标(assets/io.github.osmosis.desktop、.svg)与平台无关,
-      # 裸名原样带进 dist,不加三元组前缀;必须先 cp 齐再 cd dist,否则 cd
-      # 之后 cp 就找不到 assets/ 里的源了。
-      - name: 打包产物与校验和
-        run: |
-          mkdir -p dist
-          zstd -19 -o dist/osmosis-desktop-x86_64-linux.zst target/release/osmosis-desktop
-          cp assets/io.github.osmosis.desktop assets/io.github.osmosis.svg dist/
-          cd dist && sha256sum osmosis-desktop-x86_64-linux.zst io.github.osmosis.desktop io.github.osmosis.svg > sha256sums.txt
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: osmosis-desktop-x86_64-linux
-          path: dist/*
-
-  release:
-    name: release
-    needs: [build, server-image]
-    # 只判 ref 不够:对着一个 tag ref 手动发 workflow_dispatch 也会匹配
-    # startsWith(ref, 'refs/tags/'),而 issue 明写 workflow_dispatch 那条路径
-    # 只能 upload artifact、不许 create release。event_name 把这种误用也挡住。
-    #
-    # `always() && needs.build.result == 'success'`:默认的隐式条件是"所有
-    # needs 都成功",server-image 一失败,整个 release job 会被跳过,连桌面
-    # 那份 Release 也一起丢掉——这次返工的起因就是这个。桌面 Release 只依赖
-    # build,不依赖镜像是否推送成功(AC-3)。
-    if: always() && needs.build.result == 'success' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: osmosis-desktop-x86_64-linux
-          path: dist
-
-      - name: 下载镜像 digest 说明
-        if: needs.server-image.result == 'success'
-        uses: actions/download-artifact@v4
-        with:
-          name: server-image-digest
-          path: dist
-
-      # server-image 失败时没有上一步的产物可下——digest-note.txt 缺席,
-      # 用一条指向本次 run 的占位说明顶上,Release 本身仍然照发。
-      - name: 镜像作业未成功时写占位说明
-        if: needs.server-image.result != 'success'
-        run: |
-          mkdir -p dist
-          echo "server-image job 本次未成功(${{ needs.server-image.result }}),ghcr 镜像与 digest 缺席,详情见 ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" > dist/digest-note.txt
-
-      # gh 默认从本地 git remote 认仓库;这个 job 没有 actions/checkout,工作
-      # 目录不是 git 仓库,所以要显式给 GH_REPO。GITHUB_REPOSITORY 不顶用——
-      # gh 不读它,只认本地 git remote 或 GH_REPO,r1 那次探针在两者都缺时
-      # 报的就是 `fatal: not a git repository`。digest-note.txt 来自
-      # server-image job,内容就是 ghcr 镜像的 digest,原样作 Release 说明——
-      # infra 侧照抄这一行去钉 osmosis.yaml 的镜像版本。
-      - name: 创建 GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          gh release create "${{ github.ref_name }}" \
-            dist/osmosis-desktop-x86_64-linux.zst dist/io.github.osmosis.desktop \
-            dist/io.github.osmosis.svg dist/sha256sums.txt \
-            --title "${{ github.ref_name }}" \
-            --notes-file dist/digest-note.txt

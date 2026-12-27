@@ -77,6 +77,10 @@
 - [0049 封面远近图由用完就退的子进程算](0049-cover-depth-is-computed-by-a-short-lived-process.md)
 - 已被 0033 取代:[0016 歌单按数据主权切分](0016-playlist-split-by-data-ownership.md)
 
+## 发布
+
+- [0048 桌面安装包在自己的机器上编](0048-desktop-packages-are-built-on-our-own-machine.md)
+
 ## 方向
 
 - 待定:[0043 播放之外还承载什么](0043-what-osmosis-carries-beyond-playback.md)
