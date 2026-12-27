@@ -503,7 +503,8 @@ fn flow_vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) 
     let uv = vec2<f32>(at.x, -at.y) * 0.5 + 0.5;
     let paint = printed(uv, 2.0, smoothstep(0.0, 1.0, words.swap));
     let hue = to_linear(paint / max(brightest(paint), 0.12));
-    let fade = smoothstep(0.0, 0.06, age) * pow(1.0 - age / life, 1.3);
+    // 上面比过了也要夹:显卡算 `age / life` 会略过 1,负数的 `pow` 是 NaN,光晕把它糊成一大块黑。
+    let fade = smoothstep(0.0, 0.06, age) * pow(1.0 - clamp(age / life, 0.0, 1.0), 1.3);
     let light = mix(hue, vec3<f32>(1.0), 0.12) * (0.62 + 0.9 * pow(s.c, 6.0)) * fade * shown * hushed(here);
     return grain_at(i, here, before, mix(0.8, 1.4, more.d * more.d), light, 1.2);
 }
@@ -595,12 +596,12 @@ fn loose_vertex(
         light *= smoothstep(FADING * (1.0 + was.w * FADING_LAG), words.fly + words.span + words.lag, words.since);
         if life < 1.0 {
             let origin = landing(was, 0);
-            let e = 1.0 - pow(1.0 - max(life, 0.0), 1.8);
+            let e = 1.0 - pow(1.0 - clamp(life, 0.0, 1.0), 1.8);
             let burst = normalize(vec3<f32>((s.a - 0.5) * 1.6, (s.b - 0.5) * 1.6, 0.5)) * (0.03 + 0.2 * s.c * s.c * s.c);
             let gone = max(life, 0.0) * FADING;
             p = origin + burst * (1.0 - exp(-gone / 0.12));
             before = origin + burst * (1.0 - exp(-max(gone - SHUTTER, 0.0) / 0.12));
-            light = mix(vec3<f32>(1.0), hue, smoothstep(0.0, 0.4, e)) * 0.6 * pow(1.0 - max(life, 0.0), 4.0);
+            light = mix(vec3<f32>(1.0), hue, smoothstep(0.0, 0.4, e)) * 0.6 * pow(1.0 - clamp(life, 0.0, 1.0), 4.0);
             size = mix(1.15, 0.75, e);
             blur = 1.0;
         }
@@ -625,13 +626,21 @@ fn loose_fragment(in: Grain) -> @location(0) vec4<f32> {
 
 // ── 光晕与合成 ────────────────────────────────────────────────────────
 
+// 算坏的一个像素(NaN、无穷大)当成没有光,不然两趟模糊把它铺成一大块。按位认:
+// `clamp` 遇到 NaN 得什么,WGSL 没有规定。
+fn sound(light: vec3<f32>) -> vec3<f32> {
+    let exponent = vec3<u32>(0x7f800000u);
+    let finite = (bitcast<vec3<u32>>(light) & exponent) != exponent;
+    return clamp(select(vec3<f32>(0.0), light, finite), vec3<f32>(0.0), vec3<f32>(64.0));
+}
+
 @fragment
 fn blur(in: Corner) -> @location(0) vec4<f32> {
     var light = vec3<f32>(0.0);
     var total = 0.0;
     for (var i = -6; i <= 6; i++) {
         let weight = exp(-f32(i * i) / 12.0);
-        let c = textureSampleLevel(first, smooth_sampler, in.uv + words.stride * f32(i), 0.0).rgb;
+        let c = sound(textureSampleLevel(first, smooth_sampler, in.uv + words.stride * f32(i), 0.0).rgb);
         let peak = brightest(c);
         light += c * max(peak - words.cut, 0.0) / max(peak, 1e-4) * weight;
         total += weight;

@@ -89,8 +89,8 @@ fn quiet_bars_move_less() {
     assert!(newest(8.0) < newest(6.0));
 }
 
-/// 响起来的那一小节算进了新段落:那一下更重、落得慢,镜头切近;再进一次才切回来。
-/// 紧跟着的一次不算。
+/// 响起来的那一小节算进了新段落:那一下更重、落得慢,镜头切到最近;再进一次重新切近。
+/// 变轻不切,紧跟着的一次不算。
 #[test]
 fn entering_a_section_cuts_the_camera() {
     let mut levels = vec![-22.0; 4];
@@ -98,10 +98,10 @@ fn entering_a_section_cuts_the_camera() {
     levels.extend([-22.0; 4]);
     levels.extend([-10.0; 6]);
     let score = Score::arrange(&song(&levels));
-    assert!(!score.close(7.9));
-    assert!(score.close(8.0));
-    assert!(score.close(27.9), "变轻不切");
-    assert!(!score.close(28.0));
+    assert_eq!(score.close(7.9), 0.0);
+    assert_eq!(score.close(8.0), 1.0);
+    assert_eq!(score.close(27.9), 0.0, "变轻不切");
+    assert_eq!(score.close(28.0), 1.0);
 
     let (arriving, settled) =
         (score.pulse(8.0), score.pulse(10.0));
@@ -111,7 +111,30 @@ fn entering_a_section_cuts_the_camera() {
     let mut nervous = vec![-22.0; 4];
     nervous.extend([-10.0, -22.0, -22.0, -10.0, -10.0]);
     let score = Score::arrange(&song(&nervous));
-    assert!(score.close(17.9));
+    let (before, after) =
+        (score.close(13.9), score.close(14.0));
+    assert!(before < 1.0 && after <= before);
+}
+
+/// 切近之后先停两秒,再连续地退,第 15 秒退完,之后一直在原处。
+#[test]
+fn the_camera_drifts_back_after_the_cut() {
+    let mut levels = vec![-22.0; 4];
+    levels.extend([-10.0; 16]);
+    let score = Score::arrange(&song(&levels));
+    let close = |since: f64| score.close(8.0 + since);
+    assert_eq!(close(2.0), 1.0);
+    assert!((0.3..0.7).contains(&close(8.5)));
+    assert_eq!(close(15.0), 0.0);
+    assert_eq!(close(30.0), 0.0);
+
+    let shots: Vec<f32> = (0..=900)
+        .map(|frame| close(f64::from(frame) / 60.0))
+        .collect();
+    for pair in shots.windows(2) {
+        let back = pair[0] - pair[1];
+        assert!((0.0..0.003).contains(&back), "{back}");
+    }
 }
 
 /// 没有稳定拍子的一段不鼓,只细细地漏;后面的拍子照常。
@@ -142,7 +165,7 @@ fn a_free_passage_only_trickles() {
 fn a_song_without_rhythm_still_sheds_sand() {
     let score = Score::arrange(&[]);
     assert_eq!(score.pulse(100.0), Pulse::default());
-    assert!(!score.close(100.0));
+    assert_eq!(score.close(100.0), 0.0);
     let falling = score.sands(100.5);
     assert_eq!(
         falling.iter().filter(|s| s.much > 0.0).count(),

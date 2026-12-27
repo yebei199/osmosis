@@ -601,6 +601,7 @@ pub(crate) mod checks {
         )
         .validate(&module)
         .expect("着色器过不了校验");
+        assert_powers_are_safe(&module, &source);
 
         let uniform = module
             .global_variables
@@ -615,5 +616,104 @@ pub(crate) mod checks {
             })
             .expect("着色器该有一块 uniform");
         assert_eq!(u64::from(uniform), T::min_size().get());
+    }
+
+    /// `pow` 的底数是负的就得 NaN,光晕再把那一个像素糊成一大块黑。底数由相减得来时,
+    /// 减数要当场夹住:先用 `if` 比过不算数,显卡约分时会差出一点点。
+    fn assert_powers_are_safe(
+        module: &naga::Module,
+        source: &str,
+    ) {
+        let functions = module
+            .functions
+            .iter()
+            .map(|(_, function)| function)
+            .chain(
+                module
+                    .entry_points
+                    .iter()
+                    .map(|entry| &entry.function),
+            );
+        let line = |function: &naga::Function, at| {
+            let span = function.expressions.get_span(at);
+            let nth = span.location(source).line_number;
+            source.lines().nth(nth as usize - 1)
+        };
+        let unsafe_lines: Vec<_> = functions
+            .flat_map(|function| {
+                function
+                    .expressions
+                    .iter()
+                    .filter(|(_, e)| {
+                        may_go_negative(function, e)
+                    })
+                    .map(move |(at, _)| line(function, at))
+            })
+            .collect();
+        assert!(
+            unsafe_lines.is_empty(),
+            "pow 的底数可能是负的,减数要夹住: {unsafe_lines:#?}"
+        );
+    }
+
+    /// 是不是一次 `pow`,底数是 `a - b`,又看不出 `b` 不超过 `a`。
+    fn may_go_negative(
+        function: &naga::Function,
+        expression: &naga::Expression,
+    ) -> bool {
+        use naga::{
+            BinaryOperator, Expression, MathFunction,
+        };
+        let Expression::Math {
+            fun: MathFunction::Pow,
+            arg: base,
+            ..
+        } = expression
+        else {
+            return false;
+        };
+        let Expression::Binary {
+            op: BinaryOperator::Subtract,
+            left,
+            right,
+        } = function.expressions[*base]
+        else {
+            return false;
+        };
+        let from = literal(function, left);
+        let most = at_most(function, right);
+        !from.zip(most).is_some_and(|(a, b)| b <= a)
+    }
+
+    fn literal(
+        function: &naga::Function,
+        at: naga::Handle<naga::Expression>,
+    ) -> Option<f32> {
+        match function.expressions[at] {
+            naga::Expression::Literal(
+                naga::Literal::F32(value),
+            ) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// 怎么舍入都不超过多少;看不出来是 `None`。
+    fn at_most(
+        function: &naga::Function,
+        at: naga::Handle<naga::Expression>,
+    ) -> Option<f32> {
+        use naga::MathFunction::{Clamp, SmoothStep};
+        match function.expressions[at] {
+            naga::Expression::Math {
+                fun: Clamp,
+                arg2: Some(most),
+                ..
+            } => literal(function, most),
+            naga::Expression::Math {
+                fun: SmoothStep,
+                ..
+            } => Some(1.0),
+            _ => literal(function, at),
+        }
     }
 }

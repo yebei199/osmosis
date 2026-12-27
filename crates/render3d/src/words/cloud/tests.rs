@@ -133,7 +133,7 @@ fn the_centre_follows_the_subject_within_bounds() {
     assert_eq!(right.wind.y, left.wind.y);
 }
 
-/// 沙多半从轮廓或四边滑下来;黑的一张没有沙可滑。
+/// 沙多半从轮廓或四边滑下来。
 #[test]
 fn sand_leaves_from_edges() {
     let shape = carved(Vec2::ZERO).shape;
@@ -147,15 +147,56 @@ fn sand_leaves_from_edges() {
         })
         .count();
     assert!(steep > CRESTS * 9 / 10, "{steep}");
+}
+
+/// 浓到看得见沙的起点有几处。门槛是 `words.wgsl` 里亮起一半的那一点。
+fn plenty(shape: &Shape) -> usize {
+    shape.crests.iter().filter(|c| c.w > 0.11).count()
+}
+
+/// 远近糊成一片的,沙从画里明暗的边上落;整张偏暗的,和自己比,照样有沙。
+#[test]
+fn blurry_and_dark_covers_shed_sand_too() {
+    let (print, mut depth) = ball(Vec2::ZERO);
+    depth.near.fill(128);
+    let blurry = Cloud::on_grid(&print, &depth, SIDE).shape;
+    assert!(plenty(&blurry) > CRESTS / 4);
+    let on_the_rim = blurry
+        .crests
+        .iter()
+        .filter(|c| c.w > 0.11)
+        .filter(|c| {
+            let off = Vec2::new(c.x, c.y).length() - 0.5;
+            off.abs() < 0.06
+        })
+        .count();
+    assert!(on_the_rim > CRESTS / 4, "{on_the_rim}");
 
     let (mut print, depth) = ball(Vec2::ZERO);
-    print.rgba.fill(0);
+    for value in &mut print.rgba {
+        *value /= 10;
+    }
     let dark = Cloud::on_grid(&print, &depth, SIDE).shape;
-    let best = |shape: &Shape| {
-        shape.crests.iter().map(|c| c.w).fold(0.0, f32::max)
-    };
-    assert!(best(&dark) < 0.2 * best(&shape));
-    assert_eq!(dark.heart, Vec2::ZERO);
+    assert!(plenty(&dark) > CRESTS / 4);
+}
+
+/// 没有任何明暗和远近变化的一张,黑的也算:数都是好的,只有四边落一点。
+#[test]
+fn a_blank_cover_is_harmless() {
+    for paint in [0, 128, 255] {
+        for near in [0, 128, 255] {
+            let (mut print, mut depth) = ball(Vec2::ZERO);
+            print.rgba.fill(paint);
+            depth.near.fill(near);
+            let shape =
+                Cloud::on_grid(&print, &depth, SIDE).shape;
+            assert!(shape.heart.length() < 1e-3);
+            for crest in shape.crests {
+                assert!(crest.is_finite(), "{crest}");
+                assert!((0.0..=1.0).contains(&crest.w));
+            }
+        }
+    }
 }
 
 /// 一马平川:处处正对着人,背后不用垫,数都是好的。

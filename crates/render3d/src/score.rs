@@ -1,6 +1,7 @@
 //! 把一首歌的节奏排成画面的动作:每一拍鼓多高、放下多少沙、镜头什么时候切近。纯计算,
 //! 只看歌放到哪,跳到哪都接得上。依据见 docs/adr/0047 的「跟着拍子动」。
 
+use crate::curve::smoothstep;
 use crate::seam::Stretch;
 
 /// 空中最多同时有几批沙。与 `words.wgsl` 的 `POURS` 一致。
@@ -26,6 +27,9 @@ const SOFTEST: f32 = 0.25;
 const ARRIVAL_DB: f32 = 3.0;
 const LOUD: f32 = 0.6;
 const APART: usize = 3;
+/// 镜头切近之后停几秒开始退,第几秒退完。
+const HOLD_CLOSE: f32 = 2.0;
+const BACK_BY: f32 = 15.0;
 
 /// 没有拍子的地方隔多久、放多少沙。
 const TRICKLE_SECS: f64 = 0.6;
@@ -221,10 +225,18 @@ impl Score {
         })
     }
 
-    /// 镜头是不是切近了:每进一个新段落换一次远近。
-    pub(crate) fn close(&self, now: f64) -> bool {
-        self.arrivals.partition_point(|at| *at <= now) % 2
-            == 1
+    /// 镜头切近了几成:进新段落的那一下切到最近,停一会儿,再慢慢退回原处。
+    pub(crate) fn close(&self, now: f64) -> f32 {
+        let begun =
+            self.arrivals.partition_point(|at| *at <= now);
+        let Some(at) = begun
+            .checked_sub(1)
+            .and_then(|i| self.arrivals.get(i))
+        else {
+            return 0.0;
+        };
+        let since = (now - at) as f32;
+        1.0 - smoothstep(HOLD_CLOSE, BACK_BY, since)
     }
 }
 

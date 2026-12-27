@@ -41,12 +41,18 @@ pub async fn fetch(cover: &str) -> Found {
     })
     .await
     .flatten()
-    .map_or(Found::Missing, Found::Map)
+    .map_or_else(
+        || {
+            log::warn!("取到的远近图解不开");
+            Found::Missing
+        },
+        Found::Map,
+    )
 }
 
 /// 没要到是哪一种:服务端忙的还值得再问。
 fn refused(err: &api::ApiError) -> Found {
-    log::debug!("取远近图失败: {err}");
+    log::warn!("取远近图失败: {err}");
     if api::depth_is_busy(err) {
         Found::Busy
     } else {

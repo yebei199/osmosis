@@ -54,8 +54,8 @@ impl Default for Crests {
 pub(crate) struct Moves {
     pub pulse: Pulse,
     pub sands: [Sand; POURS],
-    /// 镜头切近了。
-    pub close: bool,
+    /// 镜头切近了几成。
+    pub close: f32,
 }
 
 /// 与 `words.wgsl` 的 `struct Words` 逐字段对应。
@@ -173,14 +173,13 @@ impl Uniforms {
                 0.0,
             )
         });
-        if moves.close {
-            let side = self.half_side
-                * (1.0 + (CLOSER - 1.0) * self.risen);
-            // 亮的那一处留在原地,别的往四周放大。
-            self.centre +=
-                shape.heart * (self.half_side - side);
-            self.half_side = side;
-        }
+        let nearer = moves.close * self.risen;
+        let side = self.half_side
+            * (1.0 + (CLOSER - 1.0) * nearer);
+        // 亮的那一处留在原地,别的往四周放大。
+        self.centre +=
+            shape.heart * (self.half_side - side);
+        self.half_side = side;
     }
 
     /// 字的那几项。`lines` 是离场的、当前的、下一句;换场走了 `since` 秒,

@@ -391,44 +391,57 @@ fn smoothed(raw: &Plate) -> Plate {
     })
 }
 
-/// 沙从哪儿滑下来:每处从九个随机的点里挑最像坡顶的。
+/// 沙从哪儿滑下来:每处从九个随机的点里挑最像坡顶的。只和这张封面自己最像的那处比:
+/// 远近糊成一片的、整张偏暗的,也总有沙可落。
 fn crests(near: &Plate, light: &Plate) -> [Vec4; CRESTS] {
     let side = near.side();
     let soft = near.blurred(side as f32 / DRAWN_ON);
     let shine = light.blurred(3.0 * side as f32 / DRAWN_ON);
     let mut noise = Noise(SEED);
-    std::array::from_fn(|_| {
-        (0..9)
-            .map(|_| {
-                let x = 0.03 + 0.94 * noise.unit(16);
-                let y = 0.03 + 0.94 * noise.unit(16);
-                let cell =
-                    |v: f32| (v * side as f32) as usize;
-                let at = cell(y) * side + cell(x);
-                let score = crest(&soft, &shine, at);
-                spot(at, side)
-                    .extend(soft.cells()[at])
-                    .extend(score)
-            })
-            .max_by(|a, b| a.w.total_cmp(&b.w))
-            .unwrap_or_default()
-    })
+    let mut found: [Vec4; CRESTS] =
+        std::array::from_fn(|_| {
+            (0..9)
+                .map(|_| {
+                    let x = 0.03 + 0.94 * noise.unit(16);
+                    let y = 0.03 + 0.94 * noise.unit(16);
+                    let cell =
+                        |v: f32| (v * side as f32) as usize;
+                    let at = cell(y) * side + cell(x);
+                    let score = crest(&soft, &shine, at);
+                    spot(at, side)
+                        .extend(soft.cells()[at])
+                        .extend(score)
+                })
+                .max_by(|a, b| a.w.total_cmp(&b.w))
+                .unwrap_or_default()
+        });
+    let best = found
+        .iter()
+        .map(|spot| spot.w)
+        .fold(1e-6, f32::max);
+    for spot in &mut found {
+        spot.w /= best;
+    }
+    found
 }
 
-/// 有多像个坡顶:远近断开的地方最像,画的四边其次;亮的比暗的像。
+/// 有多像个坡顶:远近断开的地方最像,画里明暗的边、画的四边其次;亮的比暗的像。
 fn crest(near: &Plate, light: &Plate, at: usize) -> f32 {
     let side = near.side();
     let step = (0.012 * side as f32).round() as usize;
     let last = side - 1;
     let (x, y) = (at % side, at / side);
-    let read =
-        |x: usize, y: usize| near.cells()[y * side + x];
-    let lip = (read((x + step).min(last), y)
-        - read(x.saturating_sub(step), y))
-    .abs()
-        + (read(x, (y + step).min(last))
-            - read(x, y.saturating_sub(step)))
-        .abs();
+    let break_in = |plate: &Plate| {
+        let read = |x: usize, y: usize| {
+            plate.cells()[y * side + x]
+        };
+        (read((x + step).min(last), y)
+            - read(x.saturating_sub(step), y))
+        .abs()
+            + (read(x, (y + step).min(last))
+                - read(x, y.saturating_sub(step)))
+            .abs()
+    };
     let own = near.cells()[at];
     let border = smoothstep(
         0.62,
@@ -436,7 +449,9 @@ fn crest(near: &Plate, light: &Plate, at: usize) -> f32 {
         spot(at, side).abs().max_element(),
     );
     let shine = light.cells()[at];
-    ((lip * 3.0).min(1.0) * smoothstep(0.05, 0.3, own)
+    ((break_in(near) * 3.0).min(1.0)
+        * smoothstep(0.05, 0.3, own)
+        + 0.3 * (break_in(light) * 2.0).min(1.0)
         + 0.17 * border)
         * (0.06 + shine * shine * 1.6)
 }

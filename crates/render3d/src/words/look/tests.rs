@@ -288,8 +288,8 @@ fn the_shader_reads_what_this_side_writes() {
     );
 }
 
-/// 立起来、铺开着的一帧,照 `close` 切近与否。重心在封面右上。
-fn danced(open: f32, close: bool) -> Uniforms {
+/// 立起来、铺开着的一帧,镜头切近了 `close` 成。重心在封面右上。
+fn danced(open: f32, close: f32) -> Uniforms {
     let mut look = opened(open);
     look.scenery(1.0, 0.0, 7);
     let moves = Moves {
@@ -309,12 +309,16 @@ fn danced(open: f32, close: bool) -> Uniforms {
     look
 }
 
-/// 切近时封面放大,亮的那一处留在原地;收成一张封面时不切。
+/// 切近时封面放大,亮的那一处留在原地,退到一半就只大一半;收成一张封面时不切。
 #[test]
 fn a_close_shot_grows_around_the_bright_spot() {
     let (wide, close) =
-        (danced(1.0, false), danced(1.0, true));
+        (danced(1.0, 0.0), danced(1.0, 1.0));
     assert!(close.half_side > wide.half_side * 1.1);
+    assert_near(
+        danced(1.0, 0.5).half_side,
+        (wide.half_side + close.half_side) / 2.0,
+    );
     let heart = |look: &Uniforms| {
         look.centre + Vec2::new(0.4, 0.2) * look.half_side
     };
@@ -322,7 +326,7 @@ fn a_close_shot_grows_around_the_bright_spot() {
     assert_eq!(wide.pulse.y, 0.9);
 
     let (wide, close) =
-        (danced(0.0, false), danced(0.0, true));
+        (danced(0.0, 0.0), danced(0.0, 1.0));
     assert_eq!(wide.half_side, close.half_side);
     assert_eq!(wide.centre, close.centre);
 }
