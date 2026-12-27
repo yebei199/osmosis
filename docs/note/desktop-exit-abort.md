@@ -70,7 +70,7 @@ debug,core dump 会污染崩溃统计,所以还是得修。
 - 此刻要还的只有 GPU 与音频设备,内核回收得比我们干净。
 - 全仓没有任何落盘路径(`crates/` 与 `apps/` 里没有 `fs::write` / `File::create`),
   没有东西要 flush。
-- 日志不丢:env_logger 写 stderr,不带缓冲。
+- 日志由单独的线程写,`main` 在 `_exit` 之前等它写完,最多一秒(`apps/desktop/src/log_file.rs`)。
 
 只改桌面端。web 没有这条退出路径;android 的进程由系统回收,`main` 不以返回收场。
 

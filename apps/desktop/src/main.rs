@@ -45,7 +45,8 @@ fn main() {
     // 事件走 LogPlugin 的 subscriber。别照那条提示去 disable::<LogPlugin>(),
     // 它会把 bevy 的着色器编译与管线创建错误一起弄哑,见 Cargo.toml 里 bevy 那段。
     // 除了 stderr 还写一份进状态目录(#145),见 log_file.rs。
-    log_file::init();
+    // 下面每条退出路径都不跑析构,走之前要 drop 它,排队的日志才写得完。
+    let log = log_file::init();
 
     // AI 会话里的 debug 实例只许开在无头显示里,不抢用户桌面的焦点(MEO-1900)。
     #[cfg(debug_assertions)]
@@ -53,6 +54,7 @@ fn main() {
         display_guard::check(|k| std::env::var(k).ok())
     {
         eprintln!("{msg}");
+        drop(log);
         std::process::exit(2);
     }
 
@@ -63,6 +65,7 @@ fn main() {
         eprintln!(
             "已经有一个 osmosis-desktop 在跑了。先关掉它,或者 just desktop-kill。"
         );
+        drop(log);
         std::process::exit(1);
     };
 
@@ -96,12 +99,13 @@ fn main() {
     // 所以要 `_exit`:直接进 `exit_group`,谁的析构都不跑。代价是析构函数不执行 ——
     // GPU 与音频设备由内核回收。已完成的下载在发布前已 flush；未完成下载的
     // 待定文件不会析构清理，由下次初始化下载落点时回收。
-    // 日志也不丢:stderr 与日志文件(log_file.rs)都不带缓冲,每条当场就 write 出去了。
+    // 日志由单独的线程写(log_file.rs),这里先等它写完;磁盘卡死时约一秒后放弃剩下的。
     //
     // release 构建其实不受影响(那段递归检测只在 debug 下编进去),但开发全程跑的是
     // debug,core dump 会污染崩溃统计。
     //
     // 回归验收:`just desktop-exit-check`。
+    drop(log);
     #[cfg(unix)]
     // SAFETY: `_exit` 无条件终止进程,没有可被破坏的不变量;此刻也没有别的线程在等我们。
     unsafe {

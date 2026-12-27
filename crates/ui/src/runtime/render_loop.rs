@@ -352,10 +352,12 @@ pub fn run_with_renderers(
             }
             frame_acct.begin_frame();
             let Some(ui) = weak.upgrade() else { return };
-            if frame_loop.frame(&ui, Instant::now()) {
+            let asked_next =
+                frame_loop.frame(&ui, Instant::now());
+            if asked_next {
                 ui.window().request_redraw();
             }
-            frame_acct.end_callback();
+            frame_acct.end_callback(asked_next);
         })
         .expect("渲染后端必须支持渲染通知");
 

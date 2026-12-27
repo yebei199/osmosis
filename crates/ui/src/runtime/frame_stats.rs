@@ -1,73 +1,198 @@
 //! 一帧耗时的记账,以及可选的 FPS 读数定时器。
 
+use std::time::Duration;
+
+use web_time::Instant;
+
 use crate::Shell;
 
-/// 每帧耗时的记账窗口(帧)。约两秒一行,与 render3d 的采样窗口对齐,便于两边日志对读。
-const FRAME_ACCT_WINDOW: u32 = 120;
+/// 多久汇总打一行。
+const REPORT_EVERY: Duration = Duration::from_secs(60);
 
-/// 把一帧切成三段:我们的回调、Slint 的渲染、以及空等。
+/// 超过它算一帧慢帧(60Hz 下丢了至少一拍)。
+const SLOW_FRAME: Duration = Duration::from_millis(33);
+
+/// 要了下一帧却隔了这么久才来,是平台停了派发(最小化、切后台),不算一帧。
+const PAUSE_GAP: Duration = Duration::from_secs(1);
+
+/// 一帧的三段。空等是整帧减去前两段。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Split {
+    /// 整帧:本帧进回调到下一帧进回调。
+    period: Duration,
+    callback: Duration,
+    /// Slint 渲染:回调返回到画完。
+    render: Duration,
+}
+
+impl Split {
+    fn idle(self) -> Duration {
+        self.period
+            .saturating_sub(self.callback + self.render)
+    }
+}
+
+/// 还没等到下一帧、整帧时长未知的那一帧。
+#[derive(Debug)]
+struct Pending {
+    start: Instant,
+    callback: Duration,
+    /// 回调进入到画完;没画完的帧不记。
+    drawn: Option<Duration>,
+    /// 回调有没有要下一帧:没要的话,到下一帧的间隔是停着,不是掉帧。
+    asked_next: bool,
+}
+
+/// 一个汇总窗口里的累计。
+#[derive(Debug, Default)]
+struct Tally {
+    /// 窗口里第一帧的起点。
+    since: Option<Instant>,
+    frames: u32,
+    slow: u32,
+    sum: Split,
+    worst: Split,
+}
+
+impl Tally {
+    /// 记一帧,`next` 是下一帧进回调的时刻。
+    fn add(&mut self, frame: &Pending, next: Instant) {
+        let period = next.duration_since(frame.start);
+        let Some(drawn) = frame.drawn else { return };
+        if !frame.asked_next || period > PAUSE_GAP {
+            return;
+        }
+        let split = Split {
+            period,
+            callback: frame.callback,
+            render: drawn.saturating_sub(frame.callback),
+        };
+        self.since.get_or_insert(frame.start);
+        self.frames += 1;
+        self.slow += u32::from(period > SLOW_FRAME);
+        self.sum.period += split.period;
+        self.sum.callback += split.callback;
+        self.sum.render += split.render;
+        if period > self.worst.period {
+            self.worst = split;
+        }
+    }
+
+    /// 窗口满了就连同跨度交出来,从空的重新攒。
+    fn take_due(
+        &mut self,
+        now: Instant,
+    ) -> Option<(Duration, Self)> {
+        let span = now.duration_since(self.since?);
+        (span >= REPORT_EVERY)
+            .then(|| (span, std::mem::take(self)))
+    }
+
+    /// 各段均值。只在记过帧之后调用。
+    fn mean(&self) -> Split {
+        Split {
+            period: self.sum.period / self.frames,
+            callback: self.sum.callback / self.frames,
+            render: self.sum.render / self.frames,
+        }
+    }
+}
+
+/// 记账本体:时刻全由调用方传进来。
+#[derive(Debug, Default)]
+struct Ledger {
+    pending: Option<Pending>,
+    tally: Tally,
+}
+
+impl Ledger {
+    /// 一帧进回调。上一帧到此才知道整帧多长;窗口满了交出汇总。
+    fn begin(
+        &mut self,
+        now: Instant,
+    ) -> Option<(Duration, Tally)> {
+        let next = Pending {
+            start: now,
+            callback: Duration::ZERO,
+            drawn: None,
+            asked_next: false,
+        };
+        if let Some(last) = self.pending.replace(next) {
+            self.tally.add(&last, now);
+        }
+        self.tally.take_due(now)
+    }
+
+    fn callback_done(
+        &mut self,
+        now: Instant,
+        asked_next: bool,
+    ) {
+        if let Some(frame) = &mut self.pending {
+            frame.callback =
+                now.duration_since(frame.start);
+            frame.asked_next = asked_next;
+        }
+    }
+
+    fn drawn(&mut self, now: Instant) {
+        if let Some(frame) = &mut self.pending {
+            frame.drawn =
+                Some(now.duration_since(frame.start));
+        }
+    }
+}
+
+fn millis(duration: Duration) -> f64 {
+    duration.as_secs_f64() * 1000.0
+}
+
+/// 把一帧切成三段:我们的回调、Slint 的渲染、以及空等,每分钟汇总一行。
 ///
 /// 时间轴:`BeforeRendering` → 回调(组装参数 + 驱动渲染器)→ Slint 画整个界面 →
 /// `AfterRendering` → 空等下一次 vsync → 下一个 `BeforeRendering`。
 ///
-/// 只量到「回调外」是不够的:那一段里「在画」和「干等」混在一起,而两者的优化方向
-/// 相反 —— 前者要减工作量,后者说明我们没超预算、该去看浏览器的呈现策略。
-/// `AfterRendering` 正好落在二者的分界上。
+/// 「在画」和「干等」的优化方向相反,`AfterRendering` 正好落在二者的分界上。
 #[derive(Default)]
-pub(crate) struct FrameAccounting {
-    /// 本帧进入回调的时刻,兼作 `AfterRendering` 的计时基准。
-    start: Option<web_time::Instant>,
-    /// 上一帧进入回调的时刻。首帧为 `None`,不计周期。
-    last_start: Option<web_time::Instant>,
-    /// 窗口内累计:(回调内, 回调进入→画完, 整帧周期),毫秒。
-    totals: (f64, f64, f64),
-    frames: u32,
-}
+pub(crate) struct FrameAccounting(Ledger);
 
 impl FrameAccounting {
-    /// 记录本帧起点,顺带累加与上一帧的间隔(即整帧周期)。
+    /// 记录本帧起点;满一分钟就打一行汇总。
     pub(crate) fn begin_frame(&mut self) {
-        let now = web_time::Instant::now();
-        if let Some(prev) = self.last_start {
-            self.totals.2 +=
-                (now - prev).as_secs_f64() * 1000.0;
-            self.frames += 1;
-        }
-        self.last_start = Some(now);
-        self.start = Some(now);
-    }
-
-    /// 回调返回时调用,累加回调自身的耗时。
-    pub(crate) fn end_callback(&mut self) {
-        if let Some(start) = self.start {
-            self.totals.0 +=
-                start.elapsed().as_secs_f64() * 1000.0;
-        }
-    }
-
-    /// Slint 画完时调用(`AfterRendering`);满一个窗口就打一行均值并清零。
-    pub(crate) fn end_rendering(&mut self) {
-        let Some(start) = self.start else { return };
-        self.totals.1 +=
-            start.elapsed().as_secs_f64() * 1000.0;
-        if self.frames < FRAME_ACCT_WINDOW {
+        let Some((span, tally)) =
+            self.0.begin(Instant::now())
+        else {
             return;
-        }
-        let n = f64::from(self.frames);
-        let (callback, drawn, period) = (
-            self.totals.0 / n,
-            self.totals.1 / n,
-            self.totals.2 / n,
-        );
+        };
+        let (mean, worst) = (tally.mean(), tally.worst);
         log::info!(
-            "ui: 近 {} 帧 —— 整帧 {period:.2}ms({:.0}fps)= 回调 {callback:.2}ms + Slint 渲染 {:.2}ms + 空等 {:.2}ms",
-            self.frames,
-            1000.0 / period,
-            drawn - callback,
-            period - drawn,
+            "ui: 近 {}s 连续出帧 {} 帧 —— 均值:整帧 {:.2}ms = 回调 {:.2}ms + Slint 渲染 {:.2}ms + 空等 {:.2}ms;超过 {}ms 的 {} 帧;最慢 {:.2}ms = 回调 {:.2}ms + Slint 渲染 {:.2}ms + 空等 {:.2}ms",
+            span.as_secs(),
+            tally.frames,
+            millis(mean.period),
+            millis(mean.callback),
+            millis(mean.render),
+            millis(mean.idle()),
+            SLOW_FRAME.as_millis(),
+            tally.slow,
+            millis(worst.period),
+            millis(worst.callback),
+            millis(worst.render),
+            millis(worst.idle()),
         );
-        self.totals = (0.0, 0.0, 0.0);
-        self.frames = 0;
+    }
+
+    /// 回调返回时调用;`asked_next` 是这一帧有没有要下一帧。
+    pub(crate) fn end_callback(
+        &mut self,
+        asked_next: bool,
+    ) {
+        self.0.callback_done(Instant::now(), asked_next);
+    }
+
+    /// Slint 画完时调用(`AfterRendering`)。
+    pub(crate) fn end_rendering(&mut self) {
+        self.0.drawn(Instant::now());
     }
 }
 
@@ -125,8 +250,7 @@ pub(crate) mod fps {
 
 /// 主线程卡顿探针。开关是 `OSMOSIS_STALL`,两条路同 [`crate::fps_enabled`]。
 ///
-/// 帧记账是 120 帧的均值,一次 300ms 的冻结摊进去只剩几毫秒,看不出来;
-/// 这里量的是**单次**:一个 10ms 的重复定时器,两次触发之间隔得太久,
+/// 帧记账只看连续出帧的时候,一分钟才报一行最慢的;这里量的是**每一次**:一个 10ms 的重复定时器,两次触发之间隔得太久,
 /// 就说明中间主线程被别的活占住了,把那段间隔记一行。点一下之后的几行
 /// 加起来就是这一下冻了多久(#117 量封面解码前后就靠它)。
 pub(crate) mod stall {
@@ -157,3 +281,6 @@ pub(crate) mod stall {
         timer
     }
 }
+
+#[cfg(test)]
+mod tests;
