@@ -339,6 +339,8 @@ export global Layout {
     // 600 是 Material 的标准断点,见 docs/adr/0007。
     out property <length> compact: 600px;
     out property <length> wide: 1000px;
+    // 宽版式里「听过」和「喜爱度」两列都摆得下的宽度;不到就只留喜爱度,歌名不至于只剩几个字。
+    out property <length> roomy: 1200px;
     // 内容区最宽多少。再宽就两侧居中留白,一行歌名到时长不至于横跨整屏。
     out property <length> content-max: 1400px;
     // 侧栏宽。
@@ -395,6 +397,8 @@ export global Motion {
     out property <duration> stage: root.calm ? 200ms : 500ms;
     // 换句:整栏歌词往上走一句。
     out property <duration> lyric: root.calm ? 200ms : 450ms;
+    // 播放页只看一句时,这么久没有输入,顶上那排与播放条就淡出。
+    out property <duration> linger: 3s;
     // 换主题时颜色跟着 unicat 的天色走,临界阻尼。
     out property <duration> theme: 1200ms;
     out property <easing> theme-ease: cubic-bezier(0.4, 0, 0.2, 1);

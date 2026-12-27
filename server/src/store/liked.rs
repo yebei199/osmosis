@@ -5,6 +5,8 @@
 //!
 //! 网易云的红心只在 [`import`] 时出场:导一次,之后以这里为准,不写回平台。
 
+use std::collections::HashSet;
+
 use sqlx::{Connection, PgConnection};
 
 use crate::error::AppError;
@@ -91,6 +93,14 @@ pub async fn refs(
         .collect())
 }
 
+/// 全部红心,不论次序。判屏蔽时问「这首是不是红心」用它。
+pub async fn members(
+    conn: &mut PgConnection,
+    account_id: i64,
+) -> Result<HashSet<TrackRef>, AppError> {
+    Ok(refs(conn, account_id).await?.into_iter().collect())
+}
+
 /// 红心有几首。歌单页那一行的数目。
 pub async fn count(
     conn: &mut PgConnection,
@@ -145,12 +155,20 @@ pub(crate) fn any_account_sql(row: &str) -> String {
 
 /// 别名 `row` 那一行(带 account_id、platform、track_id)这个账号红心了。
 pub(crate) fn of_account_sql(row: &str) -> String {
+    liked_by_sql(&format!("{row}.account_id"), row)
+}
+
+/// 别名 `row` 那一行(带 platform、track_id)账号 `account` 红心了。`account` 是 SQL 表达式。
+pub(crate) fn liked_by_sql(
+    account: &str,
+    row: &str,
+) -> String {
     format!(
         "EXISTS (
              SELECT 1 FROM local_playlist_tracks lt
              JOIN local_playlists lp ON lp.id = lt.playlist_id
              WHERE lp.system = '{SYSTEM}'
-               AND lp.account_id = {row}.account_id
+               AND lp.account_id = {account}
                AND lt.platform = {row}.platform
                AND lt.track_id = {row}.track_id
          )"

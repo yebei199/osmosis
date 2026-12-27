@@ -660,12 +660,7 @@ pub(in crate::music) fn execute(
             let moved = deck
                 .queue
                 .borrow_mut()
-                .back(|track| {
-                    crate::library::block::hits(
-                        &deck.blocks,
-                        track,
-                    )
-                })
+                .back(|track| deck.skips(track))
                 .is_some();
             if moved {
                 play_current(ui, deck);

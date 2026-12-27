@@ -12,6 +12,8 @@ mod grouping;
 #[cfg(not(target_arch = "wasm32"))]
 mod lyrics;
 #[cfg(not(target_arch = "wasm32"))]
+mod no_source;
+#[cfg(not(target_arch = "wasm32"))]
 mod radio;
 #[cfg(not(target_arch = "wasm32"))]
 mod restore;

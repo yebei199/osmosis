@@ -26,6 +26,8 @@ pub enum AppError {
     /// 东西不在,或者不归这个账号 ——
     /// **两者故意用同一个变体**:回 403 等于确认了这个 id 存在。
     NotFound,
+    /// 平台没有这首的音源,我们也没存到(用户 2026-12-27 定的「暂无音源」)。
+    NoSource,
     /// 输入不满足最低要求。
     Invalid(&'static str),
     /// 拿一个过期的版本号去改队列。
@@ -125,6 +127,11 @@ pub fn map_error(err: &AppError) -> Failure {
             StatusCode::NOT_FOUND,
             "not_found",
             "没有这个东西".to_owned(),
+        ),
+        AppError::NoSource => (
+            StatusCode::NOT_FOUND,
+            "no_source",
+            "暂无音源".to_owned(),
         ),
         AppError::Invalid(why) => (
             StatusCode::BAD_REQUEST,

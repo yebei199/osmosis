@@ -591,3 +591,103 @@ async fn an_idle_worker_stops_at_once() {
         "歇着的 worker 该被停止信号叫醒"
     );
 }
+
+/// 把这个平台的任务都拨到「到点了」。
+async fn make_due(conn: &mut PgConnection, platform: &str) {
+    sqlx::query(
+        "UPDATE prefetch_jobs SET run_after = now() WHERE platform = $1",
+    )
+    .bind(platform)
+    .execute(conn)
+    .await
+    .expect("拨时间失败");
+}
+
+/// 暂无音源的标记:再次入队、重启都清不掉也不提前;到点能领,排在新任务后面;
+/// 重问没问成(断网、风控)标记还在,又隔一天;取到了随行删掉。
+#[tokio::test]
+async fn no_source_outlives_everything_but_success() {
+    let pool = testing::pool().await;
+    let account =
+        testing::fresh_account(&pool, "pf_source").await;
+    let mut tx = pool.begin().await.unwrap();
+    // 理由同 only_liked_tracks_are_enqueued_at_startup
+    sqlx::query(
+        "LOCK TABLE prefetch_jobs \
+         IN SHARE ROW EXCLUSIVE MODE",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let p = platform("pf_source");
+    let (song, newer) = (track(&p, "1"), track(&p, "2"));
+    server::store::liked::set(
+        &mut tx, account.id, &song, true,
+    )
+    .await
+    .expect("点红心失败");
+    prefetch::mark_no_source(&mut tx, account.id, &song)
+        .await
+        .expect("记暂无音源");
+
+    let again = prefetch::enqueue(
+        &mut tx,
+        account.id,
+        std::slice::from_ref(&song),
+        "lossless",
+    )
+    .await
+    .expect("再次入队");
+    prefetch::enqueue_all_liked(&mut tx, "lossless")
+        .await
+        .expect("重启时排红心");
+    assert_eq!(again, 0);
+    assert_eq!(
+        job_state(&mut tx, &song).await,
+        Some(("no_source".to_owned(), 0))
+    );
+    assert_eq!(
+        prefetch::claim(&mut tx, &p, LEASE).await.unwrap(),
+        None,
+        "不到一天不该再问"
+    );
+
+    prefetch::enqueue(
+        &mut tx,
+        account.id,
+        std::slice::from_ref(&newer),
+        "lossless",
+    )
+    .await
+    .expect("排新任务");
+    make_due(&mut tx, &p).await;
+    let first = prefetch::claim(&mut tx, &p, LEASE)
+        .await
+        .unwrap()
+        .expect("新任务");
+    assert_eq!(first.track(), newer);
+    let job = prefetch::claim(&mut tx, &p, LEASE)
+        .await
+        .unwrap()
+        .expect("到点的重问");
+    assert_eq!(job.track(), song);
+
+    prefetch::retry_later(&mut tx, &job, LEASE, 1)
+        .await
+        .expect("这次没问成");
+    let (state, hours): (String, f64) = sqlx::query_as(
+        "SELECT state, extract(epoch FROM run_after - now())::float8 / 3600
+         FROM prefetch_jobs WHERE platform = $1 AND track_id = '1'",
+    )
+    .bind(&p)
+    .fetch_one(&mut *tx)
+    .await
+    .expect("查重试时刻");
+    assert_eq!(
+        (state.as_str(), hours),
+        ("no_source", 24.0)
+    );
+
+    prefetch::finish(&mut tx, &job).await.expect("取到了");
+    assert_eq!(job_state(&mut tx, &song).await, None);
+}

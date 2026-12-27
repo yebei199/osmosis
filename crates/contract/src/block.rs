@@ -56,6 +56,18 @@ pub struct NewBlockRuleDto {
     pub disliked_track: Option<crate::PlayedDto>,
 }
 
+/// `POST /blocks` 的响应体:建好的那条规则,字段平铺在同一层,老客户端照旧读得出规则。
+#[derive(
+    Debug, Clone, PartialEq, Eq, Serialize, Deserialize,
+)]
+pub struct CreatedBlockDto {
+    #[serde(flatten)]
+    pub rule: BlockRuleDto,
+    /// 这位歌手的歌里,因为点过红心而留下的有几首。别的规则不放过红心,恒为 0。
+    #[serde(default)]
+    pub kept_liked: usize,
+}
+
 /// `GET /blocks` 的响应体。
 #[derive(
     Debug, Clone, PartialEq, Eq, Serialize, Deserialize,
@@ -190,15 +202,20 @@ fn strip_bracket(title: &str) -> Option<&str> {
 }
 
 /// 客户端队列和服务端目录、组推进使用相同口径。损坏规则不匹配。
+///
+/// `liked`:这首是不是这个账号的红心。歌手规则不管红心(用户 2026-12-27 定):
+/// 点红心说的是「这首我要」,比「别再推这人的歌」更具体。其余几种说的就是这首歌,照旧命中。
 pub fn block_hits(
     rules: &[BlockRuleDto],
     track: &crate::TrackDto,
+    liked: bool,
 ) -> bool {
     rules.iter().any(|rule| match rule.kind {
         BlockKind::Track => track.id == rule.value,
         BlockKind::Tag => {
             track.facets.tags.contains(&rule.value)
         }
+        BlockKind::Artist if liked => false,
         BlockKind::Artist => {
             let artist = serde_json::from_str::<
                 ArtistIdentityDto,
@@ -293,3 +310,6 @@ pub fn artist_dislike(
         disliked_track: None,
     }
 }
+
+#[cfg(test)]
+mod tests;

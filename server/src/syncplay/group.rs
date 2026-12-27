@@ -27,7 +27,7 @@ use crate::error::AppError;
 use crate::store::group as rows;
 use crate::store::playlist::TrackRef;
 use crate::store::queue::{self, Entry, EntryInput};
-use crate::store::{blocks, facets};
+use crate::store::{blocks, facets, liked};
 use crate::syncplay::clock;
 use crate::syncplay::signaling::{AccountId, SharedRoster};
 use timeline::{Group, Playlist, Refusal};
@@ -84,7 +84,7 @@ pub async fn apply(
             .await?;
     let before = started(&group, &entries);
     group.roll(
-        &blocked_playlist(&mut tx, account, &entries)
+        &skipping_playlist(&mut tx, account, &entries)
             .await?,
         at,
     );
@@ -101,7 +101,7 @@ pub async fn apply(
             if let Some(fresh) = fresh {
                 entries = fresh;
             }
-            let list = blocked_playlist(
+            let list = skipping_playlist(
                 &mut tx, account, &entries,
             )
             .await?;
@@ -113,7 +113,7 @@ pub async fn apply(
                 .map_err(refused)?;
         }
         Intent::Transport(op) => {
-            let list = blocked_playlist(
+            let list = skipping_playlist(
                 &mut tx, account, &entries,
             )
             .await?;
@@ -199,7 +199,7 @@ pub async fn apply(
 
     {
         let list =
-            blocked_playlist(&mut tx, account, &entries)
+            skipping_playlist(&mut tx, account, &entries)
                 .await?;
         let online = roster.lock().expect("名册锁中毒");
         group.pause_if_silent(
@@ -233,7 +233,7 @@ async fn carry_on(
         queue::lock_whole(tx, account, queue.0, queue.1)
             .await?;
     let list =
-        blocked_playlist(tx, account, &entries).await?;
+        skipping_playlist(tx, account, &entries).await?;
     group
         .seed(
             queue,
@@ -255,6 +255,84 @@ async fn carry_on(
     Ok(entries)
 }
 
+/// 锁住一个组、准备推进它:这一版的条目、该跳过哪些,与推进之前在放的那一段。
+struct Held {
+    tx: queue::Tx<'static>,
+    group: Group,
+    /// 拿到锁的那一刻。
+    at: i64,
+    entries: Vec<Entry>,
+    list: Playlist,
+    before: Option<Before>,
+}
+
+async fn hold(
+    pool: &PgPool,
+    account: AccountId,
+) -> Result<Held, AppError> {
+    let mut tx = pool.begin().await?;
+    let mut group = rows::lock(&mut tx, account).await?;
+    let at = wall_now_us();
+    let (entries, list) =
+        current_playlist(&mut tx, account, &mut group)
+            .await?;
+    let before = started(&group, &entries);
+    Ok(Held {
+        tx,
+        group,
+        at,
+        entries,
+        list,
+        before,
+    })
+}
+
+/// 往前推一个组:先按时间线补上到点该换的歌,再做 `change`(它收到补没补过,交回自己改没改)。
+/// 都没动就原样交回;动了就落库并推给各台。
+async fn step(
+    pool: &PgPool,
+    roster: &SharedRoster,
+    account: AccountId,
+    change: impl FnOnce(
+        &mut Held,
+        bool,
+    ) -> Result<bool, Refusal>,
+) -> Result<Option<GroupStateDto>, AppError> {
+    let mut held = hold(pool, account).await?;
+    let rolled = held.group.roll(&held.list, held.at);
+    let changed =
+        change(&mut held, rolled).map_err(refused)?;
+    let Held {
+        tx,
+        group,
+        entries,
+        list,
+        before,
+        ..
+    } = held;
+    if !rolled && !changed {
+        tx.commit().await?;
+        return Ok(dto(&group, &entries, &list));
+    }
+    let committed =
+        commit(tx, account, before, group, &entries)
+            .await?;
+    Ok(publish(pool, roster, account, committed).await)
+}
+
+/// 组此刻那一版的条目([`current_entries`]),连同该跳过哪些([`skipping_playlist`])。
+async fn current_playlist(
+    tx: &mut queue::Tx<'_>,
+    account: AccountId,
+    group: &mut Group,
+) -> Result<(Vec<Entry>, Playlist), AppError> {
+    let entries =
+        current_entries(tx, account, group).await?;
+    let list =
+        skipping_playlist(tx, account, &entries).await?;
+    Ok((entries, list))
+}
+
 pub async fn advance(
     pool: &PgPool,
     roster: &SharedRoster,
@@ -263,38 +341,21 @@ pub async fn advance(
     entry_id: i64,
     version: i64,
 ) -> Result<Option<GroupStateDto>, AppError> {
-    let mut tx = pool.begin().await?;
-    let mut group = rows::lock(&mut tx, account).await?;
-    let at = wall_now_us();
-    let entries =
-        current_entries(&mut tx, account, &mut group)
-            .await?;
-    let list = blocked_playlist(&mut tx, account, &entries)
-        .await?;
-    let before = started(&group, &entries);
-    let rolled = group.roll(&list, at);
-    let advanced = group
-        .advance(device, &list, entry_id, version, at)
-        .map_err(refused)?;
-    if !rolled && !advanced {
-        tx.commit().await?;
-        return Ok(dto(&group, &entries, &list));
-    }
-    tracing::info!(
-        account,
-        device = %device,
-        entry_id,
-        "出声设备放完,组推进到下一首"
-    );
-    let state = publish(
-        pool,
-        roster,
-        account,
-        commit(tx, account, before, group, &entries)
-            .await?,
-    )
-    .await;
-    Ok(state)
+    step(pool, roster, account, |held, rolled| {
+        let advanced = held.group.advance(
+            device, &held.list, entry_id, version, held.at,
+        )?;
+        if rolled || advanced {
+            tracing::info!(
+                account,
+                device = %device,
+                entry_id,
+                "出声设备放完,组推进到下一首"
+            );
+        }
+        Ok(advanced)
+    })
+    .await
 }
 
 /// 各组这一版里报过就绪的出声设备(#154)。
@@ -332,52 +393,33 @@ pub async fn ready(
     entry_id: i64,
     version: i64,
 ) -> Result<Option<GroupStateDto>, AppError> {
-    let mut tx = pool.begin().await?;
-    let mut group = rows::lock(&mut tx, account).await?;
-    let at = wall_now_us();
-    let entries =
-        current_entries(&mut tx, account, &mut group)
-            .await?;
-    let list = blocked_playlist(&mut tx, account, &entries)
-        .await?;
-    let mut before = started(&group, &entries);
-    let rolled = group.roll(&list, at);
-    let ready = mark_ready(account, version, device);
-    let moved = {
+    let change = |held: &mut Held, rolled| {
+        let ready = mark_ready(account, version, device);
         let online = roster.lock().expect("名册锁中毒");
-        group.ready(
+        let moved = held.group.ready(
             device,
             &ready,
             entry_id,
             version,
             |id| online.device(account, id).is_some(),
-            at,
-        )
-    }
-    .map_err(refused)?;
-    if !rolled && !moved {
-        tx.commit().await?;
-        return Ok(dto(&group, &entries, &list));
-    }
-    // 只是同一首提前开走,不是新起了一首:不再记一次 `play_events`。
-    if !rolled {
-        before = started(&group, &entries);
-    }
-    tracing::info!(
-        account,
-        device = %device,
-        entry_id,
-        "出声设备都就绪,起播提前"
-    );
-    let state = publish(
-        pool,
-        roster,
-        account,
-        commit(tx, account, before, group, &entries)
-            .await?,
-    )
-    .await;
-    Ok(state)
+            held.at,
+        )?;
+        // 只是同一首提前开走,不是新起了一首:不再记一次 `play_events`。
+        if moved && !rolled {
+            held.before =
+                started(&held.group, &held.entries);
+        }
+        if rolled || moved {
+            tracing::info!(
+                account,
+                device = %device,
+                entry_id,
+                "出声设备都就绪,起播提前"
+            );
+        }
+        Ok(moved)
+    };
+    step(pool, roster, account, change).await
 }
 
 /// 设备出册:它若是出声设备、而组里再没有一台出声设备在线,立刻暂停,位置记在这一刻
@@ -457,11 +499,9 @@ pub async fn current(
         return Ok(None);
     }
     let mut group = rows::lock(&mut tx, account).await?;
-    let entries =
-        current_entries(&mut tx, account, &mut group)
+    let (entries, list) =
+        current_playlist(&mut tx, account, &mut group)
             .await?;
-    let list = blocked_playlist(&mut tx, account, &entries)
-        .await?;
     tx.commit().await?;
     group.roll(&list, wall_now_us());
     Ok(dto(&group, &entries, &list))
@@ -559,28 +599,8 @@ async fn roll_due(
         rows::due(&mut conn, wall_now_us()).await?
     };
     for account in due {
-        let mut tx = pool.begin().await?;
-        let mut group =
-            rows::lock(&mut tx, account).await?;
-        let entries =
-            current_entries(&mut tx, account, &mut group)
-                .await?;
-        let list =
-            blocked_playlist(&mut tx, account, &entries)
-                .await?;
-        let before = started(&group, &entries);
-        if !group.roll(&list, wall_now_us()) {
-            tx.commit().await?;
-            continue;
-        }
-        publish(
-            pool,
-            roster,
-            account,
-            commit(tx, account, before, group, &entries)
-                .await?,
-        )
-        .await;
+        step(pool, roster, account, |_, _| Ok(false))
+            .await?;
     }
     Ok(())
 }
@@ -657,8 +677,8 @@ async fn commit(
             .await?,
         );
     }
-    let list =
-        blocked_playlist(&mut tx, account, entries).await?;
+    let list = skipping_playlist(&mut tx, account, entries)
+        .await?;
     let boundary = group.now.as_ref().and_then(|now| {
         list.duration_of(now.entry_id)
             .and_then(|duration| now.deadline(duration))
@@ -961,18 +981,16 @@ fn playlist(entries: &[Entry]) -> Playlist {
     }
 }
 
-/// 组接下来该放哪一条要认账号的屏蔽规则(#167):没规则时与 [`playlist`] 等价,一条
-/// 查询按 [`crate::store::blocks::hits`] 同一套口径给每条标上「命不命中」,标签命中
-/// 走与列表出口([`crate::store::facets::fill`])同一份聚合。
-async fn blocked_playlist(
+/// 组接下来该放哪一条要跳过账号屏蔽的(#167)与暂无音源的红心(用户 2026-12-27):
+/// 屏蔽按 [`crate::store::blocks::hits`] 同一套口径,标签与音源走与列表出口
+/// ([`crate::store::facets::fill`])同一份聚合。
+async fn skipping_playlist(
     conn: &mut PgConnection,
     account: AccountId,
     entries: &[Entry],
 ) -> Result<Playlist, AppError> {
     let rules = blocks::list(conn, account).await?;
-    if rules.is_empty() {
-        return Ok(playlist(entries));
-    }
+    let liked = liked::members(conn, account).await?;
     let mut tracks: Vec<TrackDto> =
         entries.iter().map(track_of).collect();
     facets::fill(conn, account, &mut tracks).await?;
@@ -984,7 +1002,10 @@ async fn blocked_playlist(
                 (
                     entry.entry_id,
                     entry.duration_ms.max(0) as u64 * 1_000,
-                    blocks::hits(&rules, track),
+                    track.facets.no_source
+                        || blocks::hits(
+                            &rules, &liked, track,
+                        ),
                 )
             })
             .collect(),

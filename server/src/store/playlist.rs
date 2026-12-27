@@ -36,10 +36,19 @@ impl LocalPlaylist {
 /// 一首歌的身份:`(平台, 平台内 id)`,缺一不可。
 ///
 /// 不做跨平台匹配,所以同一首歌在两个平台上是两条(见 bang-dream 的 `docs/adr/0003`)。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TrackRef {
     pub platform: String,
     pub track_id: String,
+}
+
+impl TrackRef {
+    pub fn of(track: &contract::TrackDto) -> Self {
+        Self {
+            platform: track.platform.clone(),
+            track_id: track.id.clone(),
+        }
+    }
 }
 
 /// 建一个本地歌单。

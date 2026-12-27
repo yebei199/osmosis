@@ -30,6 +30,12 @@ pub struct SetFeedbackDto {
 )]
 pub struct FeedbackDto {
     pub verdict: Option<i16>,
+    /// 此刻的喜爱度,口径同 [`crate::TrackFacetsDto::score`]。老服务端不给。
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub score: Option<i16>,
 }
 
 /// `POST /played` 的响应体:这一行播放事件的 id。

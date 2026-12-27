@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use app_core::TracksDto;
+use app_core::{TrackDto, TracksDto};
 
 /// 内存里最多留几个视图。超了先扔最久没进过的那个(当前那个永远不扔)。
 ///
@@ -284,6 +284,22 @@ impl Views {
         if let Some(index) = state.find(&key) {
             state.entries[index].tracks = None;
         }
+    }
+
+    /// 就地改一首歌在各个视图里的那份,不动次序、也不算一次取数。
+    pub(crate) fn amend(
+        &self,
+        id: &str,
+        change: impl Fn(&mut TrackDto),
+    ) {
+        self.state
+            .borrow_mut()
+            .entries
+            .iter_mut()
+            .filter_map(|entry| entry.tracks.as_mut())
+            .flat_map(|held| held.tracks.iter_mut())
+            .filter(|track| track.id == id)
+            .for_each(change);
     }
 
     /// 此刻摆的是哪个视图,没有就是 `None`。

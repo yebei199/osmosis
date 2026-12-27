@@ -115,8 +115,13 @@ export component MainWindow inherits Window {
     changed compact-rows => {
         Player.track-row-height = self.compact-rows ? Layout.row-h-compact : Layout.row-h;
     }
-    init => { Shell.compact = root.width < Layout.compact; Shell.wide = root.width >= Layout.wide; }
-    changed width => { Shell.compact = root.width < Layout.compact; Shell.wide = root.width >= Layout.wide; }
+    function lay-out() {
+        Shell.compact = root.width < Layout.compact;
+        Shell.wide = root.width >= Layout.wide;
+        Shell.roomy = root.width >= Layout.roomy;
+    }
+    init => { root.lay-out(); }
+    changed width => { root.lay-out(); }
     // 内容区的最大宽度(MEO-1878)。再宽就两侧居中留白:歌名列被拉到上千像素,
     // 眼睛要横跨整屏才对得上同一行的时长。极光背景仍铺满,只有页面收窄。
     property <length> content-max-w: Layout.content-max;

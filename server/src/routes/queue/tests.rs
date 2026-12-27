@@ -79,26 +79,34 @@ async fn state_for(
     (state, account)
 }
 
-/// 建出来的队列按上传顺序读得回来,版本从 1 起。
-#[tokio::test]
-async fn creating_a_queue_then_reading_it_back() {
-    let (state, account) = state_for("q_http_create").await;
-
-    let published = create_queue(
+/// 把这一批发布成 [`PC1`] 的一个新队列。
+async fn create(
+    state: &crate::AppState,
+    account: &server::store::account::Account,
+    tracks: Vec<TrackDto>,
+) -> contract::QueueRefDto {
+    create_queue(
         State(state.clone()),
         account.clone(),
         Json(CreateQueueDto {
             device_id: PC1.to_owned(),
-            tracks: vec![track("a"), track("b")],
+            tracks,
         }),
     )
     .await
     .expect("建队列应该成功")
-    .0;
+    .0
+}
 
-    let page = queue_page(
-        State(state),
-        account,
+/// 从头读这一版,一页能给多少给多少。
+async fn read(
+    state: &crate::AppState,
+    account: &server::store::account::Account,
+    published: &contract::QueueRefDto,
+) -> contract::QueuePageDto {
+    queue_page(
+        State(state.clone()),
+        account.clone(),
         Path(published.queue_id),
         Query(PageQuery {
             revision: published.revision,
@@ -108,7 +116,22 @@ async fn creating_a_queue_then_reading_it_back() {
     )
     .await
     .expect("读队列应该成功")
-    .0;
+    .0
+}
+
+/// 建出来的队列按上传顺序读得回来,版本从 1 起。
+#[tokio::test]
+async fn creating_a_queue_then_reading_it_back() {
+    let (state, account) = state_for("q_http_create").await;
+
+    let published = create(
+        &state,
+        &account,
+        vec![track("a"), track("b")],
+    )
+    .await;
+
+    let page = read(&state, &account, &published).await;
 
     assert_eq!(published.revision, 1);
     assert_eq!(page.total, 2);
@@ -121,6 +144,40 @@ async fn creating_a_queue_then_reading_it_back() {
     assert_eq!(ids, vec!["a", "b"]);
 }
 
+/// 读回来的条目标着哪几首暂无音源:重启恢复的队列、组里的副本靠它跳过(用户 2026-12-27)。
+#[tokio::test]
+async fn a_page_marks_the_likes_without_a_source() {
+    use server::store::playlist::TrackRef;
+    use server::store::{liked, prefetch};
+
+    let case = "q_http_source";
+    let (state, account) = state_for(case).await;
+    let tracks =
+        [1, 2].map(|n| track(&testing::track_id(case, n)));
+    let missing = TrackRef::of(&tracks[1]);
+    let mut conn = state.pool.acquire().await.unwrap();
+    liked::set(&mut conn, account.id, &missing, true)
+        .await
+        .expect("点红心");
+    prefetch::mark_no_source(
+        &mut conn, account.id, &missing,
+    )
+    .await
+    .expect("记暂无音源");
+    drop(conn);
+    let published =
+        create(&state, &account, tracks.to_vec()).await;
+
+    let page = read(&state, &account, &published).await;
+
+    let marked: Vec<bool> = page
+        .entries
+        .iter()
+        .map(|row| row.track.facets.no_source)
+        .collect();
+    assert_eq!(marked, [false, true]);
+}
+
 /// 发布的应答直接带回这一版每一条的 `entry_id`,与之后读回来的一模一样 ——
 /// 发布的那一端不必再分页把整份队列读回来找「我点的第 i 条是哪个条目」(#137 ③)。
 ///
@@ -131,21 +188,12 @@ async fn publishing_answers_with_the_entry_ids_of_that_revision()
     let (state, account) =
         state_for("q_http_entry_ids").await;
 
-    let created = create_queue(
-        State(state.clone()),
-        account.clone(),
-        Json(CreateQueueDto {
-            device_id: PC1.to_owned(),
-            tracks: vec![
-                track("a"),
-                track("b"),
-                track("a"),
-            ],
-        }),
+    let created = create(
+        &state,
+        &account,
+        vec![track("a"), track("b"), track("a")],
     )
-    .await
-    .expect("建队列应该成功")
-    .0;
+    .await;
     let republished = publish_queue(
         State(state.clone()),
         account.clone(),
@@ -164,19 +212,7 @@ async fn publishing_answers_with_the_entry_ids_of_that_revision()
     .0;
 
     for published in [&created, &republished] {
-        let page = queue_page(
-            State(state.clone()),
-            account.clone(),
-            Path(published.queue_id),
-            Query(PageQuery {
-                revision: published.revision,
-                offset: None,
-                limit: None,
-            }),
-        )
-        .await
-        .expect("读队列应该成功")
-        .0;
+        let page = read(&state, &account, published).await;
         let read_back: Vec<i64> = page
             .entries
             .iter()
@@ -201,17 +237,7 @@ async fn a_page_reports_the_total_beyond_its_own_length() {
     let tracks: Vec<TrackDto> = (0..5)
         .map(|index| track(&index.to_string()))
         .collect();
-    let published = create_queue(
-        State(state.clone()),
-        account.clone(),
-        Json(CreateQueueDto {
-            device_id: PC1.to_owned(),
-            tracks,
-        }),
-    )
-    .await
-    .expect("建队列应该成功")
-    .0;
+    let published = create(&state, &account, tracks).await;
 
     let page = queue_page(
         State(state),
@@ -241,17 +267,8 @@ async fn a_page_reports_the_total_beyond_its_own_length() {
 async fn a_limit_beyond_the_cap_is_clamped() {
     let (state, account) = state_for("q_http_clamp").await;
 
-    let published = create_queue(
-        State(state.clone()),
-        account.clone(),
-        Json(CreateQueueDto {
-            device_id: PC1.to_owned(),
-            tracks: vec![track("a")],
-        }),
-    )
-    .await
-    .expect("建队列应该成功")
-    .0;
+    let published =
+        create(&state, &account, vec![track("a")]).await;
 
     let page = queue_page(
         State(state),
@@ -310,17 +327,8 @@ async fn publishing_against_a_stale_revision_answers_revision_conflict()
  {
     let (state, account) = state_for("q_http_stale").await;
 
-    let first = create_queue(
-        State(state.clone()),
-        account.clone(),
-        Json(CreateQueueDto {
-            device_id: PC1.to_owned(),
-            tracks: vec![track("a")],
-        }),
-    )
-    .await
-    .expect("建队列应该成功")
-    .0;
+    let first =
+        create(&state, &account, vec![track("a")]).await;
 
     let _ = publish_queue(
         State(state.clone()),
@@ -373,17 +381,12 @@ async fn two_concurrent_publishes_leave_exactly_one_winner()
     let (state, account) =
         state_for("q_http_concurrent").await;
 
-    let first = create_queue(
-        State(state.clone()),
-        account.clone(),
-        Json(CreateQueueDto {
-            device_id: PC1.to_owned(),
-            tracks: vec![track("a"), track("b")],
-        }),
+    let first = create(
+        &state,
+        &account,
+        vec![track("a"), track("b")],
     )
-    .await
-    .expect("建队列应该成功")
-    .0;
+    .await;
 
     // 第一次发布故意**大**:两次请求必须真的在时间上重叠,否则先发的那次
     // 早就跑完了,后发的那次读到的本来就是新版本 —— 那时无论有没有锁,
@@ -503,30 +506,9 @@ async fn a_report_marks_its_operation_applied() {
     let (state, account) =
         state_for("q_http_applied").await;
 
-    let published = create_queue(
-        State(state.clone()),
-        account.clone(),
-        Json(CreateQueueDto {
-            device_id: PC1.to_owned(),
-            tracks: vec![track("a")],
-        }),
-    )
-    .await
-    .expect("建队列应该成功")
-    .0;
-    let page = queue_page(
-        State(state.clone()),
-        account.clone(),
-        Path(published.queue_id),
-        Query(PageQuery {
-            revision: published.revision,
-            offset: None,
-            limit: None,
-        }),
-    )
-    .await
-    .expect("读队列应该成功")
-    .0;
+    let published =
+        create(&state, &account, vec![track("a")]).await;
+    let page = read(&state, &account, &published).await;
 
     set_queue_intent(
         State(state.clone()),
@@ -583,17 +565,8 @@ async fn a_stale_report_is_answered_as_not_accepted() {
     let (state, account) =
         state_for("q_http_stale_report").await;
 
-    let published = create_queue(
-        State(state.clone()),
-        account.clone(),
-        Json(CreateQueueDto {
-            device_id: PC1.to_owned(),
-            tracks: vec![track("a")],
-        }),
-    )
-    .await
-    .expect("建队列应该成功")
-    .0;
+    let published =
+        create(&state, &account, vec![track("a")]).await;
 
     let _ = report_queue_state(
         State(state.clone()),
@@ -633,17 +606,12 @@ async fn a_device_finds_its_queue_and_last_position() {
     .0;
     assert_eq!(none, None);
 
-    let published = create_queue(
-        State(state.clone()),
-        account.clone(),
-        Json(CreateQueueDto {
-            device_id: PC1.to_owned(),
-            tracks: vec![track("a"), track("b")],
-        }),
+    let published = create(
+        &state,
+        &account,
+        vec![track("a"), track("b")],
     )
-    .await
-    .expect("建队列应该成功")
-    .0;
+    .await;
     let mut paused = report(300, 1, published.revision);
     paused.entry_id = Some(published.entry_ids[1]);
     paused.position_ms = 61_000;

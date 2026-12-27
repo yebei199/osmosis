@@ -27,13 +27,13 @@ pub use queue::{LoopMode, Queue};
 /// 从 `contract` 透传,免得 UI 层为了一个 DTO 再声明一次依赖。
 pub use contract::{
     AlbumRefDto, ArtistDto, BlockKind, BlockRuleDto,
-    DeviceDto, DeviceReportDto, FacetDto, FacetPickDto,
-    GroupNowDto, GroupPickDto, GroupSeedDto, GroupStateDto,
-    HealthDto, LoopModeDto, LyricDto, LyricKindDto,
-    LyricLineDto, MAX_SIGNAL_BYTES, NewBlockRuleDto,
-    NextEntryDto, OutputRouteDto, PlaylistDto,
-    PlaylistSource, RadioListDto, RemotePlayState, TagDto,
-    TagSource, TrackDto, TrackFacetsDto, TracksDto,
-    TransportOpDto, artist_dislike, song_dislike,
-    track_artists,
+    CreatedBlockDto, DeviceDto, DeviceReportDto, FacetDto,
+    FacetPickDto, GroupNowDto, GroupPickDto, GroupSeedDto,
+    GroupStateDto, HealthDto, LoopModeDto, LyricDto,
+    LyricKindDto, LyricLineDto, MAX_SIGNAL_BYTES,
+    NewBlockRuleDto, NextEntryDto, OutputRouteDto,
+    PlaylistDto, PlaylistSource, RadioListDto,
+    RemotePlayState, TagDto, TagSource, TrackDto,
+    TrackFacetsDto, TracksDto, TransportOpDto,
+    artist_dislike, song_dislike, track_artists,
 };

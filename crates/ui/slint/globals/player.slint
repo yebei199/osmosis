@@ -99,6 +99,10 @@ export global Player {
     in property <bool> albums-known: true;
     // 这一批里有没有一首听过。一首都没有时不摆「听过」那一列。
     in property <bool> plays-known: false;
+    // 这一批里有没有一首有喜爱度。一首都没有时不摆「喜爱度」那一列。
+    in property <bool> affinity-known: false;
+    // 表态存好了,服务端给回新的喜爱度:曲目 id、赞踩(0 = 没表态)、分数。
+    callback affinity-changed(string, int, int);
     // 某一行滑进了可见区,它要这张封面。参数是 TrackRow 的 cover-url ——
     // 列表虚拟化之后,「哪一行现在是哪一首」只有界面知道(见 tracklist.slint)。
     callback needs-cover(string);

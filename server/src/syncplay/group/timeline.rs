@@ -57,7 +57,7 @@ pub struct Group {
     pub now: Option<Now>,
 }
 
-/// 组队列那一版:条目号、时长(微秒)、是不是命中账号的屏蔽规则,按队列原序。
+/// 组队列那一版:条目号、时长(微秒)、要不要跳过(屏蔽的、暂无音源的),按队列原序。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Playlist {
     pub entries: Vec<(i64, u64, bool)>,
@@ -74,12 +74,12 @@ impl Playlist {
             .map(|(_, duration, _)| *duration)
     }
 
-    /// 这一条命不命中账号的屏蔽规则(#167)。不在列表里的当作不命中。
-    fn is_blocked(&self, entry_id: i64) -> bool {
+    /// 这一条要不要跳过(#167)。不在列表里的当作不跳。
+    fn is_skipped(&self, entry_id: i64) -> bool {
         self.entries
             .iter()
             .find(|(id, ..)| *id == entry_id)
-            .is_some_and(|(_, _, blocked)| *blocked)
+            .is_some_and(|(_, _, skipped)| *skipped)
     }
 
     fn contains(&self, entry_id: i64) -> bool {
@@ -180,7 +180,7 @@ impl Now {
                 return None;
             };
             let candidate = sequence[index as usize];
-            if !list.is_blocked(candidate) {
+            if !list.is_skipped(candidate) {
                 return Some(candidate);
             }
         }
@@ -206,7 +206,7 @@ impl Now {
         };
         sequence[at + 1..]
             .iter()
-            .all(|id| list.is_blocked(*id))
+            .all(|id| list.is_skipped(*id))
     }
 }
 
@@ -321,7 +321,7 @@ impl Group {
             && !now.playing
             && list.duration_of(now.entry_id)
                 == Some(now.position_us)
-            && !list.is_blocked(now.entry_id)
+            && !list.is_skipped(now.entry_id)
         {
             now.start(now.entry_id, at + START_WAIT_US);
             return Ok(());

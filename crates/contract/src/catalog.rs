@@ -77,6 +77,10 @@ pub struct TrackFacetsDto {
     pub lyric_kind: Option<LyricKindDto>,
     /// 打上的标签名。
     pub tags: Vec<String>,
+    /// 这个账号的红心,平台没有音源、我们也没存到:放不出来,列表标「暂无音源」,
+    /// 队列跳过它(用户 2026-12-27 定)。服务端存到了就自己变回 `false`。
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_source: bool,
     /// 日推里这一首是哪一天推的(`YYYY-MM-DD`,推荐日按北京时间 6 点换)。只有
     /// `/daily` 与 `/daily/heard` 填,列表据此分出「今天」「昨天」。
     #[serde(skip_serializing_if = "Option::is_none")]

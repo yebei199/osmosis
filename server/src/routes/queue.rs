@@ -35,6 +35,8 @@ use sqlx::{PgPool, Postgres, Transaction};
 use server::error;
 use server::error::Failure;
 use server::store::account::Account;
+use server::store::playlist::TrackRef;
+use server::store::prefetch;
 use server::store::queue::{
     self, Entry, EntryInput, Intent, QueueRef, Report,
 };
@@ -161,6 +163,11 @@ pub(crate) async fn queue_page(
     )
     .await
     .map_err(|err| error::map_error(&err))?;
+    // 恢复出来的队列、组里的副本没有列表那份聚合,跳过暂无音源的要靠这一位
+    let no_source =
+        prefetch::no_source_of(&mut conn, account.id)
+            .await
+            .map_err(|err| error::map_error(&err))?;
 
     Ok(Json(QueuePageDto {
         queue_id,
@@ -171,6 +178,11 @@ pub(crate) async fn queue_page(
             .entries
             .into_iter()
             .map(as_entry)
+            .map(|mut entry| {
+                entry.track.facets.no_source = no_source
+                    .contains(&TrackRef::of(&entry.track));
+                entry
+            })
             .collect(),
     }))
 }

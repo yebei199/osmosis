@@ -6,7 +6,8 @@ use axum::{
     http::StatusCode,
 };
 use contract::{
-    BlockRuleDto, BlockRulesDto, NewBlockRuleDto,
+    BlockRuleDto, BlockRulesDto, CreatedBlockDto,
+    NewBlockRuleDto, TrackDto,
 };
 
 use server::error;
@@ -64,12 +65,12 @@ pub(crate) async fn list_blocks(
     Ok(Json(BlockRulesDto { rules }))
 }
 
-/// `POST /blocks` —— 建一条屏蔽规则(同一条已存在就交回它)。
+/// `POST /blocks` —— 建一条屏蔽规则(同一条已存在就交回它),带上它放过了几首红心。
 pub(crate) async fn create_block(
     State(state): State<AppState>,
     account: Account,
     Json(body): Json<NewBlockRuleDto>,
-) -> Result<Json<BlockRuleDto>, Failure> {
+) -> Result<Json<CreatedBlockDto>, Failure> {
     if let Some(track) = &body.disliked_track
         && (body.kind != contract::BlockKind::Song
             || track.platform.trim().is_empty()
@@ -86,7 +87,7 @@ pub(crate) async fn create_block(
         .begin()
         .await
         .map_err(|err| error::map_error(&err.into()))?;
-    let created = blocks::create(
+    let rule = blocks::create(
         &mut tx,
         account.id,
         body.kind,
@@ -120,7 +121,64 @@ pub(crate) async fn create_block(
             tracing::warn!(%err, "屏蔽的歌没清干净");
         }
     });
-    Ok(Json(created))
+    let kept_liked =
+        match kept_liked(&state, account_id, &rule).await {
+            Ok(kept) => kept,
+            // 规则已经建成了,数不出来只是提示少半句
+            Err(err) => {
+                tracing::warn!(?err, "数不出留下几首红心");
+                0
+            }
+        };
+    Ok(Json(CreatedBlockDto { rule, kept_liked }))
+}
+
+/// 这条歌手规则因为红心放过了几首。同时命中别的规则的不算,它们照样被藏起来。
+async fn kept_liked(
+    state: &AppState,
+    account_id: i64,
+    rule: &BlockRuleDto,
+) -> Result<usize, AppError> {
+    if rule.kind != contract::BlockKind::Artist {
+        return Ok(0);
+    }
+    let mut conn = state.pool.acquire().await?;
+    let refs = liked::refs(&mut conn, account_id).await?;
+    let mut tracks =
+        described(&mut conn, account_id, &refs).await?;
+    let rules = blocks::list(&mut conn, account_id).await?;
+    blocks::drop_hits(
+        &rules,
+        &refs.into_iter().collect(),
+        &mut tracks,
+    );
+    let only = std::slice::from_ref(rule);
+    Ok(tracks
+        .iter()
+        .filter(|track| {
+            contract::block_hits(only, track, false)
+        })
+        .count())
+}
+
+/// 这些曲目的详情,填好聚合(标签规则认它)。缓存里没有的不在其中。
+async fn described(
+    conn: &mut PgConnection,
+    account_id: i64,
+    tracks: &[TrackRef],
+) -> Result<Vec<TrackDto>, AppError> {
+    let Some(first) = tracks.first() else {
+        return Ok(Vec::new());
+    };
+    let ids: Vec<String> = tracks
+        .iter()
+        .map(|track| track.track_id.clone())
+        .collect();
+    let mut details =
+        cache::details_of(conn, &first.platform, &ids)
+            .await?;
+    facets::fill(conn, account_id, &mut details).await?;
+    Ok(details)
 }
 
 /// `tracks` 里命中这个账号屏蔽规则的那些。缓存里没详情的判不了,不算命中。
@@ -133,36 +191,20 @@ pub(crate) async fn hits(
     if rules.is_empty() {
         return Ok(Vec::new());
     }
-    let mut hit = Vec::new();
-    let ids: Vec<String> = tracks
+    let details =
+        described(conn, account_id, tracks).await?;
+    let liked = liked::members(conn, account_id).await?;
+    Ok(details
         .iter()
-        .map(|track| track.track_id.clone())
-        .collect();
-    let Some(platform) =
-        tracks.first().map(|t| &t.platform)
-    else {
-        return Ok(hit);
-    };
-    let mut details =
-        cache::details_of(conn, platform, &ids).await?;
-    facets::fill(conn, account_id, &mut details).await?;
-    let all: Vec<String> =
-        details.iter().map(|t| t.id.clone()).collect();
-    blocks::drop_hits(&rules, &mut details);
-    for id in all {
-        if !details.iter().any(|track| track.id == id) {
-            hit.push(TrackRef {
-                platform: platform.clone(),
-                track_id: id,
-            });
-        }
-    }
-    Ok(hit)
+        .filter(|track| blocks::hits(&rules, &liked, track))
+        .map(TrackRef::of)
+        .collect())
 }
 
 /// 屏蔽在服务端生效到底(ADR 0037):命中的从电台与日推拿掉、不再排预取、桶里那份删掉。
 ///
-/// **红心不动**(用户 2026-11-10:屏蔽只是藏起来):「我喜欢」在出口按规则藏
+/// 歌手规则不命中红心,那些歌的归档、补存与推荐都不动(用户 2026-12-27)。被别的规则命中的,
+/// **红心记录也不动**(用户 2026-11-10:屏蔽只是藏起来):「我喜欢」在出口按规则藏
 /// ([`crate::routes::library::for_account`]),规则解除就原样回来。电台与日推里拿掉的
 /// 不回来(ADR 0037)。
 pub(crate) async fn purge(

@@ -12,7 +12,7 @@ pub(crate) mod tags;
 use contract::{TrackDto, TrackSortDto, TracksDto};
 use serde::Deserialize;
 use server::error::AppError;
-use server::store::{blocks as block_rules, facets};
+use server::store::{blocks as block_rules, facets, liked};
 use sqlx::PgConnection;
 
 use crate::AppState;
@@ -81,8 +81,12 @@ async fn shape(
     facets::fill(conn, account_id, &mut found.tracks)
         .await?;
     let rules = block_rules::list(conn, account_id).await?;
-    found.hidden +=
-        block_rules::drop_hits(&rules, &mut found.tracks);
+    let liked = liked::members(conn, account_id).await?;
+    found.hidden += block_rules::drop_hits(
+        &rules,
+        &liked,
+        &mut found.tracks,
+    );
     Ok(())
 }
 

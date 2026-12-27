@@ -256,6 +256,20 @@ impl Deck {
             poster: poster::PosterDesk::default(),
         }
     }
+
+    /// 这首被屏蔽了:列表里不摆它。
+    fn hides(&self, track: &TrackDto) -> bool {
+        crate::library::block::hits(
+            &self.blocks,
+            &self.liked,
+            track,
+        )
+    }
+
+    /// 队列往前走、往回退、备下一首时跳过这首:被屏蔽的,与暂无音源的红心。
+    fn skips(&self, track: &TrackDto) -> bool {
+        track.facets.no_source || self.hides(track)
+    }
 }
 
 /// 把搜索与播放接到音乐页上。
@@ -434,7 +448,7 @@ fn dislike_track(
 /// `deck.execution` 的条目号逐位对齐,`group::align` 按条目号找位置、再按位置取歌。
 /// 在这里删掉一首,后面每一首就错开一位 —— 线上出过:屏蔽一个歌手之后,组状态在放
 /// 第 4 条,本机放的却是第 5 条,再点「不喜欢」就落到了耳朵听到的那首上,而切歌判据
-/// 看的是组状态那首,于是屏蔽了也不切。命中的歌在组里由服务端推进时跳过(`blocked_playlist`)。
+/// 看的是组状态那首,于是屏蔽了也不切。命中的歌在组里由服务端推进时跳过(`skipping_playlist`)。
 #[cfg(not(target_arch = "wasm32"))]
 fn apply_blocks(ui: &MainWindow, deck: &Deck) {
     let current = if deck.group.is_member() {
@@ -442,18 +456,17 @@ fn apply_blocks(ui: &MainWindow, deck: &Deck) {
     } else {
         deck.queue.borrow().current().cloned()
     };
-    if current.as_ref().is_some_and(|track| {
-        crate::library::block::hits(&deck.blocks, track)
-    }) {
+    if current
+        .as_ref()
+        .is_some_and(|track| deck.hides(track))
+    {
         dispatch(ui, deck, Intent::Next);
     }
     let changed = !deck.group.is_member()
-        && deck.queue.borrow_mut().retain(|track| {
-            !crate::library::block::hits(
-                &deck.blocks,
-                track,
-            )
-        });
+        && deck
+            .queue
+            .borrow_mut()
+            .retain(|track| !deck.hides(track));
     if changed {
         let queue = deck.queue.borrow();
         let (tracks, index) =

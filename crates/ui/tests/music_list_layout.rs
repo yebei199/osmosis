@@ -184,6 +184,106 @@ fn artists_take_the_column_when_no_album_is_known() {
     assert_eq!(shown().as_deref(), Some("甲"));
 }
 
+/// 喜爱度:宽版式才摆,正分填在正中右边、负分在左边;很小的分数也看得见。
+#[test]
+fn affinity_fills_from_the_middle() {
+    let ui = music_page(1400.0, 900.0, 0);
+    ui.global::<Shell>().set_wide(true);
+    ui.global::<Player>().set_affinity_known(true);
+    let row = |affinity: f32, text: &str| {
+        show_tracks(
+            &ui,
+            vec![TrackRow {
+                affinity,
+                affinity_text: text.into(),
+                ..track_row("1")
+            }],
+        );
+        let bar = element(&ui, "AffinityCell::bar");
+        let fill = element(&ui, "AffinityCell::fill");
+        let middle = bar.absolute_position().x
+            + bar.size().width / 2.0;
+        (
+            fill.absolute_position().x - middle,
+            right(&fill) - middle,
+        )
+    };
+
+    assert_eq!(row(0.5, "+250"), (0.0, 16.0));
+    assert_eq!(row(-0.5, "\u{2212}250"), (-16.0, 0.0));
+    assert_eq!(row(0.03, "+1"), (0.0, 4.0));
+    assert_eq!(
+        element(&ui, "AffinityCell::label")
+            .accessible_label()
+            .as_deref(),
+        Some("+1")
+    );
+
+    ui.global::<Shell>().set_wide(false);
+    assert_eq!(
+        testing::ElementHandle::find_by_element_id(
+            &ui,
+            "AffinityCell::label"
+        )
+        .count(),
+        0
+    );
+}
+
+/// 宽版式刚过线时两列横条摆不下:留喜爱度,「听过」让位;没有喜爱度时照旧摆「听过」。
+#[test]
+fn plays_make_way_for_affinity() {
+    let ui = music_page(1400.0, 900.0, 0);
+    ui.global::<Shell>().set_wide(true);
+    ui.global::<Player>().set_plays_known(true);
+    show_tracks(&ui, vec![track_row("1")]);
+    let plays_shown = |roomy, affinity_known| {
+        ui.global::<Shell>().set_roomy(roomy);
+        ui.global::<Player>()
+            .set_affinity_known(affinity_known);
+        testing::ElementHandle::find_by_element_id(
+            &ui,
+            "TrackList::plays-cell",
+        )
+        .count()
+            == 1
+    };
+
+    assert!(plays_shown(true, true));
+    assert!(!plays_shown(false, true));
+    assert!(plays_shown(false, false));
+}
+
+/// 暂无音源:行尾那一格换成这四个字,宽窄两种版式都摆;别的行照旧。
+#[test]
+fn a_row_without_a_source_says_so() {
+    let ui = music_page(1400.0, 900.0, 0);
+    for compact in [false, true] {
+        ui.global::<Shell>().set_wide(!compact);
+        ui.global::<Shell>().set_compact(compact);
+        let tail = |no_source| {
+            show_tracks(
+                &ui,
+                vec![TrackRow {
+                    no_source,
+                    ..track_row("1")
+                }],
+            );
+            testing::ElementHandle::find_by_element_id(
+                &ui,
+                "TrackList::end-cell",
+            )
+            .next()
+            .and_then(|cell| cell.accessible_label())
+            .map(|label| label.to_string())
+        };
+
+        assert_eq!(tail(true).as_deref(), Some("暂无音源"));
+        let plain = (!compact).then_some("03:00");
+        assert_eq!(tail(false).as_deref(), plain);
+    }
+}
+
 /// 中等宽度没有多列,仍是歌名上、歌手下。
 #[test]
 fn medium_layout_keeps_two_lines() {

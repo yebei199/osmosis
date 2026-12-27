@@ -152,3 +152,64 @@ fn the_radio_list_is_grouped_too() {
     group_by_artist(&ui);
     assert_eq!(ui.global::<Player>().get_pile_count(), 3);
 }
+
+/// 喜爱度那一格:正的往右、负的往左,长短是千分之几开方;没表态也没听过的留空,
+/// 听过而正好是 0 的写 0。
+#[test]
+fn the_affinity_cell_leans_by_the_square_root() {
+    for (verdict, skip_rate, score, lean, text) in [
+        (Some(1), None, 250, 0.5, "+250"),
+        (Some(-1), None, -640, -0.8, "\u{2212}640"),
+        (None, Some(0), 90, 0.3, "+90"),
+        (None, Some(100), -10, -0.1, "\u{2212}10"),
+        (None, Some(0), 0, 0.0, "0"),
+        (None, None, 0, 0.0, ""),
+    ] {
+        let (leaned, said) = facets::affinity_cell(
+            &app_core::TrackFacetsDto {
+                verdict,
+                skip_rate,
+                score,
+                ..Default::default()
+            },
+        );
+        assert_eq!(said, text);
+        assert!(
+            (leaned - lean).abs() < 1e-6,
+            "{text}: {leaned}"
+        );
+    }
+}
+
+/// 表态之后只有这一首的行跟着变,那一列随之摆出来;切走再回来还是新的。
+#[test]
+fn a_new_score_updates_its_rows_and_every_view() {
+    let (ui, deck) = faceted_window(ViewSource::Recent);
+    let (ticket, _) = deck.views.begin(ViewSource::Recent);
+    deck.views.accept(&ticket, faceted_batch(), true);
+    group_by_artist(&ui);
+    let player = ui.global::<Player>();
+    assert!(!player.get_affinity_known());
+
+    // a 有两位歌手,分在两堆里
+    player.invoke_affinity_changed("a".into(), 1, 400);
+
+    let scores = || -> Vec<(String, String)> {
+        player
+            .get_tracks()
+            .iter()
+            .filter(|row| !row.affinity_text.is_empty())
+            .map(|row| {
+                (row.id.into(), row.affinity_text.into())
+            })
+            .collect()
+    };
+    let twice: Vec<(String, String)> =
+        vec![("a".into(), "+400".into()); 2];
+    assert!(player.get_affinity_known());
+    assert_eq!(scores(), twice);
+
+    let shown = deck.views.show(ViewSource::Recent);
+    project(&ui, &deck, shown);
+    assert_eq!(scores(), twice);
+}

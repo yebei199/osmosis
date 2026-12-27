@@ -8,17 +8,72 @@
 
 import { ListView } from "listview.slint";
 import { TrackRow } from "types.slint";
-import { Theme, Radius, Motion, Space, TextSize, Type, Layout, Weight, Tracking } from "theme.slint";
+import { Theme, Inks, Radius, Motion, Space, TextSize, Type, Layout, Weight, Tracking } from "theme.slint";
 import { Player } from "globals/player.slint";
 import { Shell } from "globals/shell.slint";
 import { Icon, Icons } from "icons.slint";
 import { Chip, ChipKind } from "widgets.slint";
 import { ListTail } from "tail.slint";
 
+// 宽版式摆哪几列,列头与每一行共用。
+global Columns {
+    // 「听过」给喜爱度让位:喜爱度里已经算进了听过几次。
+    out property <bool> plays: Shell.wide && Player.plays-known && (Shell.roomy || !Player.affinity-known);
+    out property <bool> affinity: Shell.wide && Player.affinity-known;
+}
+
+// 喜爱度一格:一道正中为 0 的横条,喜欢往右、不喜欢往左,后面一个带正负号的数。
+// 尺寸与「听过」那格一致。
+component AffinityCell inherits HorizontalLayout {
+    in property <Inks> inks;
+    // -1–1,Rust 算好;文字空串时整格不画。
+    in property <float> lean;
+    in property <string> score;
+    width: Layout.plays-col;
+    spacing: 10px;
+    VerticalLayout {
+        alignment: center;
+        bar := Rectangle {
+            property <length> half: self.width / 2;
+            property <length> reach: root.lean == 0 ? 0px : max(4px, self.half * abs(root.lean));
+            visible: root.score != "";
+            width: 64px;
+            height: 8px;
+            Rectangle {
+                height: 4px;
+                border-radius: Radius.pill;
+                background: root.inks.line;
+            }
+            fill := Rectangle {
+                x: root.lean > 0 ? bar.half : bar.half - bar.reach;
+                width: bar.reach;
+                height: 4px;
+                border-radius: Radius.pill;
+                background: root.lean > 0 ? root.inks.accent : root.inks.dim;
+            }
+            // 正中的刻度:0 在这里。
+            Rectangle {
+                width: 1px;
+                background: root.inks.faint;
+            }
+        }
+    }
+    label := Text {
+        horizontal-stretch: 1;
+        text: root.score;
+        color: root.inks.dim;
+        font-size: TextSize.small;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+}
+
 // ListView 而不是 Flickable + for:后者会把整批歌全部实例化,而歌单详情能到
 // 近千行 —— 每行还要配一张封面的话,那就是上千张图同时在内存里。
 export component TrackList inherits ListView {
     in property <[TrackRow]> tracks;
+    // 行里带没带「听过」和喜爱度。Player 里那两位说的是音乐页那一批,别处的行不带就不留空列。
+    in property <bool> measured: true;
     // 歌的行,后面跟着凑成 `tail` 的空行。
     property <int> slots: root.tracks.length + ListTail.rows(root.tail, Player.track-row-height);
     // 这一批歌是不是某个本地歌单的内容。是的话每行多一个「−」——
@@ -83,6 +138,9 @@ export component TrackList inherits ListView {
             // `current` 的注释)。
             property <bool> is-current: root.current != "" && line.track.id == root.current;
             property <bool> hovered: touch.has-hover && !Shell.compact;
+            // 暂无音源:整行的字标灰、封面淡下去,悬停也不摆播放三角。
+            property <bool> muted: line.track.no-source;
+            property <color> second-ink: line.muted ? root.inks.faint : root.inks.dim;
 
             Rectangle {
                 border-radius: Radius.sm;
@@ -131,6 +189,9 @@ export component TrackList inherits ListView {
                 accessible-role: button;
                 // 读屏要念出这一行是哪首;端到端脚本也按它认出列表里摆的是哪一批
                 accessible-label: line.track.header ? line.track.title + " " + line.track.duration : line.track.title;
+                accessible-description: (line.muted ? "暂无音源" : "")
+                    + (line.muted && line.track.affinity-text != "" ? "，" : "")
+                    + (line.track.affinity-text != "" ? "喜爱度 " + line.track.affinity-text : "");
                 accessible-checkable: true;
                 // 堆头报的是「展开着」,歌报的是「正在放」
                 accessible-checked: line.track.header ? !line.track.collapsed : line.is-current;
@@ -198,7 +259,7 @@ export component TrackList inherits ListView {
                 // 序号。悬停换成播放三角,正在放的那一行是强调色。
                 if !Shell.compact: Rectangle {
                     width: 32px;
-                    if !line.hovered: Text {
+                    if !line.hovered || line.muted: Text {
                         width: 100%;
                         height: 100%;
                         text: line.track.number > 0 ? "\{line.track.number}" : "";
@@ -207,7 +268,7 @@ export component TrackList inherits ListView {
                         horizontal-alignment: right;
                         vertical-alignment: center;
                     }
-                    if line.hovered: Icon {
+                    if line.hovered && !line.muted: Icon {
                         x: parent.width - self.width;
                         size: 16px;
                         source: Icons.play-fill;
@@ -231,6 +292,7 @@ export component TrackList inherits ListView {
                             height: 100%;
                             image-fit: cover;
                             source: line.track.cover;
+                            opacity: line.muted ? 0.4 : 1;
                         }
                         // 正在放:封面压暗,上面三根电平条。电平条是静态的 ——
                         // 循环动画会让空闲时也在出帧(docs/adr/0035)。暂停时三根都落到底。
@@ -265,14 +327,15 @@ export component TrackList inherits ListView {
                     // 漏的生僻字走系统字体回退。
                     Text {
                         text: line.track.title;
-                        color: line.is-current ? root.inks.accent-ink : root.inks.text;
+                        color: line.is-current ? root.inks.accent-ink
+                            : line.muted ? root.inks.faint : root.inks.text;
                         font-size: TextSize.row;
                         font-weight: line.is-current ? Weight.semibold : Weight.regular;
                         overflow: elide;
                     }
                     if !root.artist-column: Text {
                         text: line.track.artists;
-                        color: root.inks.dim;
+                        color: line.second-ink;
                         font-size: TextSize.small;
                         overflow: elide;
                     }
@@ -282,14 +345,14 @@ export component TrackList inherits ListView {
                     min-width: 0px;
                     preferred-width: 0px;
                     text: root.artist-column ? line.track.artists : line.track.album;
-                    color: root.inks.dim;
+                    color: line.second-ink;
                     font-size: TextSize.small;
                     vertical-alignment: center;
                     overflow: elide;
                 }
 
                 // 听过几次:一道小横条加次数,横条的长短是和这一批里听得最多的那首比。
-                if Shell.wide && Player.plays-known: HorizontalLayout {
+                if root.measured && Columns.plays: plays-cell := HorizontalLayout {
                     width: Layout.plays-col;
                     spacing: 10px;
                     VerticalLayout {
@@ -313,6 +376,12 @@ export component TrackList inherits ListView {
                         font-size: TextSize.small;
                         vertical-alignment: center;
                     }
+                }
+
+                if root.measured && Columns.affinity: AffinityCell {
+                    inks: root.inks;
+                    lean: line.track.affinity;
+                    score: line.track.affinity-text;
                 }
 
                 // 红心。宽版式:红了常亮,没红只在悬停时出现;紧凑版式只摆红了的。
@@ -354,11 +423,14 @@ export component TrackList inherits ListView {
                 }
 
                 // 时长让位给「加载中」:正在加载时时长不是用户在等的信息。
-                // 紧凑版式不摆时长,只在加载时摆那一句。
-                if !Shell.compact || line.track.loading: Text {
-                    text: line.track.loading ? "加载中…" : line.track.duration;
+                // 暂无音源的也让位:放不出来的歌,多长没有意义。
+                // 紧凑版式不摆时长,只在加载、暂无音源时摆那一句。
+                if !Shell.compact || line.track.loading || line.muted: end-cell := Text {
+                    text: line.track.loading ? "加载中…"
+                        : line.muted ? "暂无音源" : line.track.duration;
                     color: line.track.loading ? root.inks.accent-ink : root.inks.faint;
-                    font-size: TextSize.small;
+                    // 四个字按 caption 正好占满时长那一列。
+                    font-size: line.muted ? TextSize.caption : TextSize.small;
                     vertical-alignment: center;
                     width: Shell.compact ? self.preferred-width : Layout.duration-col;
                     horizontal-alignment: right;
@@ -430,9 +502,18 @@ export component TrackHeader inherits Rectangle {
             letter-spacing: Tracking.cjk-label;
             color: Theme.text-faint;
         }
-        if Player.plays-known: Text {
+        if Columns.plays: Text {
             width: Layout.plays-col;
             text: "听过";
+            vertical-alignment: center;
+            font-size: TextSize.micro;
+            font-weight: Weight.semibold;
+            letter-spacing: Tracking.cjk-label;
+            color: Theme.text-faint;
+        }
+        if Columns.affinity: affinity-head := Text {
+            width: Layout.plays-col;
+            text: "喜爱度";
             vertical-alignment: center;
             font-size: TextSize.micro;
             font-weight: Weight.semibold;

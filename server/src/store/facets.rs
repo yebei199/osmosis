@@ -20,8 +20,8 @@ use crate::error::AppError;
 use crate::score::{
     self, CUT_BEFORE, Listen, RUN_GAP_MINUTES,
 };
-use crate::store::liked;
 use crate::store::playlist::TrackRef;
+use crate::store::{liked, prefetch};
 
 /// 一串 CTE,最后的 `heard` 是 `asked` 里每首歌算喜爱度要的四列:听了多久、时长、
 /// 离现在几天、这一串切掉几首。要求 `$1` 是账号、前面已有 `asked`。
@@ -111,7 +111,7 @@ impl Listens {
 /// `test/feedback-e2e.sh skip` 按同一个数断言。
 pub const SKIP_WITHIN_MS: i64 = 30_000;
 
-/// 给这批曲目填上这个账号的聚合。一条查询,与歌单多长无关。
+/// 给这批曲目填上这个账号的聚合。两条查询,与歌单多长无关。
 ///
 /// 覆盖原有的 `facets`:它只从这里来,别处给的都是默认值。
 pub async fn fill(
@@ -182,8 +182,10 @@ pub async fn fill(
     .bind(platforms)
     .bind(ids)
     .bind(SKIP_WITHIN_MS)
-    .fetch_all(conn)
+    .fetch_all(&mut *conn)
     .await?;
+    let no_source =
+        prefetch::no_source_of(conn, account_id).await?;
 
     let found: HashMap<(String, String), TrackFacetsDto> =
         rows.into_iter()
@@ -205,6 +207,8 @@ pub async fn fill(
             ))
             .cloned()
             .unwrap_or_default();
+        track.facets.no_source =
+            no_source.contains(&TrackRef::of(track));
     }
     Ok(())
 }
@@ -219,34 +223,21 @@ pub async fn top_scored(
     account_id: i64,
     limit: usize,
 ) -> Result<Vec<TrackRef>, AppError> {
-    let heard = heard_ctes();
-    let rows: Vec<Scored> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "WITH asked AS (
-             SELECT lt.platform, lt.track_id
-             FROM local_playlist_tracks lt
-             JOIN local_playlists lp ON lp.id = lt.playlist_id
-             WHERE lp.account_id = $1 AND lp.system = $2
-             UNION
-             SELECT platform, track_id
-             FROM track_feedback
-             WHERE account_id = $1 AND verdict > 0
-         ),
-         {heard}
-         SELECT a.platform, a.track_id, f.verdict,
-                coalesce(h.listened, '{{}}') AS listened,
-                coalesce(h.lengths, '{{}}') AS lengths,
-                coalesce(h.ages, '{{}}') AS ages,
-                coalesce(h.runs, '{{}}') AS runs
-         FROM asked a
-         LEFT JOIN heard h USING (platform, track_id)
-         LEFT JOIN track_feedback f
-           ON f.account_id = $1
-          AND f.platform = a.platform AND f.track_id = a.track_id",
-    )))
-    .bind(account_id)
-    .bind(liked::SYSTEM)
-    .fetch_all(conn)
-    .await?;
+    let rows: Vec<Scored> =
+        sqlx::query_as(sqlx::AssertSqlSafe(scored_sql(
+            "SELECT lt.platform, lt.track_id
+         FROM local_playlist_tracks lt
+         JOIN local_playlists lp ON lp.id = lt.playlist_id
+         WHERE lp.account_id = $1 AND lp.system = $2
+         UNION
+         SELECT platform, track_id
+         FROM track_feedback
+         WHERE account_id = $1 AND verdict > 0",
+        )))
+        .bind(account_id)
+        .bind(liked::SYSTEM)
+        .fetch_all(conn)
+        .await?;
 
     let mut scored: Vec<(i16, TrackRef)> = rows
         .into_iter()
@@ -270,7 +261,44 @@ pub async fn top_scored(
     Ok(scored.into_iter().map(|(_, track)| track).collect())
 }
 
-/// [`top_scored`] 读回来的一行。
+/// 这个账号对这一首此刻的喜爱度。
+pub async fn score_of(
+    conn: &mut PgConnection,
+    account_id: i64,
+    track: &TrackRef,
+) -> Result<i16, AppError> {
+    let row: Scored =
+        sqlx::query_as(sqlx::AssertSqlSafe(scored_sql(
+            "SELECT $2::text AS platform, $3::text AS track_id",
+        )))
+        .bind(account_id)
+        .bind(&track.platform)
+        .bind(&track.track_id)
+        .fetch_one(conn)
+        .await?;
+    Ok(row.listens.score(row.verdict))
+}
+
+/// `asked` 这条查询给出的每首歌,算喜爱度要的那几样([`Scored`])。`$1` 是账号。
+fn scored_sql(asked: &str) -> String {
+    let heard = heard_ctes();
+    format!(
+        "WITH asked AS ({asked}),
+         {heard}
+         SELECT a.platform, a.track_id, f.verdict,
+                coalesce(h.listened, '{{}}') AS listened,
+                coalesce(h.lengths, '{{}}') AS lengths,
+                coalesce(h.ages, '{{}}') AS ages,
+                coalesce(h.runs, '{{}}') AS runs
+         FROM asked a
+         LEFT JOIN heard h USING (platform, track_id)
+         LEFT JOIN track_feedback f
+           ON f.account_id = $1
+          AND f.platform = a.platform AND f.track_id = a.track_id"
+    )
+}
+
+/// [`scored_sql`] 读回来的一行。
 #[derive(sqlx::FromRow)]
 struct Scored {
     platform: String,
@@ -308,6 +336,8 @@ impl Row {
                 .as_deref()
                 .and_then(lyric_kind),
             tags: self.tags,
+            // 有没有音源要看归档与补存队列,[`fill`] 另查
+            no_source: false,
             // 推荐日不是聚合,日推的出口自己挂
             picked_on: None,
         }

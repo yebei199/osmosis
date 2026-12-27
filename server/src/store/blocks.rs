@@ -3,10 +3,13 @@
 //! 每个函数都收 `account_id` 并把它写进 WHERE,与 [`crate::store::tags`]
 //! 同一条规矩。规则一个账号至多几十条,匹配在内存里做,不下推进 SQL。
 
+use std::collections::HashSet;
+
 use contract::{BlockKind, BlockRuleDto, TrackDto};
 use sqlx::PgConnection;
 
 use crate::error::AppError;
+use crate::store::playlist::TrackRef;
 
 /// 建一条规则。同一条已存在就直接交回它,不报错也不建第二条。
 pub async fn create(
@@ -121,21 +124,28 @@ pub async fn delete(
 
 /// 这首歌命不命中任一条规则。标签认的是 `facets.tags`,调用方得先填好聚合。
 ///
+/// `liked` 是这个账号的全部红心([`crate::store::liked::members`]):歌手规则不管它们。
 /// 客户端与这里都调用 contract 的纯匹配，口径共用。
 pub fn hits(
     rules: &[BlockRuleDto],
+    liked: &HashSet<TrackRef>,
     track: &TrackDto,
 ) -> bool {
-    contract::block_hits(rules, track)
+    contract::block_hits(
+        rules,
+        track,
+        liked.contains(&TrackRef::of(track)),
+    )
 }
 
 /// 滤掉命中规则的,返回滤掉了几首。
 pub fn drop_hits(
     rules: &[BlockRuleDto],
+    liked: &HashSet<TrackRef>,
     tracks: &mut Vec<TrackDto>,
 ) -> usize {
     let before = tracks.len();
-    tracks.retain(|track| !hits(rules, track));
+    tracks.retain(|track| !hits(rules, liked, track));
     before - tracks.len()
 }
 
@@ -164,75 +174,40 @@ fn parse_kind(stored: &str) -> Option<BlockKind> {
 mod tests {
     use super::*;
 
-    fn rule(kind: BlockKind, value: &str) -> BlockRuleDto {
-        BlockRuleDto {
+    /// 匹配本身在 contract 里测;这里看的是红心按「平台 + id」认,以及交回滤掉的首数。
+    #[test]
+    fn likes_are_told_apart_by_platform_and_id() {
+        let rules = [BlockRuleDto {
             id: "1".to_owned(),
-            kind,
-            value: value.to_owned(),
-            label: value.to_owned(),
-        }
-    }
+            kind: BlockKind::Artist,
+            value: "甲".to_owned(),
+            label: "甲".to_owned(),
+        }];
+        let mut tracks: Vec<TrackDto> =
+            [("netease", "1"), ("other", "1"), ("netease", "2")]
+                .map(|(platform, id)| {
+                    serde_json::from_value(serde_json::json!({
+                        "platform": platform, "id": id, "title": "歌",
+                        "artists": ["甲"], "duration_ms": 1,
+                    }))
+                    .expect("曲目")
+                })
+                .to_vec();
+        let liked =
+            HashSet::from([TrackRef::of(&tracks[0])]);
 
-    fn track(
-        id: &str,
-        artists: &[&str],
-        tags: &[&str],
-    ) -> TrackDto {
-        let mut track = TrackDto {
-            artist_identities: Vec::new(),
-            platform: "netease".to_owned(),
-            id: id.to_owned(),
-            title: id.to_owned(),
-            alias: None,
-            artists: artists
-                .iter()
-                .map(|a| (*a).to_owned())
-                .collect(),
-            cover: None,
-            duration_ms: 1,
-            album: None,
-            facets: Default::default(),
-        };
-        track.facets.tags =
-            tags.iter().map(|t| (*t).to_owned()).collect();
-        track
-    }
-
-    /// 三种规则各命中自己那一首;合唱里有一位被屏蔽就算命中。
-    #[test]
-    fn each_kind_hits_its_own_track() {
-        let rules = [
-            rule(BlockKind::Artist, "甲"),
-            rule(BlockKind::Tag, "吵"),
-            rule(BlockKind::Track, "3"),
-        ];
-        let mut tracks = vec![
-            track("1", &["乙", "甲"], &[]),
-            track("2", &["乙"], &["吵", "夜"]),
-            track("3", &["乙"], &[]),
-            track("4", &["乙"], &["夜"]),
-        ];
-
-        assert_eq!(drop_hits(&rules, &mut tracks), 3);
+        assert_eq!(drop_hits(&[], &liked, &mut tracks), 0);
+        assert_eq!(
+            drop_hits(&rules, &liked, &mut tracks),
+            2
+        );
         assert_eq!(tracks.len(), 1);
-        assert_eq!(tracks[0].id, "4");
-    }
-
-    /// 歌手名是整名比对,不是子串:屏蔽「甲」不该连带「甲乙丙」。
-    #[test]
-    fn artist_match_is_whole_name() {
-        let rules = [rule(BlockKind::Artist, "甲")];
-        assert!(!hits(
-            &rules,
-            &track("1", &["甲乙丙"], &[])
-        ));
-    }
-
-    /// 没有规则时一首都不滤。
-    #[test]
-    fn no_rules_drop_nothing() {
-        let mut tracks = vec![track("1", &["甲"], &["吵"])];
-        assert_eq!(drop_hits(&[], &mut tracks), 0);
-        assert_eq!(tracks.len(), 1);
+        assert_eq!(
+            TrackRef::of(&tracks[0]),
+            TrackRef {
+                platform: "netease".to_owned(),
+                track_id: "1".to_owned(),
+            }
+        );
     }
 }

@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use axum::Json;
 use axum::extract::State;
+use axum::http::StatusCode;
 use contract::PlaySourceDto;
 use futures_util::{StreamExt, TryStreamExt};
 use serde::Serialize;
@@ -76,6 +77,8 @@ pub(crate) enum Stored {
     Already,
     /// 音源只给试听片段,不存。给得出整首的,不论什么档位都存(#152)。
     NoLossless,
+    /// 平台明说没有这首的音源,我们手上也没有。
+    NoSource,
     /// 放进去会超出空间上限,没有足够的非红心归档可以回收,不存。
     OverCap,
 }
@@ -130,14 +133,25 @@ async fn store(
         return Ok(Stored::Already);
     }
 
-    let source = download::play_source(
+    let source = match download::play_source(
         state,
         account,
         &track.track_id,
         CACHE_TIER,
     )
     .await
-    .map_err(describe)?;
+    {
+        Ok(source) => source,
+        // 只有上游的 NotFound 映射成 404;风控、断网是 400/502,照常退避重试
+        Err((StatusCode::NOT_FOUND, _)) => {
+            return Ok(if held.is_some() {
+                Stored::Already
+            } else {
+                Stored::NoSource
+            });
+        }
+        Err(failure) => return Err(describe(failure)),
+    };
     let mut quality = netease::quality_of(&source);
     // 没有比桶里那份更好的,不再下载
     if held.is_some_and(|held| {
@@ -470,6 +484,7 @@ pub(crate) async fn sweep(
 
 /// `account_id` 屏蔽了这首:桶里那份删掉。还有别人红心它就留着,红心是永久保存;
 /// 屏蔽者自己的红心不拦(屏蔽只是藏起来,解除后再听时现取)。
+/// 歌手规则命中不了红心,屏蔽歌手因此删不到自己红心的归档(用户 2026-12-27)。
 pub(crate) async fn drop_blocked(
     state: &AppState,
     conn: &mut PgConnection,
@@ -546,6 +561,8 @@ pub(crate) struct ArchiveStats {
     pub(crate) over_cap: i64,
     /// 音源只给试听片段的(#152 起给不出无损的也存,不再记在这里)。
     pub(crate) no_lossless: i64,
+    /// 平台没有音源、每天再问一次的。
+    pub(crate) no_source: i64,
     /// 重试用尽的。
     pub(crate) failed: i64,
 }
@@ -582,6 +599,7 @@ pub(crate) async fn stats(
         queued: count("queued"),
         over_cap: count("over_cap"),
         no_lossless: count("no_lossless"),
+        no_source: count("no_source"),
         failed: count("failed"),
     }))
 }

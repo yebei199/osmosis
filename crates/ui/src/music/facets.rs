@@ -11,6 +11,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use app_core::TrackFacetsDto;
 use app_core::facets::{self, Chip, Chosen, Facet, Line};
 
 use super::*;
@@ -155,13 +156,17 @@ impl FacetState {
             .map(|line| match line {
                 Line::Track(index) => {
                     number += 1;
-                    let plays =
-                        self.all[index].facets.play_count;
+                    let facets = &self.all[index].facets;
+                    let plays = facets.play_count;
+                    let (affinity, affinity_text) =
+                        affinity_cell(facets);
                     TrackRow {
                         number,
                         plays: i32::try_from(plays)
                             .unwrap_or(i32::MAX),
                         heat: heat(plays, most),
+                        affinity,
+                        affinity_text: affinity_text.into(),
                         ..to_rows(
                             std::slice::from_ref(
                                 &self.all[index],
@@ -271,6 +276,77 @@ fn heat(plays: u32, most: u32) -> f32 {
     (plays as f32 / most as f32).sqrt()
 }
 
+/// 有没有喜爱度可说:表过态,或者至少有一次记下了听多久的播放。
+/// 都没有时分数也是 0,但那不是「不好不坏」,是还没听过。
+fn has_affinity(facets: &TrackFacetsDto) -> bool {
+    facets.verdict.is_some() || facets.skip_rate.is_some()
+}
+
+/// 喜爱度那一格:横条填半条的多少(`-1..=1`,负的往左)与带正负号的数。
+///
+/// 开方:没表过态的歌都在 ±199 以内,照比例画只剩几个像素。
+pub(super) fn affinity_cell(
+    facets: &TrackFacetsDto,
+) -> (f32, String) {
+    if !has_affinity(facets) {
+        return (0.0, String::new());
+    }
+    let score = facets.score;
+    let reach =
+        (f32::from(score.unsigned_abs()) / 1000.0).sqrt();
+    let size = score.unsigned_abs();
+    match score.cmp(&0) {
+        std::cmp::Ordering::Greater => {
+            (reach, format!("+{size}"))
+        }
+        std::cmp::Ordering::Equal => (0.0, "0".to_owned()),
+        // U+2212,与加号等宽
+        std::cmp::Ordering::Less => {
+            (-reach, format!("\u{2212}{size}"))
+        }
+    }
+}
+
+/// 表态之后服务端给回了新的喜爱度:只改这首的那几行,各视图手上那份也跟着改 ——
+/// 不然切走再回来又是旧的。
+fn rescore(
+    ui: &MainWindow,
+    deck: &Deck,
+    id: &str,
+    verdict: Option<i16>,
+    score: i16,
+) {
+    let amend = |track: &mut TrackDto| {
+        track.facets.verdict = verdict;
+        track.facets.score = score;
+    };
+    deck.views.amend(id, amend);
+    let cell = {
+        let mut state = deck.facets.borrow_mut();
+        let Some(track) = state
+            .all
+            .iter_mut()
+            .find(|track| track.id == id)
+        else {
+            return;
+        };
+        amend(track);
+        affinity_cell(&track.facets)
+    };
+    let rows = ui.global::<Player>().get_tracks();
+    for index in 0..rows.row_count() {
+        let Some(mut row) = rows.row_data(index) else {
+            continue;
+        };
+        if row.id.as_str() == id {
+            row.affinity = cell.0;
+            row.affinity_text = cell.1.as_str().into();
+            rows.set_row_data(index, row);
+        }
+    }
+    project_columns(ui, deck.facets.borrow().whole());
+}
+
 /// 按当前状态重排一遍:队列那一批、列表的行、分组条。
 pub(super) fn relayout(ui: &MainWindow, deck: &Deck) {
     deck.facets.borrow_mut().days =
@@ -289,7 +365,7 @@ pub(super) fn relayout(ui: &MainWindow, deck: &Deck) {
     deck.facets.borrow().project(ui);
 }
 
-/// 专辑与听过几次这两列摆不摆:整批都没有这个数,那一列就不摆。
+/// 专辑、听过几次、喜爱度这三列摆不摆:整批都没有这个数,那一列就不摆。
 ///
 /// 看筛选之前的整批:筛一下就多出、少掉一列的话,整张表会跳。
 fn project_columns(ui: &MainWindow, whole: &[TrackDto]) {
@@ -305,9 +381,14 @@ fn project_columns(ui: &MainWindow, whole: &[TrackDto]) {
             .iter()
             .any(|track| track.facets.play_count > 0),
     );
+    player.set_affinity_known(
+        whole
+            .iter()
+            .any(|track| has_affinity(&track.facets)),
+    );
 }
 
-/// 接上分组条的三个回调。
+/// 接上分组条的几个回调,与表态之后改喜爱度那一格。
 pub(super) fn bind(ui: &MainWindow, deck: &Deck) {
     let labels: Vec<slint::SharedString> =
         std::iter::once("不分组")
@@ -320,6 +401,21 @@ pub(super) fn bind(ui: &MainWindow, deck: &Deck) {
             .collect();
     ui.global::<Player>().set_grouping_labels(
         ModelRc::new(VecModel::from(labels)),
+    );
+
+    let scored = deck.clone();
+    let weak = ui.as_weak();
+    ui.global::<Player>().on_affinity_changed(
+        move |id, verdict, score| {
+            let Some(ui) = weak.upgrade() else { return };
+            let verdict = i16::try_from(verdict)
+                .ok()
+                .filter(|verdict| *verdict != 0);
+            let Ok(score) = i16::try_from(score) else {
+                return;
+            };
+            rescore(&ui, &scored, &id, verdict, score);
+        },
     );
 
     let sorted = deck.clone();

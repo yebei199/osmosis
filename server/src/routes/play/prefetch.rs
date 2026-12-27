@@ -111,6 +111,26 @@ pub(crate) async fn enqueue(
     }
 }
 
+/// 红心点播时上游当场说没有音源:记下来,之后不再问(见 `play`)。记不上只写日志,
+/// 下次点播再问一遍上游。
+pub(crate) async fn mark_no_source(
+    state: &AppState,
+    account_id: i64,
+    track: &TrackRef,
+) {
+    let marked = match state.pool.acquire().await {
+        Ok(mut conn) => prefetch::mark_no_source(
+            &mut conn, account_id, track,
+        )
+        .await
+        .map_err(|err| format!("{err:?}")),
+        Err(err) => Err(err.to_string()),
+    };
+    if let Err(err) = marked {
+        tracing::warn!(track_id = %track.track_id, %err, "记不上暂无音源");
+    }
+}
+
 /// 起 worker,并把「我的喜欢」排一遍(首次上线时就是全部存量)。没配对象存储就不起。
 pub(crate) fn spawn(
     state: &AppState,
@@ -274,6 +294,18 @@ pub(crate) async fn run(state: &AppState, job: &Job) {
                     &mut conn,
                     job,
                     Unfinished::NoLossless,
+                )
+                .await
+            }
+            Ok(Stored::NoSource) => {
+                tracing::info!(
+                    track_id = %job.track_id,
+                    "平台没有音源,明天再问"
+                );
+                prefetch::mark_no_source(
+                    &mut conn,
+                    job.account_id,
+                    &job.track(),
                 )
                 .await
             }

@@ -9,6 +9,7 @@ use std::time::Instant;
 use axum::{
     Json,
     extract::{Path, State},
+    http::StatusCode,
 };
 use contract::PlaySourceDto;
 
@@ -16,9 +17,10 @@ use server::bangdream::{
     self,
     proto::{GetPlaySourceRequest, Platform},
 };
-use server::error::Failure;
+use server::error::{AppError, Failure, map_error};
 use server::quality::{Tier, netease};
 use server::store::account::Account;
+use server::store::playlist::TrackRef;
 
 use crate::{AppState, fail};
 
@@ -51,7 +53,7 @@ pub(crate) async fn play(
                 &track_id,
             )
             .await
-            .map_err(|err| server::error::map_error(&err))?
+            .map_err(|err| map_error(&err))?
         };
         if collector == Some(account.id) {
             if let Some(stored) =
@@ -60,16 +62,61 @@ pub(crate) async fn play(
             {
                 return Ok(Json(stored));
             }
-            // 归档缺失时继续播放，并让队列补存这首红心。
-            let track = server::store::playlist::TrackRef {
-                platform: archive::NETEASE.to_owned(),
-                track_id: track_id.clone(),
-            };
-            prefetch::enqueue(&state, account.id, &[track])
-                .await;
+            return unarchived_liked(
+                state, account, track_id,
+            )
+            .await;
         }
     }
     direct(State(state), account, Path(track_id)).await
+}
+
+/// 红心、手上没有归档:已知平台没有音源的当场说「暂无音源」,不去问;其余的照常取直链,
+/// 并让队列补存。这一次才发现没有音源的,当场记下(用户 2026-12-27 定)。
+async fn unarchived_liked(
+    state: AppState,
+    account: Account,
+    track_id: String,
+) -> Result<Json<PlaySourceDto>, Failure> {
+    let track = TrackRef {
+        platform: archive::NETEASE.to_owned(),
+        track_id: track_id.clone(),
+    };
+    let known = {
+        let mut conn = crate::conn(&state.pool).await?;
+        server::store::prefetch::no_source_of(
+            &mut conn, account.id,
+        )
+        .await
+        .map_err(|err| map_error(&err))?
+        .contains(&track)
+    };
+    if known {
+        return Err(map_error(&AppError::NoSource));
+    }
+    let account_id = account.id;
+    prefetch::enqueue(
+        &state,
+        account_id,
+        std::slice::from_ref(&track),
+    )
+    .await;
+    match direct(
+        State(state.clone()),
+        account,
+        Path(track_id),
+    )
+    .await
+    {
+        Err((StatusCode::NOT_FOUND, _)) => {
+            prefetch::mark_no_source(
+                &state, account_id, &track,
+            )
+            .await;
+            Err(map_error(&AppError::NoSource))
+        }
+        answered => answered,
+    }
 }
 
 /// Fetch a platform URL when the client cannot open the archived object.

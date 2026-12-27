@@ -1,4 +1,4 @@
-//! 两处要说给用户听的话:断流的横幅,以及启动时连不上服务端的提示。
+//! 要说给用户听的几句话:断流的横幅、启动时连不上服务端、点了暂无音源的歌。
 
 use super::*;
 use crate::Player;
@@ -50,6 +50,23 @@ pub(super) fn report_stream_loss(
         }
     })
     .expect("event loop must be running");
+}
+
+/// 点了暂无音源的歌说的那句。
+#[cfg(not(target_arch = "wasm32"))]
+const NO_SOURCE: &str = "暂无音源,服务器会接着找";
+
+/// 点中的这首暂无音源:说一句,交回 `true`,调用方就此打住 —— 不发请求,
+/// 也不动正在放的那首。
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn refuse_without_source(
+    ui: &MainWindow,
+    track: &TrackDto,
+) -> bool {
+    if track.facets.no_source {
+        crate::notice::show(ui, NO_SOURCE.to_owned());
+    }
+    track.facets.no_source
 }
 
 /// 开机静默自检:`GET /health` 一次,健康就一声不吭。

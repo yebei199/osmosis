@@ -934,9 +934,7 @@ pub(super) fn show(
         found.tracks.reverse();
     }
     let before = found.tracks.len();
-    found.tracks.retain(|track| {
-        !crate::library::block::hits(&deck.blocks, track)
-    });
+    found.tracks.retain(|track| !deck.hides(track));
     found.hidden += before - found.tracks.len();
     // 平台给不出详情的、命中屏蔽规则的都没能进这一批。说一声,否则歌单静默变短
     ui.global::<Library>().set_unavailable_note(

@@ -88,6 +88,7 @@ export component QueuePage inherits Rectangle {
 
         if root.rows.length > 0: queue-list := TrackList {
             tracks: root.rows;
+            measured: false;
             tail: root.tail;
             inks: Theme.immersive-inks;
             // 这一页的边距只有 12px,滚动条贴着列表右缘。

@@ -216,12 +216,7 @@ fn refresh_group(ui: &MainWindow, deck: &Deck, open: bool) {
             .queue_mirror
             .rows()
             .into_iter()
-            .filter(|(_, track)| {
-                !crate::library::block::hits(
-                    &deck.blocks,
-                    track,
-                )
-            })
+            .filter(|(_, track)| !deck.hides(track))
             .collect::<Vec<_>>();
         ui.global::<Viz>()
             .set_queue_total(visible_rows.len() as i32);
@@ -295,6 +290,13 @@ fn pick(ui: &MainWindow, deck: &Deck, entry: &str) {
     // 而用户点的是「放这一首」,不是「重洗一次」(见 `Queue::jump_to`)。
     let at = index_of(deck, entry_id);
     let Some(at) = at else { return };
+    let picked =
+        deck.queue.borrow().tracks().get(at).cloned();
+    if picked.is_some_and(|track| {
+        refuse_without_source(ui, &track)
+    }) {
+        return;
+    }
     if deck.queue.borrow_mut().jump_to(at).is_some() {
         play_current(ui, deck);
         checkpoint(deck, at);
@@ -307,6 +309,15 @@ fn pick_group(ui: &MainWindow, deck: &Deck, entry_id: i64) {
     let Some(now) = deck.group.now() else {
         return;
     };
+    let refused = deck.queue_mirror.rows().iter().any(
+        |(entry, track)| {
+            *entry == entry_id
+                && refuse_without_source(ui, track)
+        },
+    );
+    if refused {
+        return;
+    }
     deck.group.pick(
         ui,
         now.queue_id,
@@ -357,6 +368,7 @@ fn row(
         duration: format_duration(track.duration_ms).into(),
         loading: false,
         liked: false,
+        no_source: track.facets.no_source,
         // 队列页不编号:它的次序本身就是看点,行首再标一列是重复。
         number: 0,
         cover_url: track
@@ -376,6 +388,8 @@ fn row(
         collapsed: false,
         plays: 0,
         heat: 0.0,
+        affinity: 0.0,
+        affinity_text: Default::default(),
     }
 }
 

@@ -1,7 +1,8 @@
 //! 屏蔽规则的读与写(#161)。
 
 use contract::{
-    BlockKind, BlockRuleDto, BlockRulesDto, NewBlockRuleDto,
+    BlockKind, BlockRulesDto, CreatedBlockDto,
+    NewBlockRuleDto,
 };
 
 use crate::url::{block_url, blocks_url};
@@ -21,7 +22,7 @@ pub async fn create_block(
     kind: BlockKind,
     value: &str,
     label: &str,
-) -> Result<BlockRuleDto, ApiError> {
+) -> Result<CreatedBlockDto, ApiError> {
     create_dislike(NewBlockRuleDto {
         disliked_track: None,
         kind,
@@ -46,7 +47,7 @@ pub async fn delete_block(
 /// 保存理由；只有太难听了携带 disliked_track，与规则同事务提交。
 pub async fn create_dislike(
     body: NewBlockRuleDto,
-) -> Result<BlockRuleDto, ApiError> {
+) -> Result<CreatedBlockDto, ApiError> {
     platform::send_json(
         reqwest::Method::POST,
         blocks_url(),

@@ -152,8 +152,74 @@ async fn every_facet_is_aggregated() {
             lyric_kind: Some(LyricKindDto::Translated),
             tags: vec!["夜".to_owned(), "雨".to_owned()],
             picked_on: None,
+            no_source: false,
         }
     );
+}
+
+/// 暂无音源要三样都占:自己的红心、队列里标着 `no_source`、没有归档。
+#[tokio::test]
+async fn only_an_unarchived_like_reads_no_source() {
+    use server::store::{archive, liked, prefetch};
+
+    let mut tx = tx().await;
+    let me = make_account(&mut tx, "fc_src").await;
+    let other = make_account(&mut tx, "fc_src_other").await;
+    let ids =
+        ["fc_src_1", "fc_src_2", "fc_src_3", "fc_src_4"];
+    let [missing, foreign, stored, waiting] = ids.map(key);
+    for (account, track) in [
+        (&me, &missing),
+        (&other, &foreign),
+        (&me, &stored),
+        (&me, &waiting),
+    ] {
+        liked::set(&mut tx, account.id, track, true)
+            .await
+            .expect("点红心");
+    }
+    for track in [&missing, &foreign, &stored] {
+        prefetch::mark_no_source(&mut tx, me.id, track)
+            .await
+            .expect("记暂无音源");
+    }
+    prefetch::enqueue(
+        &mut tx,
+        me.id,
+        &[waiting],
+        "lossless",
+    )
+    .await
+    .expect("排队");
+    archive::record(
+        &mut tx,
+        &archive::StoredTrack {
+            platform: stored.platform,
+            track_id: stored.track_id,
+            quality: "lossless".to_owned(),
+            object_key: "fc_src_3".to_owned(),
+            format: "mp3".to_owned(),
+            bit_rate: 320_000,
+            bytes: 1,
+            tier: "high".to_owned(),
+            bits_per_sample: None,
+            sample_rate: None,
+        },
+    )
+    .await
+    .expect("记归档");
+
+    let mut tracks: Vec<TrackDto> =
+        ids.into_iter().map(track).collect();
+    facets::fill(&mut tx, me.id, &mut tracks)
+        .await
+        .expect("聚合");
+
+    let marked: Vec<bool> = tracks
+        .iter()
+        .map(|track| track.facets.no_source)
+        .collect();
+    assert_eq!(marked, [true, false, false, false]);
 }
 
 /// 什么都没有的歌给默认值;别的账号的播放、赞踩、标签不算进来。

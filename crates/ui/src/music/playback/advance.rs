@@ -29,7 +29,11 @@ pub(in crate::music) fn upcoming(
     deck: &Deck,
 ) -> Option<app_core::TrackDto> {
     if !follows_the_group(deck) {
-        return deck.queue.borrow().peek_next().cloned();
+        return deck
+            .queue
+            .borrow()
+            .peek_next_skipping(|track| deck.skips(track))
+            .cloned();
     }
     if deck.group.standing() != app_core::Standing::Output {
         return None;
@@ -85,12 +89,13 @@ pub(in crate::music) fn advance(
     ui: &MainWindow,
     deck: &Deck,
 ) {
-    // 规则可能是这批歌装进队列之后才建的,前进这一刻再认一次(#161)
+    // 规则可能是这批歌装进队列之后才建的,前进这一刻再认一次(#161)。
+    // 暂无音源的红心走同一条路跳过
     let has_next = deck
         .queue
         .borrow_mut()
         .next_skipping(shuffle_seed(), |track| {
-            crate::library::block::hits(&deck.blocks, track)
+            deck.skips(track)
         })
         .is_some();
     after_advance(ui, deck, has_next);
@@ -108,8 +113,7 @@ pub(in crate::music) fn advance_auto(
         .queue
         .borrow_mut()
         .advance_auto_skipping(shuffle_seed(), |track| {
-            crate::library::block::hits(&deck.blocks, track)
-                || heard(track)
+            deck.skips(track) || heard(track)
         })
         .is_some();
     after_advance(ui, deck, has_next);

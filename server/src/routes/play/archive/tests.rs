@@ -21,6 +21,7 @@ use crate::routes::testing::{
 
 use super::{Archive, Stored, quality, store_track};
 
+mod no_source;
 mod retention;
 mod streaming;
 

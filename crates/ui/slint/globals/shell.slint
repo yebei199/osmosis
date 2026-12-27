@@ -122,4 +122,6 @@ export global Shell {
     // 宽屏版式(窗口 ≥ 1000px,MEO-1878):列表拆成 歌名 | 歌手 | 专辑 | 时长 多列。
     // 与 compact 同由 MainWindow 按宽度赋值。
     in-out property <bool> wide;
+    // 宽版式里还宽裕(窗口 ≥ 1200px):列表多摆得下一列。同由 MainWindow 按宽度赋值。
+    in-out property <bool> roomy;
 }

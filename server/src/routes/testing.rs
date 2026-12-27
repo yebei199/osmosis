@@ -267,6 +267,8 @@ pub(crate) struct FakeUpstream {
     /// `GetPlaySource` 回的那一条源。`None` 表示上游给不出 —— 与真实平台
     /// 「这首没有可播放的源」同义,不是一次 RPC 失败。
     pub(crate) play_source: Option<PlaySource>,
+    /// `GetPlaySource` 直接以这个错误码拒绝。
+    pub(crate) play_refusal: Option<Code>,
     /// `GetPlaySource` 被问了几次。直链缓存命中与否,响应里看不出来 ——
     /// 两次拿到的是同一条链接 —— 只能数上游被问了几回。
     pub(crate) play_asks: Arc<Mutex<usize>>,
@@ -457,6 +459,12 @@ impl CatalogService for FakeUpstream {
             .lock()
             .expect("记档位的锁被毒化了")
             .push(request.get_ref().level);
+        if let Some(code) = self.play_refusal {
+            return Err(Status::new(
+                code,
+                "netease: 无可播放源",
+            ));
+        }
 
         Ok(Response::new(GetPlaySourceResponse {
             source: self.play_source.clone(),

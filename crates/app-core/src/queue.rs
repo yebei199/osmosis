@@ -323,25 +323,28 @@ impl Queue {
     /// 是批序第一首;列表循环+随机也是 `None` —— 下一轮的次序回卷时才洗
     /// 出来,预取不假装知道。
     pub fn peek_next(&self) -> Option<&TrackDto> {
-        self.tracks.get(self.peek_next_index()?)
+        self.peek_next_skipping(|_| false)
     }
 
-    /// 同 [`Self::peek_next`],给的是它在 [`Self::tracks`] 里的下标 —— 主端预告下一首时
-    /// 要拿它换成服务端的条目号(#137 ⑤)。
-    pub fn peek_next_index(&self) -> Option<usize> {
-        if self.loop_mode == LoopMode::One {
-            return self.order.get(self.cursor).copied();
-        }
-        if let Some(&index) =
-            self.order.get(self.cursor + 1)
-        {
-            return Some(index);
-        }
-        if self.loop_mode == LoopMode::All && !self.shuffled
-        {
-            return self.order.first().copied();
-        }
-        None
+    /// 同 [`Self::peek_next`],跳过 `skip` 认出的那些 —— 与
+    /// [`Self::advance_auto_skipping`] 会落到的是同一首。
+    pub fn peek_next_skipping(
+        &self,
+        skip: impl Fn(&TrackDto) -> bool,
+    ) -> Option<&TrackDto> {
+        let stay = (self.loop_mode == LoopMode::One)
+            .then_some(self.cursor);
+        let wraps = self.loop_mode == LoopMode::All
+            && !self.shuffled;
+        let again =
+            if wraps { self.order.len() } else { 0 };
+        stay.into_iter()
+            .chain(self.cursor + 1..self.order.len())
+            .chain(0..again)
+            .filter_map(|slot| {
+                self.tracks.get(*self.order.get(slot)?)
+            })
+            .find(|track| !skip(track))
     }
 
     /// 手动「上一首」,与组里服务端那份同一条规则(`server::syncplay::group::timeline`

@@ -39,6 +39,54 @@ pub fn refresh(ui: &MainWindow, track_id: &str) {
     });
 }
 
+/// 表态存好之后问一次新的喜爱度,交给列表改那一行。公式只在服务端,这里不算;
+/// 没问到(断网、老服务端不给)就留着旧的,下次刷新列表时改正。
+async fn rescore(
+    weak: &slint::Weak<MainWindow>,
+    track_id: &str,
+) {
+    match api::feedback(track_id).await {
+        Ok(answered) => {
+            if let Some(ui) = weak.upgrade() {
+                show_score(
+                    &ui,
+                    track_id,
+                    answered.verdict,
+                    answered.score,
+                );
+            }
+        }
+        Err(err) => {
+            log::warn!("取新的喜爱度失败: {err}");
+        }
+    }
+}
+
+/// 把问回来的喜爱度交给列表。老服务端没给分、答复已经过期,就不动。
+fn show_score(
+    ui: &MainWindow,
+    track_id: &str,
+    verdict: Option<i16>,
+    score: Option<i16>,
+) {
+    let Some(score) = score else {
+        return;
+    };
+    let verdict = i32::from(verdict.unwrap_or(0));
+    let player = ui.global::<Player>();
+    // 连点时先问的可能后答:与此刻亮着的那一档对不上,就是过期的那一份
+    if player.get_now_id() == track_id
+        && player.get_now_feedback() != verdict
+    {
+        return;
+    }
+    player.invoke_affinity_changed(
+        track_id.into(),
+        verdict,
+        i32::from(score),
+    );
+}
+
 /// 接上赞踩键。
 pub fn bind(ui: &MainWindow) {
     let weak = ui.as_weak();
@@ -77,7 +125,10 @@ pub fn bind(ui: &MainWindow) {
                     )
                     .await
                 };
-                let Err(err) = result else { return };
+                let Err(err) = result else {
+                    rescore(&weak, &track_id).await;
+                    return;
+                };
                 let Some(ui) = weak.upgrade() else {
                     return;
                 };

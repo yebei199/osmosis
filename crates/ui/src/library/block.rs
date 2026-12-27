@@ -14,13 +14,22 @@ use crate::BlockGroup;
 use crate::BlockRow;
 use crate::Library;
 use crate::MainWindow;
+use crate::library::liked::{LikedSet, is_liked};
 
 /// 这个账号的屏蔽规则。启动时、进设置页时拉一次,本机建、删之后就地改。
 pub type BlockSet = Rc<RefCell<Vec<BlockRuleDto>>>;
 
-/// 这首歌命不命中手上的规则。
-pub fn hits(set: &BlockSet, track: &TrackDto) -> bool {
-    app_core::blocks::hits(&set.borrow(), track)
+/// 这首歌命不命中手上的规则。歌手规则不管手上那份红心里的歌。
+pub fn hits(
+    set: &BlockSet,
+    liked: &LikedSet,
+    track: &TrackDto,
+) -> bool {
+    app_core::blocks::hits(
+        &set.borrow(),
+        track,
+        is_liked(liked, &track.id),
+    )
 }
 
 /// 接上建、删、重拉,并先拉一次。`reload` 把当前视图重取一遍 —— 视图归
@@ -214,12 +223,9 @@ fn create_rule(
         let created = api::create_dislike(body).await;
         let Some(ui) = weak.upgrade() else { return };
         match created {
-            Ok(rule) => {
-                let text = format!(
-                    "已屏蔽{}「{}」,可在「已屏蔽」页恢复",
-                    kind_text(rule.kind),
-                    rule.label
-                );
+            Ok(created) => {
+                let text = blocked_text(&created);
+                let rule = created.rule;
                 let mut held = set.borrow_mut();
                 if !held
                     .iter()
@@ -235,6 +241,22 @@ fn create_rule(
             Err(err) => report(&ui, &err, "屏蔽失败"),
         }
     });
+}
+
+/// 屏蔽成功后说的那句。有红心因此留下的,说清它们不会跟着消失。
+fn blocked_text(
+    created: &app_core::CreatedBlockDto,
+) -> String {
+    let rule = &created.rule;
+    let after = match created.kept_liked {
+        0 => "可在「已屏蔽」页恢复".to_owned(),
+        kept => format!("你的 {kept} 首红心会保留"),
+    };
+    format!(
+        "已屏蔽{}「{}」,{after}",
+        kind_text(rule.kind),
+        rule.label
+    )
 }
 
 fn project(set: &BlockSet, ui: &MainWindow) {
@@ -372,6 +394,26 @@ mod tests {
             .iter()
             .map(|row| row.label.to_string())
             .collect()
+    }
+
+    /// 留下了红心就说几首,没有就照旧指去恢复的地方。
+    #[test]
+    fn the_notice_counts_the_likes_that_stay() {
+        let said = |kept_liked| {
+            blocked_text(&app_core::CreatedBlockDto {
+                rule: rule("1", BlockKind::Artist, "某人"),
+                kept_liked,
+            })
+        };
+
+        assert_eq!(
+            said(3),
+            "已屏蔽歌手「某人」,你的 3 首红心会保留"
+        );
+        assert_eq!(
+            said(0),
+            "已屏蔽歌手「某人」,可在「已屏蔽」页恢复"
+        );
     }
 
     /// 同一原因的规则进同一组,组带条数,单曲显示标题而不是那串 id。

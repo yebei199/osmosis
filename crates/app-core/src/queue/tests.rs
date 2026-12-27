@@ -380,6 +380,38 @@ fn single_loop_moves_on_from_a_blocked_current() {
     assert_eq!(landed, Some("1".to_owned()));
 }
 
+/// 预取看的下一首与自动推进落到的是同一首:跳过的、回卷的、单曲循环的都一样。
+#[test]
+fn peeking_past_skipped_tracks_names_where_auto_lands() {
+    type Case<'a> =
+        (usize, LoopMode, &'a [&'a str], Option<&'a str>);
+    let cases: [Case; 7] = [
+        (0, LoopMode::Off, &["1", "2"], Some("3")),
+        (0, LoopMode::Off, &["1", "2", "3"], None),
+        (2, LoopMode::All, &["3", "0"], Some("1")),
+        (2, LoopMode::All, &["0", "1", "3"], Some("2")),
+        (0, LoopMode::All, &["0", "1", "2", "3"], None),
+        (0, LoopMode::One, &["1"], Some("0")),
+        (0, LoopMode::One, &["0", "1"], Some("2")),
+    ];
+    for (start, looping, skipped, expected) in cases {
+        let mut queue = Queue::new(batch(4), start);
+        queue.set_loop_mode(looping);
+        let id = |track: &TrackDto| track.id.clone();
+
+        let peeked = queue
+            .peek_next_skipping(blocked(skipped))
+            .map(id);
+        let landed = queue
+            .advance_auto_skipping(0, blocked(skipped))
+            .map(id);
+
+        let case = (start, looping, skipped);
+        assert_eq!(peeked.as_deref(), expected, "{case:?}");
+        assert_eq!(landed, peeked, "{case:?}");
+    }
+}
+
 /// 没被屏蔽时与不跳过的推进一模一样(单曲循环照样重放)。
 #[test]
 fn nothing_blocked_behaves_like_plain_advance() {

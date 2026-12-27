@@ -112,6 +112,28 @@ fn an_empty_queue_and_a_loading_one_read_differently() {
     );
 }
 
+/// 队列的行不带「听过」和喜爱度,音乐页那一批有,这里也不留两列空格子。
+#[test]
+fn the_queue_leaves_no_empty_columns() {
+    let ui = queue_window(8);
+    ui.global::<Shell>().set_wide(true);
+    ui.global::<Shell>().set_roomy(true);
+    ui.global::<Player>().set_plays_known(true);
+    ui.global::<Player>().set_affinity_known(true);
+    open_queue(&ui);
+
+    for id in ["TrackList::plays-cell", "AffinityCell::bar"]
+    {
+        let cells =
+            testing::ElementHandle::find_by_element_id(
+                &ui, id,
+            )
+            .count();
+        assert_eq!(cells, 0, "{id}");
+    }
+    one(&ui, "QueuePage::queue-list");
+}
+
 /// 列表从控制条的玻璃底下过去,滚到底时最后一行仍整行在条的上方、点得到。
 ///
 /// 手机上底下还多一条手势条(`safe-bottom`),桌面上那个数恒 0,这里量不到它。

@@ -257,6 +257,7 @@ pub(super) fn to_rows(
             // 红心状态由 push_rows 接着用 liked::mark 填 —— 这里没有那个集合,
             // 而把它传进来会让这个纯格式化函数多认识一样东西。
             liked: false,
+            no_source: track.facets.no_source,
             // 序号由 facets 按摆放次序编(堆头不占号)。
             number: 0,
             // 平台没给封面就是空串,那一行永远画占位色(见 tracklist.slint)。
@@ -269,9 +270,11 @@ pub(super) fn to_rows(
             cover: slint::Image::default(),
             header: false,
             collapsed: false,
-            // 听过几次由 facets 填:小横条的长短要和整批里最多的那首比。
+            // 听过几次与喜爱度由 facets 填:小横条的长短要和整批里最多的那首比。
             plays: 0,
             heat: 0.0,
+            affinity: 0.0,
+            affinity_text: Default::default(),
         })
         .collect()
 }

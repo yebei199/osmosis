@@ -28,6 +28,12 @@ pub(in crate::music) fn bind_play(
             if shuffled { shuffle_seed() } else { 0 };
         let Some(id) = any_of(&first.tracks.borrow(), seed)
         else {
+            // 空列表,或者整批都暂无音源:后一种要说一声
+            if let Some(track) =
+                first.tracks.borrow().first()
+            {
+                refuse_without_source(&ui, track);
+            }
             return;
         };
         let player = ui.global::<Player>();
@@ -52,6 +58,9 @@ pub(in crate::music) fn bind_play(
             // 点中的那首不在这一批里。翻不出意图,没什么可派发的。
             return;
         };
+        if refuse_without_source(&ui, &tracks[index]) {
+            return;
+        }
 
         let before = deck.queue.borrow().batch();
         dispatch(
@@ -313,12 +322,18 @@ fn group_loop(deck: &Deck) -> app_core::LoopMode {
     }
 }
 
-/// 这一批里的一首,由 `seed` 定;0 是第一首。空批没有。
+/// 这一批里放得出来的一首,由 `seed` 定;0 是第一首。一首都没有就是 `None`。
 #[cfg(not(target_arch = "wasm32"))]
 fn any_of(
     tracks: &[TrackDto],
     seed: u64,
 ) -> Option<String> {
-    let index = seed.checked_rem(tracks.len() as u64)?;
-    tracks.get(index as usize).map(|track| track.id.clone())
+    let playable: Vec<&TrackDto> = tracks
+        .iter()
+        .filter(|track| !track.facets.no_source)
+        .collect();
+    let index = seed.checked_rem(playable.len() as u64)?;
+    playable
+        .get(index as usize)
+        .map(|track| track.id.clone())
 }

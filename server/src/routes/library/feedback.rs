@@ -11,13 +11,13 @@ use contract::{FeedbackDto, SetFeedbackDto};
 use server::error;
 use server::error::Failure;
 use server::store::account::Account;
-use server::store::feedback;
 use server::store::playlist::TrackRef;
+use server::store::{facets, feedback};
 
 use crate::routes::catalog::catalog_cache::netease_name;
 use crate::{AppState, conn};
 
-/// `GET /feedback/{track_id}` —— 这首歌此刻的赞踩,没表态过给 `None`。
+/// `GET /feedback/{track_id}` —— 这首歌此刻的赞踩(没表态过给 `None`)与喜爱度。
 pub(crate) async fn get_feedback(
     State(state): State<AppState>,
     account: Account,
@@ -32,8 +32,15 @@ pub(crate) async fn get_feedback(
         feedback::get(&mut conn, account.id, &track)
             .await
             .map_err(|err| error::map_error(&err))?;
+    let score =
+        facets::score_of(&mut conn, account.id, &track)
+            .await
+            .map_err(|err| error::map_error(&err))?;
 
-    Ok(Json(FeedbackDto { verdict }))
+    Ok(Json(FeedbackDto {
+        verdict,
+        score: Some(score),
+    }))
 }
 
 /// `PUT /feedback/{track_id}` —— 踩、赞或特别喜欢。再点已生效的那一档要改发

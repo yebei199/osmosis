@@ -2,14 +2,21 @@
 //!
 //! 一首一行,主键是 `(平台, 曲目)`,重复入队只会撞在主键上(见迁移 0013)。
 //! 取完就删行;留下的行要么在排队,要么是没办成的(只给试听、超出上限、
-//! 重试用尽),等下一次入队再试。worker 的编排在 `routes::play::prefetch`。
+//! 重试用尽),等下一次入队再试。平台没有音源的标成 `no_source`,不等入队,
+//! 自己隔 [`NO_SOURCE_RETRY`] 再问一次,标记留到哪次取到为止。worker 的编排在 `routes::play::prefetch`。
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use sqlx::PgConnection;
 
 use crate::error::AppError;
+use crate::store::liked;
 use crate::store::playlist::TrackRef;
+
+/// 平台没有音源的那些隔多久再问一次(用户 2026-12-27 定:一天一次)。
+pub const NO_SOURCE_RETRY: Duration =
+    Duration::from_secs(24 * 60 * 60);
 
 /// 一个被领走的任务。
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
@@ -50,10 +57,11 @@ impl Unfinished {
 }
 
 /// 入队的共同尾巴:已在排队的不动(包括正被领着的),没办成的重新排上。
+/// `no_source` 有自己的重试钟点,入队与重启都不清标记、不提前。
 const REQUEUE: &str =
     "ON CONFLICT (platform, track_id) DO UPDATE
      SET state = 'queued', attempts = 0, run_after = now()
-     WHERE prefetch_jobs.state <> 'queued'";
+     WHERE prefetch_jobs.state NOT IN ('queued', 'no_source')";
 
 /// 已经按 `$1` 那一档存进桶、且存的是无损的不必入队。存的是非无损的
 /// (音源当时给不出无损)照样入队,之后给得出无损时换掉它(#152)。
@@ -107,9 +115,7 @@ pub async fn enqueue_all_liked(
     // 启动时丢弃旧版为推荐列表、播放记录等留下的任务，包含已失败的条目。
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "DELETE FROM prefetch_jobs WHERE NOT {}",
-        crate::store::liked::any_account_sql(
-            "prefetch_jobs"
-        )
+        liked::any_account_sql("prefetch_jobs")
     )))
     .execute(&mut *conn)
     .await?;
@@ -124,7 +130,7 @@ pub async fn enqueue_all_liked(
          {REQUEUE}"
     )))
     .bind(quality)
-    .bind(crate::store::liked::SYSTEM)
+    .bind(liked::SYSTEM)
     .execute(conn)
     .await?
     .rows_affected())
@@ -136,7 +142,8 @@ pub async fn enqueue_all_liked(
 /// 按音源领:每个音源有自己的 worker 与限速。`SKIP LOCKED`:几个 worker 同时
 /// 来领,各拿各的,不排队等同一行。
 ///
-/// 只按入队顺序领取，推荐列表不参与归档。
+/// 按入队顺序领取，推荐列表不参与归档。到点重问的 `no_source` 排在新任务后面，
+/// 领走时标记不动。
 pub async fn claim(
     conn: &mut PgConnection,
     platform: &str,
@@ -148,8 +155,9 @@ pub async fn claim(
              attempts = attempts + 1
          WHERE (platform, track_id) = (
              SELECT platform, track_id FROM prefetch_jobs
-             WHERE platform = $2 AND state = 'queued' AND run_after <= now()
-             ORDER BY enqueued_at, track_id
+             WHERE platform = $2 AND state IN ('queued', 'no_source')
+               AND run_after <= now()
+             ORDER BY state = 'no_source', enqueued_at, track_id
              LIMIT 1
              FOR UPDATE SKIP LOCKED
          )
@@ -214,8 +222,64 @@ pub async fn settle(
     Ok(())
 }
 
+/// 平台明说没有这首的音源:标成 `no_source`,隔 [`NO_SOURCE_RETRY`] 再问。
+/// 没排过队的(点播时当场遇到)补一行。
+pub async fn mark_no_source(
+    conn: &mut PgConnection,
+    account_id: i64,
+    track: &TrackRef,
+) -> Result<(), AppError> {
+    sqlx::query(
+        "INSERT INTO prefetch_jobs
+             (platform, track_id, account_id, state, run_after)
+         VALUES ($1, $2, $3, 'no_source',
+                 now() + $4::bigint * interval '1 second')
+         ON CONFLICT (platform, track_id) DO UPDATE
+         SET state = excluded.state, run_after = excluded.run_after",
+    )
+    .bind(&track.platform)
+    .bind(&track.track_id)
+    .bind(account_id)
+    .bind(seconds(NO_SOURCE_RETRY))
+    .execute(conn)
+    .await?;
+
+    Ok(())
+}
+
+/// 这个账号「暂无音源」的那几首:红心、没有归档、平台明说没有音源。
+pub async fn no_source_of(
+    conn: &mut PgConnection,
+    account_id: i64,
+) -> Result<HashSet<TrackRef>, AppError> {
+    let rows: Vec<(String, String)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT j.platform, j.track_id
+             FROM prefetch_jobs j
+             WHERE j.state = 'no_source' AND {}
+               AND NOT EXISTS (
+                   SELECT 1 FROM stored_tracks s
+                   WHERE s.platform = j.platform
+                     AND s.track_id = j.track_id
+               )",
+            liked::liked_by_sql("$1", "j")
+        )))
+        .bind(account_id)
+        .fetch_all(conn)
+        .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|(platform, track_id)| TrackRef {
+            platform,
+            track_id,
+        })
+        .collect())
+}
+
 /// 这一次失败了:领过 `max_attempts` 次的记 failed,否则退避
-/// `backoff × 次数` 之后再领。
+/// `backoff × 次数` 之后再领。`no_source` 的重试没问成(断网、风控)时标记留着,
+/// 照旧隔 [`NO_SOURCE_RETRY`] 再来。
 pub async fn retry_later(
     conn: &mut PgConnection,
     job: &Job,
@@ -224,14 +288,19 @@ pub async fn retry_later(
 ) -> Result<(), AppError> {
     sqlx::query(
         "UPDATE prefetch_jobs
-         SET state = CASE WHEN attempts >= $3 THEN 'failed' ELSE 'queued' END,
-             run_after = now() + $4::bigint * attempts * interval '1 second'
+         SET state = CASE WHEN state = 'no_source' THEN state
+                          WHEN attempts >= $3 THEN 'failed'
+                          ELSE 'queued' END,
+             run_after = now() + interval '1 second' * CASE
+                 WHEN state = 'no_source' THEN $5::bigint
+                 ELSE $4::bigint * attempts END
          WHERE platform = $1 AND track_id = $2",
     )
     .bind(&job.platform)
     .bind(&job.track_id)
     .bind(max_attempts)
     .bind(seconds(backoff))
+    .bind(seconds(NO_SOURCE_RETRY))
     .execute(conn)
     .await?;
 
