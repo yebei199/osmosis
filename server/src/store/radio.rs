@@ -26,15 +26,7 @@ pub async fn append(
     account_id: i64,
     tracks: &[TrackRef],
 ) -> Result<u64, AppError> {
-    let (platforms, ids): (Vec<&str>, Vec<&str>) = tracks
-        .iter()
-        .map(|track| {
-            (
-                track.platform.as_str(),
-                track.track_id.as_str(),
-            )
-        })
-        .unzip();
+    let (platforms, ids) = TrackRef::columns(tracks);
     let done = sqlx::query(
         "INSERT INTO radio_tracks (account_id, platform, track_id)
          SELECT $1, t.platform, t.track_id

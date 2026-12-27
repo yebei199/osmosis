@@ -24,24 +24,32 @@ pub(in crate::music) fn bind_play(
     let weak = ui.as_weak();
     ui.global::<Player>().on_play_all(move |shuffled| {
         let Some(ui) = weak.upgrade() else { return };
+        first.presses.set(first.presses.get() + 1);
+        let tracks = first.tracks.borrow().clone();
         let seed =
             if shuffled { shuffle_seed() } else { 0 };
-        let Some(id) = any_of(&first.tracks.borrow(), seed)
-        else {
+        let Some(index) = any_of(&tracks, seed) else {
             // 空列表,或者整批都暂无音源:后一种要说一声
-            if let Some(track) =
-                first.tracks.borrow().first()
-            {
+            if let Some(track) = tracks.first() {
                 refuse_without_source(&ui, track);
             }
             return;
         };
-        let player = ui.global::<Player>();
-        // 先拨随机再放:换进来的新一批照拨好的那一位排
-        if player.get_shuffle_on() != shuffled {
-            player.invoke_shuffle_toggled();
+        // 随机时第一首由服务端的次序定,等它一下
+        if shuffled && tracks.len() > 1 {
+            crate::music::shuffle::play_dealt(
+                &ui,
+                &first,
+                tracks,
+                api::shuffled,
+            );
+            return;
         }
-        player.invoke_play(id.into());
+        let from = first.views.current_source();
+        start(
+            &ui, &first, shuffled, tracks, index, None,
+            from,
+        );
     });
 
     let deck = deck.clone();
@@ -49,6 +57,7 @@ pub(in crate::music) fn bind_play(
 
     ui.global::<Player>().on_play(move |id| {
         let Some(ui) = weak.upgrade() else { return };
+        deck.presses.set(deck.presses.get() + 1);
 
         let id = id.to_string();
         let tracks = deck.tracks.borrow().clone();
@@ -58,18 +67,86 @@ pub(in crate::music) fn bind_play(
             // 点中的那首不在这一批里。翻不出意图,没什么可派发的。
             return;
         };
-        if refuse_without_source(&ui, &tracks[index]) {
-            return;
-        }
-
-        let before = deck.queue.borrow().batch();
-        dispatch(
-            &ui,
-            &deck,
-            Intent::Play { tracks, index },
-        );
-        crate::music::radio::adopt(&deck, before);
+        let from = deck.views.current_source();
+        play_listed(&ui, &deck, tracks, index, None, from);
     });
+}
+
+/// 播放键定下第几首之后:先拨随机再放,换进来的新一批照拨好的那一位排。
+#[cfg(not(target_arch = "wasm32"))]
+pub(in crate::music) fn start(
+    ui: &MainWindow,
+    deck: &Deck,
+    shuffled: bool,
+    tracks: Vec<TrackDto>,
+    index: usize,
+    order: Option<Vec<usize>>,
+    from: Option<ViewSource>,
+) {
+    let player = ui.global::<Player>();
+    if player.get_shuffle_on() != shuffled {
+        if deck.group.is_member() {
+            player.invoke_shuffle_toggled();
+        } else {
+            flip_shuffle(ui, deck);
+        }
+    }
+    // 挑中的正是在放的那首时不换批:手上这一批还没照服务端的次序排过,问一次
+    if play_listed(ui, deck, tracks, index, order, from)
+        == Some(Dispatched::Blocked(REDUNDANT_TAP))
+    {
+        crate::music::shuffle::ask(ui, deck);
+    }
+}
+
+/// 点列表里第 `index` 首:派发,电台区点的归电台。暂无音源就说一句,给 `None`。
+#[cfg(not(target_arch = "wasm32"))]
+fn play_listed(
+    ui: &MainWindow,
+    deck: &Deck,
+    tracks: Vec<TrackDto>,
+    index: usize,
+    order: Option<Vec<usize>>,
+    from: Option<ViewSource>,
+) -> Option<Dispatched> {
+    if refuse_without_source(ui, &tracks[index]) {
+        return None;
+    }
+    let before = deck.queue.borrow().batch();
+    let dispatched = dispatch(
+        ui,
+        deck,
+        Intent::Play {
+            tracks,
+            index,
+            order,
+            from: from.clone(),
+        },
+    );
+    crate::music::radio::adopt(deck, before, from.as_ref());
+    Some(dispatched)
+}
+
+/// 拨本机队列的随机:开关写回界面、存盘、推给系统控件。
+#[cfg(not(target_arch = "wasm32"))]
+fn flip_shuffle(ui: &MainWindow, deck: &Deck) {
+    let on = {
+        let mut queue = deck.queue.borrow_mut();
+        if queue.is_shuffled() {
+            queue.unshuffle();
+        } else {
+            queue.shuffle(shuffle_seed());
+        }
+        queue.is_shuffled()
+    };
+    // 界面上那个开关是这一位的投影,拨完由这里写回去 —— 开关自己不置位。
+    ui.global::<Player>().set_shuffle_on(on);
+    api::settings::save(&api::settings::Settings {
+        shuffle: on,
+        ..api::settings::load()
+    });
+    // 系统控件上的随机也该立刻跟着翻,轮询要 1 秒之后才轮到。
+    push_media(ui, deck);
 }
 
 /// 控制条:播放/暂停、上一首/下一首、随机开关。
@@ -127,23 +204,8 @@ pub(in crate::music) fn bind_controls(
             );
             return;
         }
-        let on = {
-            let mut queue = shuffle.queue.borrow_mut();
-            if queue.is_shuffled() {
-                queue.unshuffle();
-            } else {
-                queue.shuffle(shuffle_seed());
-            }
-            queue.is_shuffled()
-        };
-        // 界面上那个开关是这一位的投影,拨完由这里写回去 —— 开关自己不置位。
-        ui.global::<Player>().set_shuffle_on(on);
-        api::settings::save(&api::settings::Settings {
-            shuffle: on,
-            ..api::settings::load()
-        });
-        // 系统控件上的随机也该立刻跟着翻,轮询要 1 秒之后才轮到。
-        push_media(&ui, &shuffle);
+        flip_shuffle(&ui, &shuffle);
+        crate::music::shuffle::ask(&ui, &shuffle);
     });
 
     let looper = deck.clone();
@@ -322,18 +384,15 @@ fn group_loop(deck: &Deck) -> app_core::LoopMode {
     }
 }
 
-/// 这一批里放得出来的一首,由 `seed` 定;0 是第一首。一首都没有就是 `None`。
+/// 这一批里放得出来的一首的下标,由 `seed` 定;0 是第一首。一首都没有就是 `None`。
 #[cfg(not(target_arch = "wasm32"))]
-fn any_of(
+pub(in crate::music) fn any_of(
     tracks: &[TrackDto],
     seed: u64,
-) -> Option<String> {
-    let playable: Vec<&TrackDto> = tracks
-        .iter()
-        .filter(|track| !track.facets.no_source)
+) -> Option<usize> {
+    let playable: Vec<usize> = (0..tracks.len())
+        .filter(|&at| !tracks[at].facets.no_source)
         .collect();
-    let index = seed.checked_rem(playable.len() as u64)?;
-    playable
-        .get(index as usize)
-        .map(|track| track.id.clone())
+    let pick = seed.checked_rem(playable.len() as u64)?;
+    playable.get(pick as usize).copied()
 }

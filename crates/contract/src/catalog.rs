@@ -388,3 +388,15 @@ pub struct TrackIdsDto {
     /// 接第二个平台时这里要变成 `(平台, id)` 对,那是不兼容变更。
     pub track_ids: Vec<String>,
 }
+
+/// `POST /shuffle` 的响应体:请求里那些曲目([`TrackIdsDto`])排好的播放次序
+/// (`docs/adr/0051`)。
+///
+/// 给的是**请求里的下标**而不是曲目 id:队列里同一首歌可以出现多次,id 分不清是哪一条。
+#[derive(
+    Debug, Clone, PartialEq, Eq, Serialize, Deserialize,
+)]
+pub struct ShuffledDto {
+    /// 请求下标的一个排列,先放的在前。
+    pub order: Vec<u32>,
+}

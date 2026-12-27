@@ -49,6 +49,21 @@ impl TrackRef {
             track_id: track.id.clone(),
         }
     }
+
+    /// 平台与 id 各成一列,给 SQL 的 `unnest` 用。
+    pub fn columns(
+        tracks: &[Self],
+    ) -> (Vec<&str>, Vec<&str>) {
+        tracks
+            .iter()
+            .map(|track| {
+                (
+                    track.platform.as_str(),
+                    track.track_id.as_str(),
+                )
+            })
+            .unzip()
+    }
 }
 
 /// 建一个本地歌单。

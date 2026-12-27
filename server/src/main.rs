@@ -73,6 +73,7 @@ use routes::library::playlists::{
     platform_playlist_tracks, playlist_tracks, playlists,
     remove_playlist_tracks, rename_playlist,
 };
+use routes::library::shuffle::shuffle;
 use routes::library::tags::{
     create_tag, delete_tag, list_tags, rename_tag,
     tag_track, track_tags, untag_track,
@@ -697,6 +698,8 @@ async fn main() {
             "/heard",
             post(routes::library::history::heard_among),
         )
+        // 独奏的随机次序(ADR 0051),播放组的在服务端内部排
+        .route("/shuffle", post(shuffle))
         .route("/recent", get(recent))
         .route("/stats", get(stats))
         // 赞踩独立于红心(#157):红心管收藏,这条管评价,与 /liked/{track_id}

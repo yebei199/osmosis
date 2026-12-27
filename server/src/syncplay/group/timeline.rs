@@ -8,7 +8,11 @@
 //! [`START_WAIT_US`]」、出声设备都就绪了再提前(#154),
 //! 让状态先到各台出声设备手上,大家在那一刻一起出声。
 
+use std::collections::HashSet;
+
 use contract::{LoopModeDto, SHUFFLE_BY_DEFAULT};
+
+use crate::shuffle;
 
 /// 跳转、继续时,以及出声设备都就绪之后,锚点定在「现在」之后多久(与 #137 ⑤ 的 `app_core::LEAD_US` 同值)。
 pub const LEAD_US: i64 = 500_000;
@@ -57,10 +61,21 @@ pub struct Group {
     pub now: Option<Now>,
 }
 
-/// 组队列那一版:条目号、时长(微秒)、要不要跳过(屏蔽的、暂无音源的),按队列原序。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// 组队列里的一条。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlaylistEntry {
+    pub id: i64,
+    pub duration_us: u64,
+    /// 放到这里要跳过:屏蔽的、暂无音源的。
+    pub skipped: bool,
+    /// 洗牌权重([`shuffle::weight`])。
+    pub weight: f64,
+}
+
+/// 组队列那一版,按队列原序。
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Playlist {
-    pub entries: Vec<(i64, u64, bool)>,
+    pub entries: Vec<PlaylistEntry>,
 }
 
 impl Playlist {
@@ -68,26 +83,30 @@ impl Playlist {
         &self,
         entry_id: i64,
     ) -> Option<u64> {
+        self.entry(entry_id).map(|entry| entry.duration_us)
+    }
+
+    fn entry(
+        &self,
+        entry_id: i64,
+    ) -> Option<&PlaylistEntry> {
         self.entries
             .iter()
-            .find(|(id, ..)| *id == entry_id)
-            .map(|(_, duration, _)| *duration)
+            .find(|entry| entry.id == entry_id)
     }
 
     /// 这一条要不要跳过(#167)。不在列表里的当作不跳。
     fn is_skipped(&self, entry_id: i64) -> bool {
-        self.entries
-            .iter()
-            .find(|(id, ..)| *id == entry_id)
-            .is_some_and(|(_, _, skipped)| *skipped)
+        self.entry(entry_id)
+            .is_some_and(|entry| entry.skipped)
     }
 
     fn contains(&self, entry_id: i64) -> bool {
-        self.duration_of(entry_id).is_some()
+        self.entry(entry_id).is_some()
     }
 
     fn natural(&self) -> Vec<i64> {
-        self.entries.iter().map(|(id, ..)| *id).collect()
+        self.entries.iter().map(|entry| entry.id).collect()
     }
 }
 
@@ -187,12 +206,48 @@ impl Now {
         None
     }
 
-    /// 自然放完之后接哪一条:单曲循环是它自己,其余照次序。
+    /// 预告的自然放完之后那一条:单曲循环是它自己,其余照次序。随机的列表循环放着这一轮
+    /// 最后一首时没有 —— 下一轮的次序回卷时才洗,与 `app_core::Queue::peek_next` 同一条。
     pub fn follower(&self, list: &Playlist) -> Option<i64> {
         if self.loop_mode == LoopModeDto::One {
             return Some(self.entry_id);
         }
+        if self.round_over(list) {
+            return None;
+        }
         self.neighbour(list, 1)
+    }
+
+    /// 随机的列表循环放到了这一轮末尾。
+    fn round_over(&self, list: &Playlist) -> bool {
+        self.shuffled
+            && self.loop_mode == LoopModeDto::All
+            && self.at_end(list)
+    }
+
+    /// 往前走到哪一条(不管单曲循环);这一轮放完了就先重洗开新一轮。
+    fn onward(
+        &mut self,
+        list: &Playlist,
+        seed: u64,
+    ) -> Option<i64> {
+        if !self.round_over(list) {
+            return self.neighbour(list, 1);
+        }
+        let mut order =
+            shuffled_after(list, Vec::new(), seed);
+        // 第一首要可放;有别的可放时不是刚放完的那首
+        let playable = |id: &i64| !list.is_skipped(*id);
+        let first = order
+            .iter()
+            .position(|id| {
+                *id != self.entry_id && playable(id)
+            })
+            .or_else(|| order.iter().position(playable))?;
+        order[..=first].rotate_right(1);
+        let entry_id = order[0];
+        self.order = order;
+        Some(entry_id)
     }
 
     /// 当前条目之后没有可放条目,忽略循环回卷;不在次序中的条目不算末尾。
@@ -326,7 +381,12 @@ impl Group {
             now.start(now.entry_id, at + START_WAIT_US);
             return Ok(());
         }
-        match now.neighbour(list, step) {
+        let target = if step > 0 {
+            now.onward(list, at as u64)
+        } else {
+            now.neighbour(list, step)
+        };
+        match target {
             Some(entry_id) => {
                 now.start(entry_id, at + START_WAIT_US)
             }
@@ -408,7 +468,7 @@ impl Group {
         let order = match held {
             Some(now) if same_batch => now.order,
             _ if shuffled => {
-                shuffled_from(list, entry_id, seed)
+                shuffled_after(list, vec![entry_id], seed)
             }
             _ => Vec::new(),
         };
@@ -447,7 +507,8 @@ impl Group {
         Ok(())
     }
 
-    /// 随机开关。打开时从当前这一首起重洗,关上就回到原序。
+    /// 随机开关。打开时只洗当前这首之后的,已放过的留在原位(与 `app_core::Queue::shuffle`
+    /// 同一条),从关到开时「已放过的」按队列原序算;关上回到原序。
     pub fn shuffle(
         &mut self,
         device: &str,
@@ -457,12 +518,18 @@ impl Group {
     ) -> Result<(), Refusal> {
         self.member(device)?;
         let now = self.now_mut()?;
-        now.shuffled = on;
         now.order = if on {
-            shuffled_from(list, now.entry_id, seed)
+            let mut played = now.sequence(list);
+            let through = played
+                .iter()
+                .position(|id| *id == now.entry_id)
+                .map_or(0, |at| at + 1);
+            played.truncate(through);
+            shuffled_after(list, played, seed)
         } else {
             Vec::new()
         };
+        now.shuffled = on;
         Ok(())
     }
 
@@ -549,7 +616,7 @@ impl Group {
         {
             return Ok(false);
         }
-        step_on(now, list, at + START_WAIT_US);
+        step_on(now, list, at, at as u64);
         Ok(true)
     }
 
@@ -606,8 +673,10 @@ impl Group {
         let duration =
             list.duration_of(now.entry_id).unwrap_or(0);
         match now.deadline(duration) {
+            // 种子取到期时刻而不是 `at`:只读的 GET 也走这里、不落库,几次读与随后
+            // 续播任务落的那一版要洗出同一个次序
             Some(deadline) if at >= deadline => {
-                step_on(now, list, at + START_WAIT_US);
+                step_on(now, list, at, deadline as u64);
                 true
             }
             _ => false,
@@ -615,9 +684,21 @@ impl Group {
     }
 }
 
-/// 这一首放完了:换到接下来那一条,从 `start` 那一刻开始;没有接下来的就停在这一首的末尾。
-fn step_on(now: &mut Now, list: &Playlist, start: i64) {
-    match now.follower(list) {
+/// 这一首在 `at` 放完了:换到接下来那一条,[`START_WAIT_US`] 之后开始;没有接下来的就停在
+/// 这一首的末尾。`seed` 只在开新一轮时用。
+fn step_on(
+    now: &mut Now,
+    list: &Playlist,
+    at: i64,
+    seed: u64,
+) {
+    let start = at + START_WAIT_US;
+    let next = if now.loop_mode == LoopModeDto::One {
+        Some(now.entry_id)
+    } else {
+        now.onward(list, seed)
+    };
+    match next {
         Some(entry_id) => now.start(entry_id, start),
         None => {
             now.playing = false;
@@ -649,27 +730,24 @@ fn dedup(ids: &mut Vec<String>) {
     });
 }
 
-/// 从 `first` 起的一份随机次序:它排第一,其余打乱。
-///
-/// 不引随机数 crate:这里只要「每次洗得不一样」,调用方给的种子(挂钟纳秒)已经够乱,
-/// xorshift 把它摊开。
-fn shuffled_from(
+/// 一份随机次序:`head` 原样在前,其余按权重洗在后面([`shuffle::order`])。
+fn shuffled_after(
     list: &Playlist,
-    first: i64,
+    mut head: Vec<i64>,
     seed: u64,
 ) -> Vec<i64> {
-    let mut rest: Vec<i64> = list
-        .natural()
-        .into_iter()
-        .filter(|id| *id != first)
+    let held: HashSet<i64> = head.iter().copied().collect();
+    let rest: Vec<&PlaylistEntry> = list
+        .entries
+        .iter()
+        .filter(|entry| !held.contains(&entry.id))
         .collect();
-    let mut state = seed | 1;
-    for index in (1..rest.len()).rev() {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        let pick = (state % (index as u64 + 1)) as usize;
-        rest.swap(index, pick);
-    }
-    std::iter::once(first).chain(rest).collect()
+    let weights: Vec<f64> =
+        rest.iter().map(|entry| entry.weight).collect();
+    head.extend(
+        shuffle::order(&weights, seed)
+            .into_iter()
+            .map(|index| rest[index].id),
+    );
+    head
 }

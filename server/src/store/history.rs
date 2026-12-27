@@ -161,15 +161,7 @@ pub async fn known_among(
     tracks: &[TrackRef],
     liked_playlist: Option<&str>,
 ) -> Result<Vec<TrackRef>, AppError> {
-    let (platforms, ids): (Vec<&str>, Vec<&str>) = tracks
-        .iter()
-        .map(|track| {
-            (
-                track.platform.as_str(),
-                track.track_id.as_str(),
-            )
-        })
-        .unzip();
+    let (platforms, ids) = TrackRef::columns(tracks);
 
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT t.platform, t.track_id

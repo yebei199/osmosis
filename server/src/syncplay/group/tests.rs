@@ -7,23 +7,33 @@ use super::timeline::*;
 const SEC: i64 = 1_000_000;
 const TRACK: u64 = 100 * SEC as u64;
 
+mod shuffle;
+
+/// `1..=len` 这几条,各 100 秒、权重相同。
+fn entries(len: i64) -> Playlist {
+    Playlist {
+        entries: (1..=len)
+            .map(|id| PlaylistEntry {
+                id,
+                duration_us: TRACK,
+                skipped: false,
+                weight: 1.0,
+            })
+            .collect(),
+    }
+}
+
 /// 三首,各 100 秒。
 fn list() -> Playlist {
-    Playlist {
-        entries: vec![
-            (1, TRACK, false),
-            (2, TRACK, false),
-            (3, TRACK, false),
-        ],
-    }
+    entries(3)
 }
 
 /// `list()` 的三首里,把 `entry_id` 那一条标成命中屏蔽规则。
 fn blocking(entry_id: i64) -> Playlist {
     let mut list = list();
     for entry in &mut list.entries {
-        if entry.0 == entry_id {
-            entry.2 = true;
+        if entry.id == entry_id {
+            entry.skipped = true;
         }
     }
     list
@@ -198,10 +208,9 @@ fn looping_all_wraps_around() {
     assert_eq!(now(&group).entry_id, 1);
 }
 
-/// 线上末尾标记按实际顺序计算,与循环预告独立;随机末尾可在原序中间。
-#[test]
-fn wire_sequence_end_is_independent_of_loop_and_shuffle() {
-    let entries: Vec<super::Entry> = (1..=3)
+/// 组队列里 `list()` 那三条。
+fn queued() -> Vec<super::Entry> {
+    (1..=3)
         .map(|id| super::Entry {
             entry_id: id,
             artist_identities: Vec::new(),
@@ -214,7 +223,13 @@ fn wire_sequence_end_is_independent_of_loop_and_shuffle() {
             cover: None,
             duration_ms: 100_000,
         })
-        .collect();
+        .collect()
+}
+
+/// 线上末尾标记按实际顺序计算,与循环预告独立;随机末尾可在原序中间。
+#[test]
+fn wire_sequence_end_is_independent_of_loop_and_shuffle() {
+    let entries = queued();
     for mode in [
         LoopModeDto::Off,
         LoopModeDto::All,
@@ -317,8 +332,8 @@ fn everything_else_blocked_stops_at_the_tail() {
     let mut group = group();
     let mut list = list();
     for entry in &mut list.entries {
-        if entry.0 != 1 {
-            entry.2 = true;
+        if entry.id != 1 {
+            entry.skipped = true;
         }
     }
     group.step("phone", &list, 1, SEC).unwrap();
@@ -474,24 +489,6 @@ fn leaving_drops_the_device_and_the_last_one_dissolves_the_group()
     group.leave("phone");
     assert!(group.is_vacant());
     assert_eq!(group.now, None);
-}
-
-/// 随机从当前这一首起重洗,其余每一条都在、不重复;关上回到原序。
-#[test]
-fn shuffling_keeps_the_current_track_first_and_everything_once()
- {
-    let mut group = group();
-
-    group.shuffle("pc", &list(), true, 12345).unwrap();
-
-    let order = &now(&group).order;
-    assert_eq!(order[0], 1);
-    let mut sorted = order.clone();
-    sorted.sort_unstable();
-    assert_eq!(sorted, vec![1, 2, 3]);
-
-    group.shuffle("pc", &list(), false, 0).unwrap();
-    assert!(now(&group).order.is_empty());
 }
 
 /// 点的那一条不在这一版里:拒掉,不瞎放。

@@ -684,30 +684,47 @@ fn queue_now(deck: &Deck) -> Option<String> {
         .map(|track| track.id.clone())
 }
 
+/// 在眼前这个视图里点 a、b、c 这一批的第 `index` 首。
+#[cfg(not(target_arch = "wasm32"))]
+fn tap_of_three(
+    ui: &MainWindow,
+    deck: &Deck,
+    index: usize,
+) {
+    dispatch(
+        ui,
+        deck,
+        Intent::Play {
+            tracks: ["a", "b", "c"]
+                .map(track_with_id)
+                .to_vec(),
+            index,
+            order: None,
+            from: deck.views.current_source(),
+        },
+    );
+}
+
+/// 开个窗口,从 `source` 这个视图点了 a、b、c 的第一首。
+#[cfg(not(target_arch = "wasm32"))]
+fn playing_from(source: ViewSource) -> (MainWindow, Deck) {
+    let (ui, deck) = deck_window();
+    deck.views.show(source);
+    tap_of_three(&ui, &deck, 0);
+    (ui, deck)
+}
+
 /// 日推那一批里 b 在别的设备上听过了:放完 a 自动接 c。点名 b 照样放。
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn auto_advance_skips_a_daily_track_heard_elsewhere() {
-    let (ui, deck) = deck_window();
-    let tracks: Vec<TrackDto> = ["a", "b", "c"]
-        .into_iter()
-        .map(track_with_id)
-        .collect();
-    deck.views.show(ViewSource::Daily);
-    dispatch(
-        &ui,
-        &deck,
-        Intent::Play {
-            tracks: tracks.clone(),
-            index: 0,
-        },
-    );
+    let (ui, deck) = playing_from(ViewSource::Daily);
     deck.heard.learn(["b".to_owned()]);
 
     super::advance_auto(&ui, &deck);
     assert_eq!(queue_now(&deck).as_deref(), Some("c"));
 
-    dispatch(&ui, &deck, Intent::Play { tracks, index: 1 });
+    tap_of_three(&ui, &deck, 1);
     assert_eq!(queue_now(&deck).as_deref(), Some("b"));
 }
 
@@ -715,19 +732,7 @@ fn auto_advance_skips_a_daily_track_heard_elsewhere() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn heard_tracks_are_not_skipped_while_looping() {
-    let (ui, deck) = deck_window();
-    deck.views.show(ViewSource::Daily);
-    dispatch(
-        &ui,
-        &deck,
-        Intent::Play {
-            tracks: ["a", "b", "c"]
-                .into_iter()
-                .map(track_with_id)
-                .collect(),
-            index: 0,
-        },
-    );
+    let (ui, deck) = playing_from(ViewSource::Daily);
     deck.heard.learn(["b".to_owned(), "a".to_owned()]);
     deck.queue
         .borrow_mut()
@@ -746,19 +751,7 @@ fn heard_tracks_are_not_skipped_while_looping() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn heard_tracks_still_play_in_other_batches() {
-    let (ui, deck) = deck_window();
-    deck.views.show(ViewSource::Recent);
-    dispatch(
-        &ui,
-        &deck,
-        Intent::Play {
-            tracks: ["a", "b", "c"]
-                .into_iter()
-                .map(track_with_id)
-                .collect(),
-            index: 0,
-        },
-    );
+    let (ui, deck) = playing_from(ViewSource::Recent);
     deck.heard.learn(["b".to_owned()]);
 
     super::advance_auto(&ui, &deck);

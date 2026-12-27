@@ -427,3 +427,37 @@ async fn top_scored_prefers_loved_and_skips_the_rest() {
 
     assert_eq!(top, vec![key(&id(2)), key(&id(1))]);
 }
+
+/// 洗牌权重与请求一一对应,重复的各给各的;今天听完的退一档,开头切掉的只按喜爱度降,
+/// 没听过的是 1。`fill` 交出的是同一组数。
+#[tokio::test]
+async fn shuffle_weights_follow_the_request_order() {
+    let mut tx = tx().await;
+    let account = make_account(&mut tx, "fc_weight").await;
+    let [heard, cut, fresh] =
+        ["fc_weight_1", "fc_weight_2", "fc_weight_3"];
+    play(&mut tx, &account, heard, Some(200_000)).await;
+    play(&mut tx, &account, cut, Some(2_000)).await;
+    let asked = [heard, fresh, cut, heard];
+
+    let refs: Vec<TrackRef> =
+        asked.iter().map(|id| key(id)).collect();
+    let weights =
+        facets::weights(&mut tx, account.id, &refs)
+            .await
+            .expect("取权重");
+
+    // 听完一次:喜爱度 +64,3^0.16 ≈ 1.192,再乘 1/3
+    assert!((weights[0] - 0.397).abs() < 0.002);
+    assert_eq!(weights[1], 1.0);
+    // 开头切掉一次:喜爱度 -62,3^-0.155 ≈ 0.843,不另打近期折扣
+    assert!((weights[2] - 0.843).abs() < 0.002);
+    assert_eq!(weights[3], weights[0]);
+    let mut tracks: Vec<TrackDto> =
+        asked.iter().map(|id| track(id)).collect();
+    let filled =
+        facets::fill(&mut tx, account.id, &mut tracks)
+            .await
+            .expect("聚合");
+    assert_eq!(filled, weights);
+}

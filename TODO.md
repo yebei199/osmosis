@@ -5,7 +5,6 @@
 
 ## 等你
 
-- [8626] 看 Codex 的意见后定：随机播放按喜爱度加权
 - [f9bc] 说一声「可以跑了」：提交改用 stable（补丁在 pc3 `~/Projects/my/osmosis-stable-draft.patch`）、截歌词模糊对比
 
 ## 下一步

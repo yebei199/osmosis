@@ -61,7 +61,7 @@
 
 - [0009 设备身份是在线标识](0009-device-identity-is-presence-not-account.md)
 - [0031 播放队列是服务端实体](0031-play-queue-is-a-server-side-versioned-entity.md)(由 0032 修订)
-- [0032 组播放是服务端的一份全局状态](0032-group-playback-is-one-server-held-state.md)
+- [0032 组播放是服务端的一份全局状态](0032-group-playback-is-one-server-held-state.md)(洗牌由 0051 修订)
 - 已废止:[0008 同播走 WebRTC](0008-syncplay-is-webrtc-media-p2p.md)
 - 已被 0032 取代:[0030 遥控是第二种会话](0030-remote-control-is-a-second-session-shape.md)
 
@@ -74,6 +74,7 @@
 - [0022 bang-dream 只搬运平台字段](0022-bang-dream-passes-platform-fields-through.md)
 - [0033 歌单与红心归我们](0033-playlists-and-likes-are-ours.md)
 - [0042 喜爱度是一条有界的轴](0042-affinity-is-one-bounded-axis-anchored-by-what-you-said.md)
+- [0051 随机播放偏向喜欢的歌](0051-shuffle-leans-towards-what-you-like.md)
 - [0049 封面远近图由用完就退的子进程算](0049-cover-depth-is-computed-by-a-short-lived-process.md)
 - 已被 0033 取代:[0016 歌单按数据主权切分](0016-playlist-split-by-data-ownership.md)
 

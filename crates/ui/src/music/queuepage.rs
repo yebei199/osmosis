@@ -280,6 +280,7 @@ fn pick(ui: &MainWindow, deck: &Deck, entry: &str) {
     let Ok(entry_id) = entry.parse::<i64>() else {
         return;
     };
+    deck.presses.set(deck.presses.get() + 1);
 
     if deck.group.is_member() {
         pick_group(ui, deck, entry_id);

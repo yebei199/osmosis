@@ -44,6 +44,9 @@ mod report;
 mod rules;
 #[cfg(not(target_arch = "wasm32"))]
 mod scroll;
+// 随机的次序问服务端要(docs/adr/0051)。
+#[cfg(not(target_arch = "wasm32"))]
+mod shuffle;
 #[cfg(not(target_arch = "wasm32"))]
 mod views;
 // 播放条上那排网点波形的数据(docs/adr/0050)。
@@ -201,6 +204,8 @@ struct Deck {
     heard: heard::Heard,
     /// 这个进程已经试过(或正在)找回上次的队列(见 `playback::restore`)。
     restored: Rc<std::cell::Cell<bool>>,
+    /// 用户点过几次歌。随机播放键等次序的那一下据此判自己有没有被顶掉(见 `shuffle`)。
+    presses: Rc<std::cell::Cell<u64>>,
     /// 电台起播的是哪一批、续取在不在路上(见 `radio`,#159)。
     radio: radio::Radio,
     /// 当前页那张海报的封面,与最近几张的缓存(见 `poster`)。
@@ -257,6 +262,7 @@ impl Deck {
             reveal_now: Rc::default(),
             heard: heard::Heard::default(),
             restored: Rc::default(),
+            presses: Rc::default(),
             radio: radio::Radio::default(),
             poster: poster::PosterDesk::default(),
             waveform: waveform::Desk::default(),

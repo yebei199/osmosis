@@ -7,6 +7,7 @@ pub(crate) mod feedback;
 pub(crate) mod history;
 pub(crate) mod likes;
 pub(crate) mod playlists;
+pub(crate) mod shuffle;
 pub(crate) mod tags;
 
 use contract::{TrackDto, TrackSortDto, TracksDto};

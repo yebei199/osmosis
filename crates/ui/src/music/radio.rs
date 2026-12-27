@@ -336,7 +336,16 @@ pub(super) fn begin(
         return;
     }
     let before = deck.queue.borrow().batch();
-    dispatch(ui, deck, Intent::Play { tracks, index: 0 });
+    dispatch(
+        ui,
+        deck,
+        Intent::Play {
+            tracks,
+            index: 0,
+            order: None,
+            from: None,
+        },
+    );
     let after = deck.queue.borrow().batch();
     // 没换批就不是电台在放:组里走了组意图,或者这一下被连点去重挡了
     if after != before {
@@ -347,20 +356,35 @@ pub(super) fn begin(
     }
 }
 
+/// 电台区里选着的筛选。已经翻到别的页时,眼前选着的是那一页的,当作没选。
+fn chosen_in_radio(
+    deck: &Deck,
+) -> app_core::facets::Chosen {
+    if deck.views.current_source()
+        == Some(ViewSource::Radio)
+    {
+        deck.facets.borrow().chosen().clone()
+    } else {
+        Default::default()
+    }
+}
+
 /// 在电台区点了一首(#166):换出来的这一批仍是电台的,选着的筛选记下来,
 /// 续歌时带给服务端。`before` 是点之前的批号。
 ///
 /// 没换批分两种:点的正是在放的那首(连点去重挡掉了),电台仍在放这一批 ——
 /// 筛选照样记下,不然选了 chip 点在放的那首,续进来的却不筛;组里走了组意图、
 /// 本机队列不归电台 —— 什么都不做。电台从没开过也什么都不做。
-pub(super) fn adopt(deck: &Deck, before: u64) {
-    if deck.views.current_source()
-        != Some(ViewSource::Radio)
-    {
+pub(super) fn adopt(
+    deck: &Deck,
+    before: u64,
+    from: Option<&ViewSource>,
+) {
+    if from != Some(&ViewSource::Radio) {
         return;
     }
     let after = deck.queue.borrow().batch();
-    let chosen = deck.facets.borrow().chosen().clone();
+    let chosen = chosen_in_radio(deck);
     let filter = app_core::facets::picks(&chosen);
     let mut state = deck.radio.inner.borrow_mut();
     let foreign = after == before && state.batch != after;
@@ -395,9 +419,9 @@ pub(super) fn adopt(deck: &Deck, before: u64) {
 pub(in crate::music) fn follow(
     deck: &Deck,
     tracks: &[TrackDto],
+    from: Option<&ViewSource>,
 ) -> crate::sync::group::Then {
-    if deck.views.current_source()
-        != Some(ViewSource::Radio)
+    if from != Some(&ViewSource::Radio)
         || deck.radio.inner.borrow().mode.is_none()
     {
         return Box::new(|_| {});
@@ -406,9 +430,8 @@ pub(in crate::music) fn follow(
         .iter()
         .map(|track| track.id.clone())
         .collect();
-    let filter = app_core::facets::picks(
-        deck.facets.borrow().chosen(),
-    );
+    let filter =
+        app_core::facets::picks(&chosen_in_radio(deck));
     let radio = deck.radio.clone();
     Box::new(move |reply| {
         let Some(queue) = reply.ok().flatten() else {

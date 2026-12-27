@@ -10,6 +10,8 @@
 //! 那几次播放按列取成数组、数出连着切掉的一串有几首([`heard_ctes`]),交给它在
 //! Rust 里算 —— 公式只有一份、能单测,SQL 里不再抄一遍。还在放的那一次此刻只有检查点的
 //! 累计,暂时读成没听完,放完补记后自己改正;进程被杀的那一次停在最后一个检查点,接受。
+//!
+//! 洗牌权重(ADR 0051)也从同几列来,公式在 [`crate::shuffle`]。
 
 use std::collections::HashMap;
 
@@ -20,8 +22,13 @@ use crate::error::AppError;
 use crate::score::{
     self, CUT_BEFORE, Listen, RUN_GAP_MINUTES,
 };
+use crate::shuffle;
 use crate::store::playlist::TrackRef;
 use crate::store::{liked, prefetch};
+
+/// `$2`、`$3` 两列(平台、曲目 id)里不重复的那些曲目。
+const ASKED_LIST: &str = "SELECT DISTINCT platform, track_id
+     FROM unnest($2::text[], $3::text[]) AS a (platform, track_id)";
 
 /// 一串 CTE,最后的 `heard` 是 `asked` 里每首歌算喜爱度要的四列:听了多久、时长、
 /// 离现在几天、这一串切掉几首。要求 `$1` 是账号、前面已有 `asked`。
@@ -105,36 +112,45 @@ impl Listens {
                 ),
         )
     }
+
+    /// 距上次听进去(没切掉,见 [`score::listen_value`])几天。
+    fn heard_days(&self) -> Option<f64> {
+        self.listened
+            .iter()
+            .zip(&self.lengths)
+            .zip(&self.ages)
+            .filter(|((listened, length), _)| {
+                score::listen_value(**listened, **length)
+                    .is_some_and(|value| value >= 0.0)
+            })
+            .map(|(_, age)| *age)
+            .min_by(f64::total_cmp)
+    }
 }
 
 /// 听不到这么久就切走,算一次跳过(#157 的口径,毫秒)。全仓只此一处;
 /// `test/feedback-e2e.sh skip` 按同一个数断言。
 pub const SKIP_WITHIN_MS: i64 = 30_000;
 
-/// 给这批曲目填上这个账号的聚合。两条查询,与歌单多长无关。
+/// 给这批曲目填上这个账号的聚合。两条查询,与歌单多长无关。交回各首此刻的洗牌权重,
+/// 次序与 `tracks` 对应。
 ///
 /// 覆盖原有的 `facets`:它只从这里来,别处给的都是默认值。
 pub async fn fill(
     conn: &mut PgConnection,
     account_id: i64,
     tracks: &mut [TrackDto],
-) -> Result<(), AppError> {
+) -> Result<Vec<f64>, AppError> {
     if tracks.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
-    let (platforms, ids): (Vec<&str>, Vec<&str>) = tracks
-        .iter()
-        .map(|track| {
-            (track.platform.as_str(), track.id.as_str())
-        })
-        .unzip();
+    let asked: Vec<TrackRef> =
+        tracks.iter().map(TrackRef::of).collect();
+    let (platforms, ids) = TrackRef::columns(&asked);
 
     let heard = heard_ctes();
     let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "WITH asked AS (
-             SELECT DISTINCT platform, track_id
-             FROM unnest($2::text[], $3::text[]) AS a (platform, track_id)
-         ),
+        "WITH asked AS ({ASKED_LIST}),
          plays AS (
              SELECT pe.platform, pe.track_id,
                     count(*) AS plays,
@@ -187,30 +203,72 @@ pub async fn fill(
     let no_source =
         prefetch::no_source_of(conn, account_id).await?;
 
-    let found: HashMap<(String, String), TrackFacetsDto> =
+    let found: HashMap<TrackRef, (TrackFacetsDto, f64)> =
         rows.into_iter()
             .map(|row| {
-                (
-                    (
-                        row.platform.clone(),
-                        row.track_id.clone(),
-                    ),
-                    row.into_facets(),
-                )
+                let key = TrackRef {
+                    platform: row.platform.clone(),
+                    track_id: row.track_id.clone(),
+                };
+                let heard = row.listens.heard_days();
+                let facets = row.into_facets();
+                let weight =
+                    shuffle::weight(facets.score, heard);
+                (key, (facets, weight))
             })
             .collect();
-    for track in tracks {
-        track.facets = found
-            .get(&(
-                track.platform.clone(),
-                track.id.clone(),
-            ))
+    let mut weights = Vec::with_capacity(tracks.len());
+    for (track, key) in tracks.iter_mut().zip(&asked) {
+        // `asked` 里每首都有一行,查不到的分支走不到
+        let (facets, weight) = found
+            .get(key)
             .cloned()
-            .unwrap_or_default();
-        track.facets.no_source =
-            no_source.contains(&TrackRef::of(track));
+            .unwrap_or_else(|| (Default::default(), 1.0));
+        track.facets = facets;
+        track.facets.no_source = no_source.contains(key);
+        weights.push(weight);
     }
-    Ok(())
+    Ok(weights)
+}
+
+/// 这批曲目此刻的洗牌权重,次序与 `tracks` 对应,重复的各给各的。一条查询。
+pub async fn weights(
+    conn: &mut PgConnection,
+    account_id: i64,
+    tracks: &[TrackRef],
+) -> Result<Vec<f64>, AppError> {
+    if tracks.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (platforms, ids) = TrackRef::columns(tracks);
+    let rows: Vec<Scored> = sqlx::query_as(
+        sqlx::AssertSqlSafe(scored_sql(ASKED_LIST)),
+    )
+    .bind(account_id)
+    .bind(platforms)
+    .bind(ids)
+    .fetch_all(conn)
+    .await?;
+    let found: HashMap<TrackRef, f64> = rows
+        .into_iter()
+        .map(|row| {
+            let weight = shuffle::weight(
+                row.listens.score(row.verdict),
+                row.listens.heard_days(),
+            );
+            let key = TrackRef {
+                platform: row.platform,
+                track_id: row.track_id,
+            };
+            (key, weight)
+        })
+        .collect();
+    Ok(tracks
+        .iter()
+        .map(|track| {
+            found.get(track).copied().unwrap_or(1.0)
+        })
+        .collect())
 }
 
 /// 这个账号喜爱度最高的至多 `limit` 首,高的在前;只要喜爱度为正的。电台补歌拿它们
@@ -361,3 +419,6 @@ fn lyric_kind(stored: &str) -> Option<LyricKindDto> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests;

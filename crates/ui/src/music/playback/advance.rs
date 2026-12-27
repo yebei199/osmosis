@@ -20,6 +20,20 @@ pub(in crate::music) fn take_prefetched<T>(
     (id == wanted).then_some(ready)
 }
 
+/// 备好的那一份已经不是接下来要放的 `next`,就丢掉;是的话原样留着。
+pub(in crate::music) fn drop_stale<T>(
+    slot: &RefCell<Option<(String, T)>>,
+    next: Option<&str>,
+) {
+    let mut slot = slot.borrow_mut();
+    if slot
+        .as_ref()
+        .is_some_and(|(id, _)| Some(id.as_str()) != next)
+    {
+        *slot = None;
+    }
+}
+
 /// 接下来要放的那一首,预取备的就是它。
 ///
 /// 独奏是本机队列的下一首。组里出声时是全局状态预告的那一首(`next`,#154):本机队列
@@ -91,6 +105,7 @@ pub(in crate::music) fn advance(
 ) {
     // 规则可能是这批歌装进队列之后才建的,前进这一刻再认一次(#161)。
     // 暂无音源的红心走同一条路跳过
+    let round = deck.queue.borrow().round();
     let has_next = deck
         .queue
         .borrow_mut()
@@ -99,6 +114,7 @@ pub(in crate::music) fn advance(
         })
         .is_some();
     after_advance(ui, deck, has_next);
+    ask_on_new_round(ui, deck, round);
 }
 
 /// 播完一首的自动推进:与手动只差队列入口 —— 单曲循环时留在本曲重放。
@@ -109,6 +125,7 @@ pub(in crate::music) fn advance_auto(
     deck: &Deck,
 ) {
     let heard = crate::music::heard::skipper(deck);
+    let round = deck.queue.borrow().round();
     let has_next = deck
         .queue
         .borrow_mut()
@@ -117,6 +134,19 @@ pub(in crate::music) fn advance_auto(
         })
         .is_some();
     after_advance(ui, deck, has_next);
+    ask_on_new_round(ui, deck, round);
+}
+
+/// 列表循环回卷开了新一轮:那一轮刚照等概率洗过,去问次序。
+#[cfg(not(target_arch = "wasm32"))]
+fn ask_on_new_round(
+    ui: &MainWindow,
+    deck: &Deck,
+    round: u64,
+) {
+    if deck.queue.borrow().round() != round {
+        crate::music::shuffle::ask(ui, deck);
+    }
 }
 
 /// 推进之后的收尾:有歌就放,没有就停。

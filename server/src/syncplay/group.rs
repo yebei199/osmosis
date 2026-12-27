@@ -30,7 +30,7 @@ use crate::store::queue::{self, Entry, EntryInput};
 use crate::store::{blocks, facets, liked};
 use crate::syncplay::clock;
 use crate::syncplay::signaling::{AccountId, SharedRoster};
-use timeline::{Group, Playlist, Refusal};
+use timeline::{Group, Playlist, PlaylistEntry, Refusal};
 
 /// 组队列归这台「设备」。组里的点歌都发到它名下那一个队列的新版本上,与各台设备自己
 /// 独奏时的队列分开 —— 否则某台退出组后独奏发布的新版本,会把组还在放的那一版挤掉。
@@ -440,7 +440,10 @@ pub async fn device_left(
         return Ok(());
     }
     let at = wall_now_us();
-    let list = playlist(&entries);
+    // 兜底推进可能开新一轮,要跳过与权重
+    let list =
+        skipping_playlist(&mut tx, account, &entries)
+            .await?;
     let before = started(&group, &entries);
     let rolled = group.roll(&list, at);
     let paused = {
@@ -572,11 +575,10 @@ pub async fn pause_stranded_one(
         current_entries(&mut tx, account, &mut group)
             .await?;
     let before = started(&group, &entries);
-    if !group.pause_if_silent(
-        &playlist(&entries),
-        |_| false,
-        at,
-    ) {
+    let list =
+        skipping_playlist(&mut tx, account, &entries)
+            .await?;
+    if !group.pause_if_silent(&list, |_| false, at) {
         tx.commit().await?;
         return Ok(false);
     }
@@ -966,24 +968,9 @@ fn started(
     })
 }
 
-fn playlist(entries: &[Entry]) -> Playlist {
-    Playlist {
-        entries: entries
-            .iter()
-            .map(|entry| {
-                (
-                    entry.entry_id,
-                    entry.duration_ms.max(0) as u64 * 1_000,
-                    false,
-                )
-            })
-            .collect(),
-    }
-}
-
 /// 组接下来该放哪一条要跳过账号屏蔽的(#167)与暂无音源的红心(用户 2026-12-27):
 /// 屏蔽按 [`crate::store::blocks::hits`] 同一套口径,标签与音源走与列表出口
-/// ([`crate::store::facets::fill`])同一份聚合。
+/// ([`crate::store::facets::fill`])同一份聚合。洗牌权重也出自那一次。
 async fn skipping_playlist(
     conn: &mut PgConnection,
     account: AccountId,
@@ -993,20 +980,21 @@ async fn skipping_playlist(
     let liked = liked::members(conn, account).await?;
     let mut tracks: Vec<TrackDto> =
         entries.iter().map(track_of).collect();
-    facets::fill(conn, account, &mut tracks).await?;
+    let weights =
+        facets::fill(conn, account, &mut tracks).await?;
     Ok(Playlist {
         entries: entries
             .iter()
             .zip(&tracks)
-            .map(|(entry, track)| {
-                (
-                    entry.entry_id,
-                    entry.duration_ms.max(0) as u64 * 1_000,
-                    track.facets.no_source
-                        || blocks::hits(
-                            &rules, &liked, track,
-                        ),
-                )
+            .zip(weights)
+            .map(|((entry, track), weight)| PlaylistEntry {
+                id: entry.entry_id,
+                duration_us: entry.duration_ms.max(0)
+                    as u64
+                    * 1_000,
+                skipped: track.facets.no_source
+                    || blocks::hits(&rules, &liked, track),
+                weight,
             })
             .collect(),
     })

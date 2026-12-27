@@ -5,6 +5,9 @@
 //! 再来一轮;列表循环在队尾回卷(随机开着就重洗一轮),单曲循环只管
 //! 播完时的自动推进,手动「下一首」照样前进。
 //!
+//! 这里洗的是等概率;偏向喜欢的次序由服务端排,经 [`Queue::unplayed`] 问、
+//! [`Queue::arrange`] 收(`docs/adr/0051`)。
+//!
 //! 洗牌的随机种子由调用方传入:本 crate 要能编到 wasm 且保持确定性可测,
 //! 不引 `rand` —— `ui` 那侧用 `RandomState` 造种子,一行的事。
 
@@ -23,6 +26,14 @@ pub enum LoopMode {
     All,
     /// 单曲循环:只管自动推进,手动「下一首」照样前进。
     One,
+}
+
+/// 还没放的那一段,与取它那一刻的洗牌号:问服务端要次序时记下,答回来时原样交回。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unplayed {
+    deal: u64,
+    /// 这一段的曲目下标(指向 [`Queue::tracks`]),按此刻的播放次序。
+    pub indices: Vec<usize>,
 }
 
 /// 当前播放队列。
@@ -58,6 +69,8 @@ pub struct Queue {
     /// 换过几次批。只增不减,看的人拿它判断「还是不是那一批」,不必把整批
     /// 比一遍(队列页每秒一趟,#137 ⑥)。
     batch: u64,
+    /// 洗牌号:播放次序被整个重排一次就加一。对不上说明问出去的那一段已经过时。
+    deal: u64,
 }
 
 impl Queue {
@@ -82,6 +95,7 @@ impl Queue {
             loop_mode: LoopMode::Off,
             round: 0,
             batch: 0,
+            deal: 0,
         }
     }
 
@@ -96,9 +110,11 @@ impl Queue {
         let shuffled = self.shuffled;
         let loop_mode = self.loop_mode;
         let batch = self.batch + 1;
+        let deal = self.deal + 1;
         *self = Self::new(tracks, start);
         self.loop_mode = loop_mode;
         self.batch = batch;
+        self.deal = deal;
         if shuffled {
             // 从头洗整批:点中的那首在前,批里排在它前面的也还没放过。
             self.order.swap(0, self.cursor);
@@ -172,6 +188,7 @@ impl Queue {
             .filter_map(|i| indices[*i])
             .collect();
         self.tracks = kept;
+        self.deal += 1;
         true
     }
 
@@ -261,6 +278,7 @@ impl Queue {
         let origin = (!self.exhausted
             && self.current().is_some())
         .then(|| self.index());
+        let round = self.round;
         let mut step = first;
         let mut found = false;
         for _ in 0..=self.tracks.len() {
@@ -272,6 +290,13 @@ impl Queue {
                 break;
             }
             step = Self::step_next;
+        }
+        if found
+            && self.shuffled
+            && self.round != round
+            && let Some(last) = origin
+        {
+            self.lead_with_another(last, seed, &skip);
         }
         if let Some(index) = origin
             && (!found || index != self.index())
@@ -296,13 +321,41 @@ impl Queue {
         if !self.shuffled {
             return;
         }
+        self.deal += 1;
         self.order = (0..self.tracks.len()).collect();
         let mut state = seed;
-        for i in (1..self.order.len()).rev() {
-            let j =
-                (splitmix(&mut state) as usize) % (i + 1);
-            self.order.swap(i, j);
+        scramble(&mut self.order, &mut state);
+    }
+
+    /// 新一轮落在刚放完的那首上时,与后面一首放得出来的别的歌对调;没有就照放。
+    /// 要在跳过屏蔽之后判:落到哪一首由跳过的结果定。
+    fn lead_with_another(
+        &mut self,
+        last: usize,
+        seed: u64,
+        skip: &impl Fn(&TrackDto) -> bool,
+    ) {
+        let last = &self.tracks[last];
+        let repeats =
+            |track: &TrackDto| same_song(track, last);
+        if !self.current().is_some_and(repeats) {
+            return;
         }
+        let others: Vec<usize> = (self.cursor + 1
+            ..self.order.len())
+            .filter(|slot| {
+                let track = &self.tracks[self.order[*slot]];
+                !skip(track) && !repeats(track)
+            })
+            .collect();
+        if others.is_empty() {
+            return;
+        }
+        // 种子取反:别和重洗用同一串数
+        let mut state = !seed;
+        let pick = others[(splitmix(&mut state) as usize)
+            % others.len()];
+        self.order.swap(self.cursor, pick);
     }
 
     /// 循环模式。真相住在这儿,界面与系统媒体控件都只是投影。
@@ -397,30 +450,81 @@ impl Queue {
         // 先立标志再看洗不洗得动:一首歌的批洗起来是空操作,而"用户开着随机"
         // 是另一回事。报成关的,界面上的开关会自己弹回去。
         self.shuffled = true;
+        self.deal += 1;
         if self.order.len() < 2 {
             return;
         }
-        let unplayed = &mut self.order[self.cursor + 1..];
-
-        // Fisher-Yates + splitmix64。手写而不引 `rand`:本 crate 要编到 wasm,
-        // 而这里要的只是"一个由 seed 完全决定的排列",两个函数就够。
         let mut state = seed;
-        for i in (1..unplayed.len()).rev() {
-            let j =
-                (splitmix(&mut state) as usize) % (i + 1);
-            unplayed.swap(i, j);
-        }
+        scramble(
+            &mut self.order[self.cursor + 1..],
+            &mut state,
+        );
     }
 
     /// 关随机:回到批的原始顺序,从当前曲目所在处继续。
     pub fn unshuffle(&mut self) {
         self.shuffled = false;
+        self.deal += 1;
         let Some(&current) = self.order.get(self.cursor)
         else {
             return;
         };
         self.order = (0..self.tracks.len()).collect();
         self.cursor = current;
+    }
+
+    /// 还没放的那一段(当前这首之后),问服务端要次序用。
+    pub fn unplayed(&self) -> Unplayed {
+        Unplayed {
+            deal: self.deal,
+            indices: self
+                .order
+                .get(self.cursor + 1..)
+                .unwrap_or_default()
+                .to_vec(),
+        }
+    }
+
+    /// 收下服务端排好的次序,`answer` 是 `asked.indices` 下标的一个排列。问出去之后
+    /// 重排过、或 `answer` 不是排列,就不动、返回 `false`。
+    ///
+    /// 问的这段时间里队列可能走过、跳过:只重排此刻还在当前这首之后、又问过的那些
+    /// 位置,已经放过的不拉回来;没问过的(电台续上的、回退让出来的)留在原位。
+    pub fn arrange(
+        &mut self,
+        asked: &Unplayed,
+        answer: &[u32],
+    ) -> bool {
+        if asked.deal != self.deal {
+            return false;
+        }
+        let Some(picked) =
+            permutation_of(answer, asked.indices.len())
+        else {
+            return false;
+        };
+        let len = self.tracks.len();
+        let from = (self.cursor + 1).min(self.order.len());
+        let ahead = &mut self.order[from..];
+        let mut still = vec![false; len];
+        for &index in ahead.iter() {
+            still[index] = true;
+        }
+        let sorted: Vec<usize> = picked
+            .into_iter()
+            .map(|at| asked.indices[at])
+            .filter(|&index| still[index])
+            .collect();
+        let mut wanted = vec![false; len];
+        for &index in &sorted {
+            wanted[index] = true;
+        }
+        let slots =
+            ahead.iter_mut().filter(|slot| wanted[**slot]);
+        for (slot, index) in slots.zip(sorted) {
+            *slot = index;
+        }
+        true
     }
 
     /// 随机开着没有。界面上那个开关与系统媒体控件上的都读它。
@@ -460,16 +564,7 @@ impl Queue {
         order: Vec<usize>,
         shuffled: bool,
     ) -> bool {
-        let mut seen = vec![false; self.tracks.len()];
-        let permutation = order.len() == seen.len()
-            && order.iter().all(|&index| {
-                index < seen.len()
-                    && !std::mem::replace(
-                        &mut seen[index],
-                        true,
-                    )
-            });
-        if !permutation {
+        if !is_permutation(&order, self.tracks.len()) {
             return false;
         }
         let current = self.order.get(self.cursor).copied();
@@ -482,6 +577,7 @@ impl Queue {
             })
             .unwrap_or(0);
         self.shuffled = shuffled;
+        self.deal += 1;
         true
     }
 
@@ -503,10 +599,10 @@ impl Queue {
     ) -> usize {
         let before = self.tracks.len();
         for track in tracks {
-            let known = self.tracks.iter().any(|held| {
-                held.platform == track.platform
-                    && held.id == track.id
-            });
+            let known = self
+                .tracks
+                .iter()
+                .any(|held| same_song(held, &track));
             if !known {
                 self.order.push(self.tracks.len());
                 self.tracks.push(track);
@@ -523,6 +619,43 @@ impl Queue {
     /// 列表循环回卷过几次。见 [`Self::round`] 的说明。
     pub const fn round(&self) -> u64 {
         self.round
+    }
+}
+
+/// 同一首歌:按平台与 id 认。
+fn same_song(a: &TrackDto, b: &TrackDto) -> bool {
+    a.platform == b.platform && a.id == b.id
+}
+
+/// `order` 是不是 `0..len` 的一个排列。
+fn is_permutation(order: &[usize], len: usize) -> bool {
+    let mut seen = vec![false; len];
+    order.len() == len
+        && order.iter().all(|&index| {
+            index < len
+                && !std::mem::replace(
+                    &mut seen[index],
+                    true,
+                )
+        })
+}
+
+/// 把服务端给的次序读成 `0..len` 的排列;不是排列(老服务端、坏数据)就是 `None`。
+pub fn permutation_of(
+    answer: &[u32],
+    len: usize,
+) -> Option<Vec<usize>> {
+    let order: Vec<usize> =
+        answer.iter().map(|&at| at as usize).collect();
+    is_permutation(&order, len).then_some(order)
+}
+
+/// Fisher-Yates + splitmix64。手写而不引 `rand`:本 crate 要编到 wasm,
+/// 而这里要的只是"一个由 seed 完全决定的排列",两个函数就够。
+fn scramble(slots: &mut [usize], state: &mut u64) {
+    for i in (1..slots.len()).rev() {
+        let j = (splitmix(state) as usize) % (i + 1);
+        slots.swap(i, j);
     }
 }
 

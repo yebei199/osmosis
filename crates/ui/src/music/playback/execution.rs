@@ -52,6 +52,8 @@ struct State {
     reported_order: Vec<i64>,
     /// 发起过几次本机队列发布。与补同步那只钟一样不随 `detach` 清零。
     publishes: u64,
+    /// 有一次发布还没有结果:`entry_ids` 说的仍是上一版。
+    publishing: bool,
     /// 本进程报过几条执行报告,与 [`epoch`] 一起组成报告的顺序键。不随 `detach` 清零。
     state_seq: u64,
 }
@@ -83,6 +85,7 @@ impl Execution {
         state.applied_revision = Some(revision);
         state.desired_revision = Some(revision);
         state.entry_ids = entry_ids;
+        state.publishing = false;
     }
 
     /// 这一批是本机自己攒的,还没同步到服务端去。
@@ -120,6 +123,12 @@ impl Execution {
         let mut state = self.inner.borrow_mut();
         state.last_sync_try_ms = now_ms;
         state.publishes += 1;
+        state.publishing = true;
+    }
+
+    /// 本机队列的发布是不是还在路上。[`Self::adopt`] 与 [`Self::detach`] 收掉它。
+    pub(in crate::music) fn publishing(&self) -> bool {
+        self.inner.borrow().publishing
     }
 
     /// 发起过几次本机队列发布。

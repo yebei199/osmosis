@@ -22,7 +22,9 @@ pub use global::{Effective, GlobalGroup, Sound, Standing};
 pub use health::{Health, HealthState, refresh};
 pub use lyric::{current_line, shown_lyric};
 pub use playback::{Playback, PlaybackState, play};
-pub use queue::{LoopMode, Queue};
+pub use queue::{
+    LoopMode, Queue, Unplayed, permutation_of,
+};
 
 /// 从 `contract` 透传,免得 UI 层为了一个 DTO 再声明一次依赖。
 pub use contract::{

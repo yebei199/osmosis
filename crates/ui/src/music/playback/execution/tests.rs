@@ -107,3 +107,20 @@ fn a_synced_queue_is_never_due_for_resync() {
 
     assert!(!execution.due_for_resync(1_000_000));
 }
+
+/// 发布在路上时条目号说的还是上一版;有了结果(成或败)就收掉。
+#[test]
+fn a_publish_is_in_flight_until_it_settles() {
+    let execution = Execution::default();
+    execution.adopt(1, 1, vec![10]);
+    assert!(!execution.publishing());
+
+    execution.note_publish(1);
+    assert!(execution.publishing());
+    execution.adopt(1, 2, vec![11]);
+    assert!(!execution.publishing());
+
+    execution.note_publish(2);
+    execution.detach();
+    assert!(!execution.publishing());
+}

@@ -132,7 +132,7 @@ fn queue_up(deck: &Deck, ids: &[&str]) {
 }
 
 /// 把控制条、输出设备那一排、队列页接到窗口上。
-fn wire(ui: &MainWindow, deck: &Deck) {
+pub(super) fn wire(ui: &MainWindow, deck: &Deck) {
     wire_transport(ui, deck);
     bind_outputs(ui, deck);
     queuepage::bind(ui, deck);
@@ -1149,7 +1149,7 @@ fn another_pick_in_the_group_stops_the_radio() {
 }
 
 /// 组里开着电台、摆着 `source` 这个视图:电台那一版是第 3 版,正放到它的最后一首。
-fn group_radio_at_its_end(
+pub(super) fn group_radio_at_its_end(
     ui: &MainWindow,
     deck: &Deck,
     source: ViewSource,
@@ -1183,23 +1183,6 @@ fn a_pick_on_the_radio_list_in_the_group_keeps_the_radio() {
         super::super::radio::due(&deck, 0),
         "电台区点的那一版仍是电台的"
     );
-}
-
-/// 遥控端在电台区点歌(#186):点进组队列的那些记作交给过播放,
-/// 续歌从共享歌单挑歌时不会把它们再续一遍。
-#[test]
-fn a_pick_on_the_radio_list_in_the_group_hands_its_tracks()
-{
-    let (ui, deck) = deck_window();
-    wire(&ui, &deck);
-    group_radio_at_its_end(&ui, &deck, ViewSource::Radio);
-    let picked = batch_of(&deck, &["c", "d"]);
-
-    let then = super::super::radio::follow(&deck, &picked);
-    then(Ok(Some((7, 4))));
-
-    let handed = super::super::radio::handed(&deck);
-    assert!(handed.contains("c") && handed.contains("d"));
 }
 
 /// 组里在电台以外点歌:换出来的那一版不归电台,电台停续。

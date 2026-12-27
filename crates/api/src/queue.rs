@@ -7,7 +7,7 @@ use contract::{
     CreateQueueDto, PublishQueueDto, QueueEntryDto,
     QueueHeadDto, QueuePageDto, QueueRefDto,
     QueueReportAckDto, QueueReportDto, SetQueueIntentDto,
-    TrackDto,
+    ShuffledDto, TrackDto, TrackIdsDto,
 };
 
 use crate::url::{
@@ -15,7 +15,20 @@ use crate::url::{
     queue_page_url, queue_report_url, queue_revisions_url,
     queues_url,
 };
-use crate::{ApiError, platform};
+use crate::{ApiError, base_url, platform};
+
+/// `POST /shuffle` —— `track_ids` 的播放次序(`docs/adr/0051`),给的是请求里的下标。
+pub async fn shuffled(
+    track_ids: Vec<String>,
+) -> Result<Vec<u32>, ApiError> {
+    let dealt: ShuffledDto = platform::send_json(
+        reqwest::Method::POST,
+        format!("{}/shuffle", base_url()),
+        Some(TrackIdsDto { track_ids }),
+    )
+    .await?;
+    Ok(dealt.order)
+}
 
 /// `POST /queues` —— 把用户点下那一刻看到的有序条目冻结成第一版。
 pub async fn create_queue(

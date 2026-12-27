@@ -22,15 +22,7 @@ pub async fn add(
     account_id: i64,
     tracks: &[TrackRef],
 ) -> Result<(), AppError> {
-    let (platforms, ids): (Vec<&str>, Vec<&str>) = tracks
-        .iter()
-        .map(|track| {
-            (
-                track.platform.as_str(),
-                track.track_id.as_str(),
-            )
-        })
-        .unzip();
+    let (platforms, ids) = TrackRef::columns(tracks);
 
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO daily_picks (account_id, platform, track_id, day)

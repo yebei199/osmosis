@@ -58,7 +58,11 @@ fn a_deduplicated_pick_on_the_radio_list_still_takes_the_filter()
         .invoke_toggle_chip(chip_index(&ui, "夜 1"));
 
     let batch = deck.queue.borrow().batch();
-    radio::adopt(&deck, batch);
+    radio::adopt(
+        &deck,
+        batch,
+        deck.views.current_source().as_ref(),
+    );
 
     assert_eq!(
         radio::taste(&deck),
@@ -241,4 +245,30 @@ fn opening_radio_with_nothing_playing_starts_fm() {
         ui.global::<Player>().get_tracks_loading(),
         "什么都没放:开私人 FM,取一批"
     );
+}
+
+/// 遥控端在电台区点歌(#186):点进组队列的那些记作交给过播放,
+/// 续歌从共享歌单挑歌时不会把它们再续一遍。
+#[test]
+fn a_pick_on_the_radio_list_in_the_group_hands_its_tracks()
+{
+    let (ui, deck) = deck_window();
+    super::group::wire(&ui, &deck);
+    super::group::group_radio_at_its_end(
+        &ui,
+        &deck,
+        ViewSource::Radio,
+    );
+    let picked =
+        super::dispatch::batch_of(&deck, &["c", "d"]);
+
+    let then = radio::follow(
+        &deck,
+        &picked,
+        deck.views.current_source().as_ref(),
+    );
+    then(Ok(Some((7, 4))));
+
+    let handed = radio::handed(&deck);
+    assert!(handed.contains("c") && handed.contains("d"));
 }

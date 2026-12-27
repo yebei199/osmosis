@@ -15,5 +15,6 @@ pub mod hex;
 pub mod objects;
 pub mod quality;
 pub mod score;
+pub mod shuffle;
 pub mod store;
 pub mod syncplay;

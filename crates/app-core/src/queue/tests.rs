@@ -2,6 +2,8 @@ use similar_asserts::assert_eq;
 
 use super::*;
 
+mod deal;
+
 mod loop_mode;
 
 mod shuffle;

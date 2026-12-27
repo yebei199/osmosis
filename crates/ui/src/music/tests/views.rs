@@ -218,6 +218,7 @@ fn loading_a_batch_into_the_queue_leaves_the_browse_list_alone()
         &deck,
         vec![track_with_id("q1"), track_with_id("q2")],
         0,
+        None,
     );
 
     assert_eq!(

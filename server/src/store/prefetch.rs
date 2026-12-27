@@ -78,15 +78,7 @@ pub async fn enqueue(
     tracks: &[TrackRef],
     quality: &str,
 ) -> Result<u64, AppError> {
-    let (platforms, ids): (Vec<&str>, Vec<&str>) = tracks
-        .iter()
-        .map(|track| {
-            (
-                track.platform.as_str(),
-                track.track_id.as_str(),
-            )
-        })
-        .unzip();
+    let (platforms, ids) = TrackRef::columns(tracks);
 
     Ok(sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO prefetch_jobs (platform, track_id, account_id)

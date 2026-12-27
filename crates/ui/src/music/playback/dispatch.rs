@@ -28,6 +28,12 @@ pub(in crate::music) enum Intent {
     Play {
         tracks: Vec<TrackDto>,
         index: usize,
+        /// 随机播放键已经问到的整批次序(`tracks` 的下标,`index` 打头):本机照它排,
+        /// 不再问。组里用不上。
+        order: Option<Vec<usize>>,
+        /// 按下那一刻在哪个视图里。每日推荐与电台要认得出自己的批,而真正起播时
+        /// 用户可能已经翻到别的页去了。
+        from: Option<ViewSource>,
     },
     /// ⏯ 这一下。
     TogglePlay,
@@ -61,6 +67,10 @@ pub(in crate::music) enum Dispatched {
 /// 退组没成时的提示。横幅上那颗「退出」键还在,手动退一次就回到本机。
 const DEAD_GROUP_NOTICE: &str =
     "组里没有在线的出声设备,点横幅上的「退出」回到本机";
+
+/// 点的正是在放(或在加载)的那首,挡下的理由。
+pub(in crate::music) const REDUNDANT_TAP: &str =
+    "这一下是多余的";
 
 /// 本机执行的一条命令。
 #[derive(Debug, Clone, PartialEq)]
@@ -184,9 +194,17 @@ fn to_group(
 ) -> Dispatched {
     let now = deck.group.now();
     let op = match intent {
-        Intent::Play { tracks, index } => {
-            let then =
-                crate::music::radio::follow(deck, &tracks);
+        Intent::Play {
+            tracks,
+            index,
+            from,
+            ..
+        } => {
+            let then = crate::music::radio::follow(
+                deck,
+                &tracks,
+                from.as_ref(),
+            );
             deck.group.play_then(ui, tracks, index, then);
             return Dispatched::GroupSubmitted;
         }
@@ -259,7 +277,12 @@ fn to_local(
     intent: Intent,
 ) -> Dispatched {
     match intent {
-        Intent::Play { tracks, index } => {
+        Intent::Play {
+            tracks,
+            index,
+            order,
+            from,
+        } => {
             // 连点去重读的是**本机**的 playback,所以只在本机分支上问。
             let tapped =
                 tracks.get(index).map(|track| &track.id);
@@ -274,9 +297,7 @@ fn to_local(
                 // 不挡的话,连点五下就是五条在途下载,每条回来都往播放器里
                 // 塞一次源,声音从头响五遍;已经在响的那首则会被停掉、从头
                 // 再加载一遍,还顺带多发布一次队列(#125)。
-                return Dispatched::Blocked(
-                    "这一下是多余的",
-                );
+                return Dispatched::Blocked(REDUNDANT_TAP);
             }
             // 先起播,再异步把这一批发布到服务端(`docs/adr/0031` 八):
             // 「所有播放都持久化」是目标,不是放歌的前置门槛 —— 服务端
@@ -287,10 +308,14 @@ fn to_local(
                 deck.execution.identity().0.is_some()
                     && *deck.queue.borrow().tracks()
                         == tracks;
-            play_batch(ui, deck, tracks.clone(), index);
-            if deck.views.current_source()
-                == Some(ViewSource::Daily)
-            {
+            play_batch(
+                ui,
+                deck,
+                tracks.clone(),
+                index,
+                order,
+            );
+            if from == Some(ViewSource::Daily) {
                 deck.heard.mark_daily(
                     deck.queue.borrow().batch(),
                 );
@@ -518,6 +543,10 @@ pub(in crate::music) fn checkpoint(
 ) {
     // 听了多久先报:这一批还没同步上去、检查点存不了时也照样记
     let play = report_listened_so_far(deck);
+    // 发布还在路上:条目号是上一版的,对不上手上这一批。发布回来会补一次检查点
+    if deck.execution.publishing() {
+        return;
+    }
     let (Some(queue_id), _, Some(applied_revision)) =
         deck.execution.identity()
     else {
@@ -577,13 +606,15 @@ pub(in crate::music) fn checkpoint(
 
 /// 把一整批曲目装进队列并起播。
 ///
-/// 独奏时本机点播落到这里;自动续播仍在这一端发生。
+/// 独奏时本机点播落到这里;自动续播仍在这一端发生。`order` 是已经问到的整批次序
+/// (`index` 打头),没有就照等概率先放、再去问。
 #[cfg(not(target_arch = "wasm32"))]
 pub(in crate::music) fn play_batch(
     ui: &MainWindow,
     deck: &Deck,
     tracks: Vec<TrackDto>,
     index: usize,
+    order: Option<Vec<usize>>,
 ) {
     // 只动队列,不动浏览视图:眼前那页列表是用户在看的来源,不是队列的镜子
     // (#137 ④)。
@@ -592,8 +623,14 @@ pub(in crate::music) fn play_batch(
         index,
         shuffle_seed(),
     );
+    let dealt = order.is_some_and(|order| {
+        deck.queue.borrow_mut().restore_order(order, true)
+    });
     play_current(ui, deck);
     push_media(ui, deck);
+    if !dealt {
+        crate::music::shuffle::ask(ui, deck);
+    }
 }
 
 /// 音量停手多久之后才写盘(#137 ⑥)。
