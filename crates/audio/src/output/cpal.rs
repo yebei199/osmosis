@@ -16,7 +16,7 @@ use super::{
     wait_for_tid, watch,
 };
 use crate::AudioError;
-use crate::clock::monotonic_ns;
+use crate::clock::{monotonic_ns, thread_cpu_ns};
 use crate::sync::{CallbackBlock, SyncShared};
 
 /// 开流后最多等这么久，等回调线程报上它的线程号。一块缓冲十几到几十毫秒，这是它的十几倍。
@@ -245,25 +245,6 @@ fn start(
         .map_err(|e| AudioError::Device(e.to_string()))?;
     promote(&tid);
     Ok(stream)
-}
-
-/// 本线程到此刻用掉的 CPU 时间(纳秒)。读不出来给 0。
-fn thread_cpu_ns() -> u64 {
-    let mut ts = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: 传进去的是栈上一个完整初始化的 timespec
-    let rc = unsafe {
-        libc::clock_gettime(
-            libc::CLOCK_THREAD_CPUTIME_ID,
-            &mut ts,
-        )
-    };
-    if rc != 0 {
-        return 0;
-    }
-    ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64
 }
 
 /// 等回调线程报上线程号，经 rtkit 把它升成实时，再查一次策略;哪一步不成就警告一行。

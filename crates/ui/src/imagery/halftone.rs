@@ -123,6 +123,7 @@ impl Halftone {
                     stamp(
                         pixels,
                         width,
+                        CELL,
                         (column * CELL, row * CELL),
                         radius * CELL as f32,
                     );
@@ -185,16 +186,17 @@ fn scattered(along: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// 在左上角为 `corner` 的那一格正中印一颗点,边缘一个像素内过渡。
-fn stamp(
+/// 在左上角为 `corner`、边长 `cell` 的那一格正中印一颗点,边缘一个像素内过渡。
+pub(super) fn stamp(
     pixels: &mut [Rgba8Pixel],
     width: usize,
+    cell: usize,
     corner: (usize, usize),
     radius: f32,
 ) {
-    let middle = CELL as f32 / 2.0;
-    for down in 0..CELL {
-        for across in 0..CELL {
+    let middle = cell as f32 / 2.0;
+    for down in 0..cell {
+        for across in 0..cell {
             let far = (across as f32 + 0.5 - middle)
                 .hypot(down as f32 + 0.5 - middle);
             let cover =

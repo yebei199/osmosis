@@ -36,6 +36,9 @@ android 走 AAudio、web 将来走 WebAudio)。与 `api`、`render3d` 平行,`ap
 - `src/spectrum.rs`:播放页可视化的数据源。接 `Tee` 支路收 PCM,折单声道进
   环形缓冲,rustfft 2048 点 FFT 加快起慢落包络,产出 Shadertoy 音频纹理布局
   (512 频谱 + 512 波形,u8 两行)的 `VizFrame`。只产数据,不碰 GPU。
+- `src/loudness.rs`:整首歌各处有多响,播放条上那排网点波形的数据(`docs/adr/0050`)。整首下完
+  (`StreamHealth::whole_file`)之后,另起一个最低优先级的线程从头解码一遍,边解边累计成 240 份,
+  不留 PCM。同一时刻只量一首,又来一首就放下手上的。
 - `src/stream_source.rs`:`ChannelSource` 与 `buffered`。前者把一条采样通道
   包装成 rodio 源,没数据时给静音而不是结束 —— 断流等于无声,不等于播完。
   后者把本机播放的解码挪到自己的线程上,

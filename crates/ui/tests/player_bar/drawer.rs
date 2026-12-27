@@ -162,19 +162,31 @@ fn check_drawer_grows_upward(ui: &MainWindow, page: &str) {
         .invoke_accessible_default_action();
 }
 
-/// 抽屉在播放页里与在别处一模一样:同样高、同样几行。
+/// 抽屉在播放页里与在别处一模一样:同样高、同样几行,条上也是同样几颗键。
+/// 播放页里的条比页面上的宽,摆几样却照页面那一列算,所以各种窗口宽度都要量。
 /// 一根条到处一样,展开出来的那一层自然也该到处一样 —— 此前播放页多一行
 /// 视觉预设,于是「展开」在两处不是一件事。
 #[test]
 fn the_drawer_is_identical_everywhere() {
     let ui = playing_app();
     ui.global::<Shell>().set_destination(0);
-    let outside = drawer_shape(&ui);
+    let keys = || {
+        ["上一首", "下一首", "喜欢", "随机播放", "循环: 关"]
+            .map(|label| key(&ui, label).is_some())
+    };
+    for width in [420.0, 610.0, 860.0, 1000.0, 1440.0] {
+        resize(&ui, width);
+        ui.global::<Shell>().set_play_page_open(false);
+        let outside = (keys(), drawer_shape(&ui));
 
-    ui.global::<Shell>().set_play_page_open(true);
-    let inside = drawer_shape(&ui);
+        ui.global::<Shell>().set_play_page_open(true);
+        let inside = (keys(), drawer_shape(&ui));
 
-    assert_eq!(inside, outside, "播放页的抽屉与别处不一致");
+        assert_eq!(
+            inside, outside,
+            "宽 {width}:播放页的条与别处不一致"
+        );
+    }
 }
 
 /// 抽屉里那几行要真的点得到。

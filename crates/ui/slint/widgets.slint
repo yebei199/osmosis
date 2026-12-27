@@ -113,6 +113,8 @@ export component IconButton inherits Rectangle {
     // 有「拨没拨」的状态(抽屉键开着没有)。
     in property <bool> checkable: false;
     in property <bool> checked: false;
+    // 拨上了垫一块底。另有记号说明开着的键不垫。
+    in property <bool> checked-plate: true;
     in property <bool> enabled: true;
     callback clicked;
 
@@ -121,7 +123,7 @@ export component IconButton inherits Rectangle {
     border-radius: Radius.pill;
     opacity: root.enabled ? 1.0 : 0.4;
     background: root.solid ? root.inks.accent
-        : root.checked ? root.inks.press
+        : root.checked && root.checked-plate ? root.inks.press
         : touch.has-hover ? root.inks.hover : transparent;
     drop-shadow-offset-y: root.solid ? 8px : 0px;
     drop-shadow-blur: root.solid ? 18px : 0px;

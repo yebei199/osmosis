@@ -10,6 +10,7 @@ use super::*;
 mod reconnect;
 mod stall;
 mod timing;
+mod whole_file;
 
 /// 解一段内存里的音频,**长度如实传下去**。
 ///
@@ -27,7 +28,7 @@ fn decode_cursor(
 ///
 /// 手搓而不是引 hound:44 字节的头就能让测试独立于任何编码库,
 /// 也让"截断"这种边界能被精确构造。
-fn wav(samples: u32) -> Vec<u8> {
+pub(crate) fn wav(samples: u32) -> Vec<u8> {
     const SAMPLE_RATE: u32 = 44_100;
     const CHANNELS: u16 = 1;
     const BITS: u16 = 16;

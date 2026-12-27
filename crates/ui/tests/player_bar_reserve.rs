@@ -1,5 +1,5 @@
-//! 守卫(#143):控制条悬在页面上面,内容从它底下滚过去,每一页都得**自己记得**在
-//! 内容最后留出 `BarMetrics.page-reserve`(条身 76 + 上下间隙各 20 = 116px)。
+//! 守卫(#143):播放条压在页面上面,内容从它底下滚过去,每一页都得**自己记得**在
+//! 内容最后留出 `BarMetrics.page-reserve`(条身 104 + 一口气 12 = 116px)。
 //! 整页滚动的三页量那一列长高了多少;音乐页的四种列表滚到底,量最后一行、真点一下。
 //!
 //! 这些测试本身**认不出**将来新加的目的地 —— 新页不在这份清单里,
@@ -17,8 +17,8 @@ use ui::MainWindow;
 use ui::Player;
 use ui::Shell;
 
-/// `BarMetrics.page-reserve`:条身 76 + 上下两段 20。
-const BAR_RESERVE: f32 = 76.0 + 20.0 * 2.0;
+/// `BarMetrics.page-reserve`:条身 104,再空 12。
+const BAR_RESERVE: f32 = 104.0 + 12.0;
 
 fn window(tab: i32) -> MainWindow {
     let ui = signed_in(false);

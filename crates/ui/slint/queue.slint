@@ -30,7 +30,7 @@ export component QueuePage inherits Rectangle {
     // (AGENTS.md「会咬人的事实」里 safe-area 那条)。
     in property <length> safe-bottom;
 
-    // 列表一直铺到屏幕底、从控制条的玻璃底下过去,最后一行之后留出条与手势条两段:
+    // 列表一直铺到屏幕底、从控制条底下过去,最后一行之后留出条与手势条两段:
     // 少一段,末尾几行就看得见、点不着。
     property <length> tail: BarMetrics.page-reserve + root.safe-bottom;
 

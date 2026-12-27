@@ -97,6 +97,20 @@ fn previous_track_is_reachable_from_every_page() {
     }
 }
 
+/// 手机的主条上没有上一首,它在抽屉里:真按一下就切。
+#[test]
+fn a_phone_reaches_the_previous_track_through_the_drawer() {
+    let ui = phone_with_drawer();
+    let (asked, count) = tally();
+    ui.global::<Player>().on_prev_track(count);
+
+    let previous =
+        key(&ui, "上一首").expect("抽屉里该有上一首");
+    click_at(&ui, &previous);
+
+    assert_eq!(asked.get(), 1);
+}
+
 /// 窄容器下条不溢出,让位的是曲名那一列而不是按键。
 /// 钉 #68 那次挤爆回归:一行塞不下时按钮会被推出屏外。
 #[test]
@@ -107,7 +121,7 @@ fn a_narrow_container_shrinks_the_title_not_the_keys() {
 
     let window_w = ui.window().size().width as f32
         / ui.window().scale_factor();
-    for label in ["上一首", "下一首", "更多"] {
+    for label in ["播放", "下一首", "更多"] {
         let k = key(&ui, label)
             .unwrap_or_else(|| panic!("找不到「{label}」"));
         let right =
@@ -142,6 +156,144 @@ fn a_narrow_bar_keeps_the_title_and_drops_the_clock() {
         !present(&ui, "PlayerBar::clock"),
         "窄到放不下时时间该整格收起,而不是留个被切断的读数"
     );
+}
+
+/// 条贴着窗口右边与底边,没有缝;封面从条的左上角起,上下顶满。
+#[test]
+fn the_bar_is_flush_with_the_window_and_its_cover() {
+    let ui = playing_app();
+    for width in [1440.0, 860.0, 420.0] {
+        resize(&ui, width);
+        let (x, y, w, h) = bar_box(&ui).expect("该有条");
+        assert!((x + w - width).abs() < 0.5, "{width}");
+        let floor = if width < 600.0 {
+            crate::element(&ui, "MainWindow::bottom-bar")
+                .absolute_position()
+                .y
+        } else {
+            900.0
+        };
+        assert!((y + h - floor).abs() < 0.5, "{width}");
+
+        let cover = crate::element(&ui, "PlayerBar::cover");
+        let at = cover.absolute_position();
+        assert_eq!((at.x, at.y), (x, y), "{width}");
+        assert_eq!(cover.size().height, h, "{width}");
+        assert_eq!(cover.size().width, h, "{width}");
+    }
+}
+
+/// 歌名再长也不压到按键,按键之间、按键与窗口边也不相压;宽窄各种版式都量一遍。
+/// 播放页里的条比页面上的宽,也一样。
+#[test]
+fn a_long_title_never_reaches_the_keys() {
+    let ui = playing_app();
+    let long =
+        "とても長い曲名 A Very Long Title ".repeat(12);
+    ui.global::<ui::Viz>()
+        .set_now_title(long.as_str().into());
+    ui.global::<ui::Viz>()
+        .set_now_artists(long.as_str().into());
+    for open in [false, true] {
+        ui.global::<Shell>().set_play_page_open(open);
+        for width in [
+            360.0, 420.0, 610.0, 760.0, 830.0, 1000.0,
+            1280.0, 1440.0, 2200.0,
+        ] {
+            resize(&ui, width);
+            assert_row_is_clear(
+                &ui,
+                &format!("宽 {width} 播放页={open}"),
+            );
+        }
+    }
+}
+
+/// 从歌名起,上排的东西一个挨一个往右排,都在窗口里,都在波形上面。
+#[track_caller]
+fn assert_row_is_clear(ui: &MainWindow, what: &str) {
+    let mut row = vec![(
+        "歌名",
+        crate::element(ui, "PlayerBar::title"),
+    )];
+    for label in [
+        "上一首",
+        "播放",
+        "下一首",
+        "喜欢",
+        "随机播放",
+        "循环: 关",
+        "更多",
+    ] {
+        row.extend(key(ui, label).map(|key| (label, key)));
+    }
+    assert!(row.len() >= 4, "{what}: 键不齐");
+    let wave = crate::element(ui, "ProgressBar::groove")
+        .absolute_position()
+        .y;
+    let mut edge = 0.0;
+    for (label, item) in &row {
+        let at = item.absolute_position();
+        assert!(
+            at.x >= edge - 0.5,
+            "{what}: {label} 从 {} 起,前一个到 {edge}",
+            at.x
+        );
+        edge = at.x + item.size().width;
+        assert!(
+            at.y + item.size().height <= wave,
+            "{what}: {label} 压到了波形"
+        );
+    }
+    let window = ui.window().size().width as f32;
+    assert!(edge <= window, "{what}: 出了窗口");
+    let title = row[0].1.size().width;
+    assert!(title > 90.0, "{what}: 歌名只剩 {title}");
+}
+
+/// 等着的时候,放到哪的那一格说在等什么;手机上没有那一格,歌手那一行让出来。
+#[test]
+fn waiting_is_said_where_the_clock_is() {
+    let ui = playing_at(1000.0);
+    let player = ui.global::<Player>();
+    player.set_elapsed_text("1:23".into());
+    player.set_total_text("3:41".into());
+    let says = |text: &str| {
+        testing::ElementHandle::find_by_accessible_label(
+            &ui, text,
+        )
+        .count()
+            > 0
+    };
+    assert!(says("1:23") && says("3:41"));
+
+    player.set_now_loading(true);
+    assert!(says("加载中…") && !says("1:23"));
+    assert!(says("3:41"), "总长不该跟着没了");
+    player.set_now_loading(false);
+    player.set_buffering(true);
+    assert!(says("缓冲中…"));
+    player.set_download_percent(42);
+    assert!(says("缓冲 42%"));
+
+    ui.global::<ui::Viz>().set_now_artists("歌手".into());
+    narrow(&ui);
+    assert!(says("缓冲 42%") && !says("歌手"));
+    player.set_download_percent(-1);
+    player.set_buffering(false);
+    assert!(says("歌手"));
+}
+
+/// 随机、循环开着时多一颗点:开没开不只差颜色(docs/adr/0029)。
+#[test]
+fn a_lit_key_differs_by_shape() {
+    let ui = playing_at(1440.0);
+    let dots = || ids(&ui, "BarKey::lit-dot").len();
+    assert_eq!(dots(), 0);
+    ui.global::<Player>().set_shuffle_on(true);
+    assert_eq!(dots(), 1);
+    ui.global::<Player>().set_loop_mode(1);
+    assert_eq!(dots(), 2);
 }
 
 /// 宽到放得下时,时间读数在场。

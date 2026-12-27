@@ -21,7 +21,7 @@ const FAST: Tuning = Tuning {
 ///
 /// 数连接是本 fixture 存在的理由:「第二次开流复用了连接」在客户端这一侧只是一个说法，
 /// 服务端只接受过一条连接才是它真的发生了。
-fn keep_alive_server(
+pub(super) fn keep_alive_server(
     body: Vec<u8>,
 ) -> (String, Arc<AtomicUsize>) {
     use std::io::{BufRead, BufReader, Write};
@@ -103,7 +103,8 @@ fn a_completed_download_reopens_without_http() {
     let deadline =
         std::time::Instant::now() + Duration::from_secs(2);
     let cached = loop {
-        if let Some(hit) = runtime().block_on(entry.open())
+        if let Some(hit) = runtime()
+            .block_on(entry.open(&StreamHealth::default()))
         {
             break hit;
         }

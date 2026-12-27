@@ -138,7 +138,7 @@ fn build_ui(
     ui.global::<Shell>().set_show_fps(fps_enabled());
     ui.global::<Shell>()
         .set_platform(platform_name().into());
-    // web 用 femtovg，画不出背景模糊；其余各端都是 Skia。
+    // web 用 femtovg，画不出背景模糊；其余各端都是 Skia。歌词栏的虚化看它。
     ui.global::<Glass>()
         .set_available(cfg!(not(target_arch = "wasm32")));
     // 设置页「关于」那一行。版本取本 crate 的(workspace 里同一个版本号)。

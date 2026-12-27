@@ -969,18 +969,10 @@ impl Group {
             }
             .into(),
         );
-        ui.global::<Player>().set_progress_ratio(
-            crate::progress::ratio(
-                seconds,
-                track.duration_ms,
-            ),
-        );
-        ui.global::<Player>().set_progress_text(
-            crate::progress::progress_text(
-                seconds,
-                track.duration_ms,
-            )
-            .into(),
+        crate::progress::push(
+            ui,
+            seconds,
+            track.duration_ms,
         );
     }
 

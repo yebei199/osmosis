@@ -1,4 +1,4 @@
-// 进度与音量:控制条下缘那道细轨,以及抽屉里的音量滑块。
+// 进度与音量:播放条上那排网点波形,以及条上与抽屉里的音量滑块。
 //
 // 两者共用同一套「按下即拖、松手才喊」的手势 —— 拖动中只动本地镜像,
 // 松手才把最终比例交出去,免得一次拖动打出几十次请求。
@@ -6,28 +6,21 @@
 
 import { Theme, Inks, Space, Radius, Motion, Type, TextSize } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
+import { Waveform } from "globals/waveform.slint";
 
-
-// 进度条:已放到哪、还能拖。
+// 进度条:整首歌的响度画成一排网点(docs/adr/0050),放过的那截亮、点也大,交界就是进度。
 //
-// 拖动期间**手指说了算**:位置每秒由 Rust 推一次,拖的时候要让位给手指,
-// 否则滑块会在手指底下自己往回跳。松手才把最终位置交出去 —— 拖动过程中
+// 整块都是拖动区。拖动期间**手指说了算**:位置每秒由 Rust 推几次,拖的时候要让位给手指,
+// 否则交界会在手指底下自己往回跳。松手才把最终位置交出去 —— 拖动过程中
 // 每帧都 seek 一次,等于让解码器跟着手指来回跑。
 export component ProgressBar inherits Rectangle {
     // 已放到全曲的几分之几,0..=1。由 Rust 夹好(见 ui/src/progress.rs)。
     in property <float> ratio;
-    // 「1:23 / 3:41」,同样已在 Rust 侧排好。
-    in property <string> text;
-    // 跳转还没落地。占的是时间那一行 —— 缓冲期间位置本来就不动,
-    // 让一个僵住的数字待在那里,恰恰是最像卡死的样子。
-    in property <bool> buffering: false;
-    // 细轨档:进度的常态显示已由环形键承担,这条只管**精确拖动**,
-    // 悬停或拖动时才现形,时间行也不画(时间在条身上)。
-    in property <bool> slim: false;
-    // 细轨常驻。触屏没有悬停,一条要指过来才现形的轨道在手机上等于不存在。
-    in property <bool> pinned: false;
     // 所在那块表面的一套颜色。
     in property <Inks> inks: Theme.playing-inks;
+    // 网点一格多大,上下几行(单数:正中一行,其余对称往外长)。
+    in property <length> pitch: 5px;
+    in property <int> rows: 7;
 
     // 松手时交出去的位置,仍是 0..=1。
     callback seek(float);
@@ -35,76 +28,91 @@ export component ProgressBar inherits Rectangle {
     // 拖动中,以及手指当前落在哪。Rust 不关心手指的过程,只要松手那一下的值。
     property <bool> dragging: false;
     property <float> drag-ratio: 0;
-    // 画出来的那个值:拖动时用手指的,否则用每秒推来的。
-    //
-    // **这一行没有测试盖着。** 无头测试驱动不了真实指针,而这个组件既不是
-    // 独立编译的类型、又长在一个 `if` 里,Rust 侧引用不到它的属性。写成一个
-    // 声明式表达式而不是在 moved 里赋值,是为了让它没有"忘了某条路径"的余地 ——
-    // 但那是靠形状,不是靠断言。改这里要手动验:拖住不放,看滑块会不会自己往回跳。
-    property <float> shown: root.dragging ? root.drag-ratio : root.ratio;
+    // 画出来的那个值:拖动时用手指的,否则用推来的。写成声明式而不是在 moved 里赋值,
+    // 让它没有「忘了某条路径」的余地。
+    property <float> shown: clamp(root.dragging ? root.drag-ratio : root.ratio, 0, 1);
 
-    height: root.slim ? 14px : 26px;
+    // 一格取整到物理像素,每颗点才一样清楚;除不尽的几个像素留在右端。
+    property <int> dot: max(2, round(root.pitch / 1phx));
+    property <length> cell: root.dot * 1phx;
+    property <int> columns: max(1, floor(root.width / root.cell));
+    // 交界落在两列之间,不把一颗点切成两半。
+    property <length> filled: round(root.shown * root.columns) * root.cell;
 
-    VerticalLayout {
-        alignment: root.slim ? center : start;
-        spacing: Space.xs;
+    // 整首量完之前每列一样大,量好了从平的长成波形;换歌当场变回平的。
+    property <[float]> levels: Waveform.ready ? Waveform.measured.levels : [];
+    property <float> growth: Waveform.ready ? 1 : 0;
+    animate growth { duration: Motion.grow; easing: Motion.ease; }
 
-        groove := Rectangle {
-            height: root.slim ? 3px : 4px;
-            background: root.inks.line-strong;
-            border-radius: Radius.pill;
-            // 细轨档平时隐身,指过来或拖着才现形 —— 环形键已经报着进度,
-            // 这条只在要精确落点的那一刻出现。
-            opacity: !root.slim || root.pinned || seek-touch.has-hover || root.dragging ? 1 : 0;
-            animate opacity { duration: Motion.fast; easing: Motion.ease; }
+    function ratio-at(x: length) -> float {
+        return clamp(x / groove.width, 0, 1);
+    }
 
-            Rectangle {
-                x: 0;
-                width: parent.width * clamp(root.shown, 0.0, 1.0);
-                height: parent.height;
-                background: root.inks.accent;
-                border-radius: Radius.pill;
-            }
-            // 把手:悬停或拖着时才出现,9px 的圆点。
-            if seek-touch.has-hover || root.dragging: Rectangle {
-                width: 9px;
-                height: 9px;
-                x: parent.width * clamp(root.shown, 0.0, 1.0) - self.width / 2;
-                y: (parent.height - self.height) / 2;
-                border-radius: Radius.pill;
-                background: root.inks.text;
-                drop-shadow-offset-y: 1px;
-                drop-shadow-blur: 3px;
-                drop-shadow-color: #00000080;
+    // `groove` 后面紧跟着的那块没有名字的矩形是放过的那截:端到端脚本按这个次序认它
+    // (test/radio-output-e2e.sh)。
+    groove := Rectangle {
+        x: 0px;
+        y: round((parent.height - self.height) / 2 / 1phx) * 1phx;
+        width: root.columns * root.cell;
+        height: root.rows * root.cell;
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: root.filled;
+            height: 100%;
+            clip: true;
+            // 图多大就摆多大,一个像素对一个像素。
+            played-dots := Image {
+                x: 0px;
+                y: 0px;
+                width: self.source.width * 1phx;
+                height: self.source.height * 1phx;
+                source: Waveform.dots(root.levels, root.columns, root.rows, root.dot, true, root.growth);
+                colorize: root.inks.accent-ink;
             }
         }
-
-        if !root.slim: Text {
-            text: root.buffering ? "缓冲中…" : root.text;
-            // 缓冲时提亮:这一行在别的时候是背景信息,那一刻却是唯一
-            // 说明「还在动」的东西。
-            color: root.buffering ? root.inks.accent : root.inks.dim;
-            font-size: TextSize.caption;
-            horizontal-alignment: center;
+        rest := Rectangle {
+            x: root.filled;
+            y: 0px;
+            width: groove.width - root.filled;
+            height: 100%;
+            clip: true;
+            ahead-dots := Image {
+                x: -root.filled;
+                y: 0px;
+                width: self.source.width * 1phx;
+                height: self.source.height * 1phx;
+                source: Waveform.dots(root.levels, root.columns, root.rows, root.dot, false, root.growth);
+                colorize: root.inks.accent-ink.with-alpha(0.45);
+            }
         }
     }
 
-    // 覆在整块上,比那条 4px 的槽好点得多 —— 手指按不准 4 个像素。
-    // 起个 id(#157 F-002):e2e 脚本要靠它精确拖到曲尾附近,验证「播满」
-    // 记为完播;别处不靠 id 找它,改名不影响功能。
+    // 指着会跳到哪。
+    if seek-touch.has-hover || root.dragging: pointer-line := Rectangle {
+        x: root.ratio-at(seek-touch.mouse-x) * groove.width - self.width / 2;
+        y: groove.y - 4px;
+        width: 2px;
+        height: groove.height + 8px;
+        border-radius: Radius.pill;
+        background: root.inks.text;
+    }
+
+    // e2e 脚本靠这个 id 精确拖到曲尾附近,验证「播满」记为完播(#157 F-002)。
     seek-touch := TouchArea {
         mouse-cursor: pointer;
 
         moved => {
             root.dragging = true;
-            root.drag-ratio = clamp(self.mouse-x / root.width, 0.0, 1.0);
+            root.drag-ratio = root.ratio-at(self.mouse-x);
         }
         pointer-event(event) => {
-            if (event.kind == PointerEventKind.up) {
+            if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
                 // 没拖过就是点了一下:点哪跳哪
-                root.seek(root.dragging
-                    ? root.drag-ratio
-                    : clamp(self.mouse-x / root.width, 0.0, 1.0));
+                root.seek(root.ratio-at(self.mouse-x));
+            }
+            if (event.kind != PointerEventKind.move) {
                 root.dragging = false;
             }
         }
@@ -123,6 +131,8 @@ export component VolumeControl inherits HorizontalLayout {
     in property <bool> expanded: false;
     // 滑块拉满这一行,后面跟大喇叭和数字(抽屉那一行)。
     in property <bool> fill: false;
+    // 不拉满时滑块多长。
+    in property <length> reach: 92px;
     // 读屏念的名字。输出设备那一排每台一个,得念得出是哪一台的(#151)。
     in property <string> label: "音量";
     // 所在那块表面的一套颜色。
@@ -170,8 +180,8 @@ export component VolumeControl inherits HorizontalLayout {
         horizontal-stretch: root.fill ? 1 : 0;
 
         slider := Rectangle {
-            min-width: 92px;
-            max-width: root.fill ? 100000px : 92px;
+            min-width: root.reach;
+            max-width: root.fill ? 100000px : root.reach;
             horizontal-stretch: 1;
             height: 20px;
 
@@ -185,14 +195,14 @@ export component VolumeControl inherits HorizontalLayout {
                     x: 0;
                     width: parent.width * clamp(root.volume, 0.0, 1.0);
                     height: parent.height;
-                    background: root.inks.text;
+                    background: root.fill ? root.inks.text : root.inks.dim;
                     border-radius: Radius.pill;
                 }
             }
-            // 把手:白色的圆,压一道影。
+            // 把手:白色的圆,压一道影。不拉满的那种挨着别的键摆,小一号,不抢眼。
             Rectangle {
-                width: 16px;
-                height: 16px;
+                width: root.fill ? 16px : 10px;
+                height: self.width;
                 x: parent.width * clamp(root.volume, 0.0, 1.0) - self.width / 2;
                 y: (parent.height - self.height) / 2;
                 border-radius: Radius.pill;
@@ -234,6 +244,3 @@ export component VolumeControl inherits HorizontalLayout {
         vertical-alignment: center;
     }
 }
-
-// 竖向进度滑条(#75)已退场:播放页曾经同时有它与条上那道细轨,
-// 两套槽宽、颜色、把手规则,而 seek 只该有一个面(docs/adr/0029)。

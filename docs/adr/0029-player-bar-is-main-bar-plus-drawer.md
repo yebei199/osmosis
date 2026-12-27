@@ -6,6 +6,8 @@
 [`0041`](0041-the-cover-as-an-object-is-the-default-effect.md) 改到播放页右上角,不进抽屉(下文「加回第二档时入口进抽屉」一句作废)。
 2026-12-26 主条改成宽条、播放键改成实底([`0044`](0044-each-page-is-a-poster-coloured-by-its-cover.md)):条宽到摆得下随机、循环、音量时它们归条,抽屉里不再摆;
 「一根条加一层抽屉」、每一页都一样不变。
+2026-12-27 由 [`0050`](0050-the-bar-is-a-poster-strip-and-the-song-is-its-progress-track.md) 修订:条改成贴底的海报条,进度细轨换成整首歌的波形,
+手机的主条不再摆上一首,它进抽屉。
 
 ## 背景
 

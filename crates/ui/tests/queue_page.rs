@@ -134,7 +134,7 @@ fn the_queue_leaves_no_empty_columns() {
     one(&ui, "QueuePage::queue-list");
 }
 
-/// 列表从控制条的玻璃底下过去,滚到底时最后一行仍整行在条的上方、点得到。
+/// 列表从控制条底下过去,滚到底时最后一行仍整行在条的上方、点得到。
 ///
 /// 手机上底下还多一条手势条(`safe-bottom`),桌面上那个数恒 0,这里量不到它。
 #[test]

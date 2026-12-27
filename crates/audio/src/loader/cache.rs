@@ -9,7 +9,9 @@ use std::sync::{Arc, OnceLock};
 use stream_download::storage::temp::TempStorageProvider;
 use tempfile::NamedTempFile;
 
-use super::{Loaded, Source, decode, runtime};
+use super::{
+    Loaded, Source, StreamHealth, decode, runtime,
+};
 
 const CAPACITY: u64 = 256 << 20;
 const MAX_TRACKS: usize = 256;
@@ -29,10 +31,13 @@ impl CacheEntry {
         Self(dir.join(name).with_extension("audio"))
     }
 
-    /// Decode a cache hit off the UI thread.
-    pub async fn open(&self) -> Option<Loaded> {
+    /// Decode a cache hit off the UI thread. `health` learns where the file is.
+    pub async fn open(
+        &self,
+        health: &StreamHealth,
+    ) -> Option<Loaded> {
         let path = self.0.clone();
-        runtime()
+        let hit = runtime()
             .spawn_blocking(move || {
                 let file = match File::open(&path) {
                     Ok(file) => file,
@@ -76,7 +81,11 @@ impl CacheEntry {
             .unwrap_or_else(|error| {
                 log::warn!("读取歌曲缓存失败: {error}");
                 None
-            })
+            });
+        if hit.is_some() {
+            health.keep_file(self.0.clone());
+        }
+        hit
     }
 
     fn dir(&self) -> &Path {
@@ -184,36 +193,55 @@ impl Recording {
     }
 
     pub(super) fn storage(&self) -> TempStorageProvider {
-        let Some(entry) = self.entry.clone() else {
-            return TempStorageProvider::default();
-        };
+        let entry = self.entry.clone();
         let path = self.temp.clone();
         TempStorageProvider::with_tempfile_builder(
-            move || match entry.temporary() {
-                Ok(file) => {
-                    path.get_or_init(|| {
-                        file.path().to_owned()
-                    });
-                    Ok(file)
-                }
-                Err(error) => {
-                    log::warn!(
-                        "歌曲缓存不可写，使用临时目录: {error}"
-                    );
-                    NamedTempFile::new()
-                }
+            move || {
+                let cached = entry.as_ref().and_then(|entry| {
+                    entry
+                        .temporary()
+                        .inspect_err(|error| {
+                            log::warn!(
+                                "歌曲缓存不可写，使用临时目录: {error}"
+                            );
+                        })
+                        .ok()
+                });
+                let file = match cached {
+                    Some(file) => file,
+                    None => NamedTempFile::new()?,
+                };
+                path.get_or_init(|| file.path().to_owned());
+                Ok(file)
             },
         )
     }
 
-    pub(super) fn finish(self, len: u64) {
-        if let (Some(entry), Some(temp)) =
-            (self.entry, self.temp.get())
-            && let Err(error) = entry.publish(temp, len)
-            && error.kind() != io::ErrorKind::NotFound
-        {
-            log::warn!("保留歌曲缓存失败: {error}");
+    /// 整首下完了:能留就留进缓存。交回整首所在的文件,没留成的是播放用的临时文件。
+    pub(super) fn finish(
+        self,
+        len: u64,
+    ) -> Option<PathBuf> {
+        let temp = self.temp.get()?.clone();
+        let Some(entry) = self
+            .entry
+            .filter(|entry| temp.starts_with(entry.dir()))
+        else {
+            return Some(temp);
+        };
+        match entry.publish(&temp, len) {
+            Ok(()) if entry.0.exists() => {
+                return Some(entry.0);
+            }
+            Err(error)
+                if error.kind()
+                    != io::ErrorKind::NotFound =>
+            {
+                log::warn!("保留歌曲缓存失败: {error}");
+            }
+            _ => {}
         }
+        Some(temp)
     }
 }
 

@@ -206,7 +206,11 @@ async fn open_stream(
                 if let Some(len) = byte_len
                     && completed.complete() && !completed.gave_up()
                 {
-                    tokio::task::spawn_blocking(move || recording.finish(len));
+                    tokio::task::spawn_blocking(move || {
+                        if let Some(path) = recording.finish(len) {
+                            completed.keep_file(path);
+                        }
+                    });
                 }
             });
 
@@ -294,4 +298,4 @@ fn prefetch_reached(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

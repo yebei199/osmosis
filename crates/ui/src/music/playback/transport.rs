@@ -346,13 +346,10 @@ fn push_stopped(ui: &MainWindow, deck: &Deck) {
             })
             .into(),
     );
-    ui.global::<Player>().set_progress_ratio(0.0);
-    ui.global::<Player>().set_progress_text(
-        crate::progress::progress_text(
-            0.0,
-            track.map_or(0, |track| track.duration_ms),
-        )
-        .into(),
+    crate::progress::push(
+        ui,
+        0.0,
+        track.map_or(0, |track| track.duration_ms),
     );
 }
 
@@ -414,6 +411,8 @@ pub(in crate::music) fn start_auto_advance(
             // 进度搭这趟车,不另起一个定时器:位置已经在上面取过了,
             // 而两个定时器意味着两套"现在放到哪"的说法。
             push_progress(&ui, &deck, &state, position);
+            // 整首下完了就量一遍响度,画成条上那排波形。
+            waveform::measure(&ui, &deck, &state);
             // 组里出声时每秒报一次执行事实(故障、路由),给组里其他设备看。
             deck.group.report(device_report(&deck));
             // 服务端回来了就把没同步上去的那一批补提交(AC-12 的「恢复后
@@ -712,17 +711,11 @@ pub(in crate::music) fn push_progress(
         }
     };
 
-    let secs = position.as_secs_f64();
     ui.global::<Player>().set_has_track(true);
-    ui.global::<Player>().set_progress_ratio(
-        crate::progress::ratio(secs, track.duration_ms),
-    );
-    ui.global::<Player>().set_progress_text(
-        crate::progress::progress_text(
-            secs,
-            track.duration_ms,
-        )
-        .into(),
+    crate::progress::push(
+        ui,
+        position.as_secs_f64(),
+        track.duration_ms,
     );
 }
 

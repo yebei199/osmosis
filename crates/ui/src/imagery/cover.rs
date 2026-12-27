@@ -20,6 +20,10 @@ pub const COVER_TEXTURE_SIZE: u32 = 1024;
 /// 海报封面的边长上限。取颜色也用这一档,正在放的与海报上的才取出同一套。
 const POSTER_SIZE: u32 = 512;
 
+/// 播放条上那张封面的边长上限。画出来 104px(手机 72),2 倍、3 倍屏上都是两百出头。
+/// 原尺寸的直接缩这么多倍,采样会漏掉细线。
+const BAR_SIZE: u32 = 256;
+
 /// 缩到长边正好 `side`。本来就不比它大的是 `None`:放大只会糊,一个像素也多不出来。
 fn fitted(
     decoded: &image::DynamicImage,
@@ -63,10 +67,10 @@ fn tones_of(pixels: &CoverPixels) -> Option<ToneSet> {
     ))
 }
 
-/// 后台解出来的一张封面:原尺寸像素(UI 线程包成 `slint::Image`)、
+/// 后台解出来的一张封面:播放条上那张(UI 线程包成 `slint::Image`)、
 /// 播放页背景用的糊图、场景用的缩小像素、取出来的颜色。全都能过线程。
 pub struct DecodedCover {
-    pub full: SharedPixelBuffer<Rgba8Pixel>,
+    pub bar: SharedPixelBuffer<Rgba8Pixel>,
     pub blurred: SharedPixelBuffer<Rgba8Pixel>,
     pub pixels: CoverPixels,
     pub tones: Option<ToneSet>,
@@ -80,7 +84,7 @@ pub fn show_playing(
     cover: DecodedCover,
 ) -> CoverPixels {
     let viz = ui.global::<Viz>();
-    viz.set_cover_art(slint::Image::from_rgba8(cover.full));
+    viz.set_cover_art(slint::Image::from_rgba8(cover.bar));
     viz.set_cover_blur(slint::Image::from_rgba8(
         cover.blurred,
     ));
@@ -233,19 +237,19 @@ pub async fn decode_off_thread(
     .flatten()
 }
 
-/// 把一段图片字节(jpeg/png)解成原尺寸像素、糊图、场景用的像素与颜色。字节不是图时
+/// 把一段图片字节(jpeg/png)解成条上那张、糊图、场景用的像素与颜色。字节不是图时
 /// 返回 `None` —— 直链过期的 HTML 页、截断的下载都走这条。不碰 `slint::Image`,
 /// 所以能在后台线程上跑。
 fn decode_detached(bytes: &[u8]) -> Option<DecodedCover> {
     let decoded = image::load_from_memory(bytes).ok()?;
     let full = decoded.to_rgba8();
-    let (w, h) = full.dimensions();
+    let bar = shrunk_to(BAR_SIZE, &decoded, &full);
     let sampled = shrunk_to(POSTER_SIZE, &decoded, &full);
     Some(DecodedCover {
-        full: SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-            full.as_raw(),
-            w,
-            h,
+        bar: SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+            &bar.rgba,
+            bar.width,
+            bar.height,
         ),
         blurred: blurred_of(&decoded),
         tones: tones_of(&sampled),
@@ -369,7 +373,7 @@ mod tests {
     fn decodes_minimal_png() {
         let decoded = decode_detached(&png(1, 1))
             .expect("合法 PNG 应能解码");
-        let img = slint::Image::from_rgba8(decoded.full);
+        let img = slint::Image::from_rgba8(decoded.bar);
         let pixels = decoded.pixels;
         assert_eq!(img.size().width, 1);
         assert_eq!(img.size().height, 1);

@@ -143,7 +143,7 @@ pub(super) async fn prepare(
     }
     let entry = cache_entry(&track);
     if let Some(entry) = &entry
-        && let Some(decoded) = entry.open().await
+        && let Some(decoded) = entry.open(&health).await
     {
         return Ok((decoded, health));
     }

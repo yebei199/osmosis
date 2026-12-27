@@ -232,7 +232,7 @@ export component MusicPage inherits VerticalLayout {
     padding-right: self.padding-left;
     padding-top: Shell.compact ? Layout.page-top-compact : Layout.page-top;
     // 控制条是窗口持有的那一根(app.slint,docs/adr/0029),悬在这一页上面。有条时内容
-    // 一直铺到底、从玻璃底下过去;没条时留常规的页边距(#116)。
+    // 一直铺到底、从条底下过去;没条时留常规的页边距(#116)。
     padding-bottom: Player.has-track ? 0px : Space.lg;
     spacing: 0px;
 

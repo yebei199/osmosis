@@ -1,10 +1,11 @@
 //! 下载线程估计还需多久才能下载完，声卡只在起播或播空时读取估计值。
 //! 正在播放时不因瞬时降速停下，也不让等待下载的时间推进媒体位置。
 
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{
     AtomicBool, AtomicU64, Ordering::Relaxed,
 };
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use stream_download::StreamState;
@@ -21,6 +22,7 @@ struct Progress {
     percent: AtomicU64,
     remaining_ms: AtomicU64,
     buffering: AtomicBool,
+    file: OnceLock<PathBuf>,
 }
 
 impl StreamHealth {
@@ -66,6 +68,16 @@ impl StreamHealth {
         remaining_ms > 0
             && self.0.remaining_ms.load(Relaxed)
                 > remaining_ms
+    }
+
+    /// 整首都在里面的那个文件。没下完、或中途跳过留下空洞时没有。
+    /// 它可能是播放用的临时文件,放完就没了。
+    pub fn whole_file(&self) -> Option<&Path> {
+        self.0.file.get().map(PathBuf::as_path)
+    }
+
+    pub(crate) fn keep_file(&self, path: PathBuf) {
+        self.0.file.get_or_init(|| path);
     }
 
     pub(super) fn finished(&self) {

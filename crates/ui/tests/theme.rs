@@ -14,7 +14,7 @@
 //!   这样现算的(HoverButton 的三态底就是),而这里只读得到色板上那些具名 token。
 //!   派生那一档仍然只能靠眼睛。
 //! - **半透明叠在什么上**。`surface.with-alpha(0.67)` 的实际观感取决于它压着谁,
-//!   而那由布局决定,不由色板决定。毛玻璃例外:它按「背后什么颜色都可能」量。
+//!   而那由布局决定,不由色板决定。
 //! - **好不好看**。4.5:1 只保证读得出来。
 
 use ui::{MainWindow, Theme};
@@ -329,259 +329,125 @@ fn the_playing_cover_never_recolours_the_page() {
     assert_eq!(theme.get_accent(), before.accent);
 }
 
-/// 几张封面定出来的海报底与强调色,深浅各一对。取自 `imagery/tone.rs` 的产出,
-/// 色相绕一圈各挑一个,黄的两种都要:它的强调色最亮。
-const COVERS: [(&str, [u32; 2], [u32; 2]); 5] = [
-    ("红", [0x70170e, 0xffa191], [0x8e2318, 0xa8483b]),
-    ("黄", [0x5e2f00, 0xd8bd51], [0x793e00, 0x7c6700]),
-    ("绿", [0x004b1e, 0x90d281], [0x006129, 0x387729]),
-    ("蓝", [0x1c377e, 0x9ebdff], [0x27489e, 0x4365b3]),
-    ("紫", [0x5f1d5b, 0xed9ee5], [0x792975, 0x944c8f]),
-];
-
-/// 玻璃背后可能是什么:封面缩略图可以是任何颜色,取最极端的几种。
-const BEHIND: [u32; 8] = [
-    0x000000, 0xffffff, 0xff0000, 0x00ff00, 0x0000ff,
-    0xffff00, 0x00ffff, 0xff00ff,
-];
-
-fn opaque(rgb: u32) -> slint::Color {
-    slint::Color::from_argb_encoded(0xff00_0000 | rgb)
-}
-
-fn playing(cover: &([u32; 2], [u32; 2])) -> ui::ToneSet {
-    let tone = |[field, ink]: [u32; 2]| ui::Tone {
-        field: opaque(field),
-        accent_ink: opaque(ink),
-        ..ui::Tone::default()
+/// 蓝封面在深、浅两档各自的取值,照 `imagery/tone.rs` 的产出抄两组。
+fn blue_cover() -> ui::ToneSet {
+    let hex = |rgb: u32| {
+        slint::Color::from_argb_encoded(0xff00_0000 | rgb)
     };
+    let tone =
+        |[deep, text, dim, ink]: [u32; 4]| ui::Tone {
+            deep: hex(deep),
+            field_text: hex(text),
+            field_dim: hex(dim),
+            accent_ink: hex(ink),
+            ..ui::Tone::default()
+        };
     ui::ToneSet {
         tinted: true,
-        dark: tone(cover.0),
-        light: tone(cover.1),
+        dark: tone([
+            0x00_1f42, 0xf5_f9ff, 0xb9_ceed, 0x9e_bdff,
+        ]),
+        light: tone([
+            0x0a_2f6b, 0xf5_f9ff, 0xb9_ceed, 0x43_65b3,
+        ]),
     }
 }
 
-/// 底下什么都可能滚过去的那几块玻璃此刻的颜色。
-fn panes(
-    ui: &MainWindow,
-) -> [(&'static str, ui::GlassTone); 4] {
-    let glass = ui.global::<ui::Glass>();
+/// 播放条与抽屉那条底上读不清的,都列出来。
+fn illegible_on_the_strip(ui: &MainWindow) -> Vec<String> {
+    let theme = ui.global::<Theme>();
+    let ground = theme.get_strip();
+    let inks = theme.get_strip_inks();
     [
-        ("播放条", glass.get_bar()),
-        ("抽屉", glass.get_drawer()),
-        ("播放页的条", glass.get_immersive()),
-        ("播放页的抽屉", glass.get_immersive_drawer()),
+        ("主字", inks.text, AA),
+        ("次要字", inks.dim, AA),
+        ("最弱字", inks.faint, 3.0),
+        ("开着的图标与放过的网点", inks.accent_ink, 3.0),
     ]
+    .into_iter()
+    .filter_map(|(what, ink, min)| {
+        let ratio = contrast(ink, ground);
+        (ratio < min)
+            .then(|| format!("{what}只有 {ratio:.2}:1"))
+    })
+    .collect()
 }
 
-/// 一块玻璃压在 `behind` 上,把读不清的都列出来。上半截叠着一层反光,有它没它各量一遍。
-fn illegible(
-    tone: &ui::GlassTone,
-    behind: slint::Color,
-) -> Vec<String> {
-    let bare = over(tone.fill, behind);
-    let inks = &tone.inks;
-    let mut bad = Vec::new();
-    for ground in [bare, over(tone.sheen, bare)] {
-        for (what, ink, min) in [
-            ("主字", inks.text, AA),
-            ("次要字", inks.dim, AA),
-            ("亮着的图标", inks.accent_ink, 3.0),
-        ] {
-            let ratio = contrast(ink, ground);
-            if ratio < min {
-                bad.push(format!(
-                    "背后 {behind:?}:{what}只有 {ratio:.2}:1"
-                ));
+/// **条上的字与图标都读得出来**,封面有颜色、没颜色都算。
+/// 有颜色时每一种色相都够,由 `imagery/tone.rs` 的测试量;这里量取的是不是那几样。
+#[test]
+fn the_bar_is_legible_with_and_without_a_cover() {
+    let ui = window();
+    for tones in [ui::ToneSet::default(), blue_cover()] {
+        ui.global::<Theme>().set_playing_tones(tones);
+        for dark in [true, false] {
+            ui.global::<Theme>().set_dark(dark);
+            assert_eq!(
+                illegible_on_the_strip(&ui),
+                Vec::<String>::new(),
+                "深色={dark}"
+            );
+        }
+    }
+}
+
+/// 条是一条深色海报,两套主题下同一个样子;底取的是正在放的那张封面的暗部。
+#[test]
+fn the_bar_does_not_follow_the_theme() {
+    let ui = window();
+    let theme = ui.global::<Theme>();
+    let cover = blue_cover();
+    theme.set_playing_tones(cover.clone());
+    let shown =
+        || (theme.get_strip(), theme.get_strip_inks());
+    theme.set_dark(true);
+    let before = shown();
+    assert_eq!(before.0, cover.dark.deep);
+    theme.set_dark(false);
+    assert_eq!(shown(), before);
+}
+
+/// 封面取不出颜色时,条与抽屉、播放页里的条一处绿都没有:底是中性的深灰,
+/// 强调(放过的网点、开着的图标、抽屉里的开关)就是主字的颜色。
+#[test]
+fn a_colourless_cover_never_shows_the_default_accent() {
+    let ui = window();
+    let theme = ui.global::<Theme>();
+    for dark in [true, false] {
+        theme.set_dark(dark);
+        assert!(luminance(theme.get_strip()) < 0.05);
+        let strip = theme.get_strip_inks();
+        assert_eq!(strip.accent_ink, strip.text);
+        for inks in [strip, theme.get_immersive_bar_inks()]
+        {
+            for (what, color) in [
+                ("底", theme.get_strip()),
+                ("主字", inks.text),
+                ("强调实底", inks.accent),
+                ("实底上的字", inks.accent_text),
+                ("强调的图标", inks.accent_ink),
+                ("选中的淡底", inks.accent_wash),
+                ("选中的描边", inks.accent_line),
+            ] {
+                let rgb = [
+                    color.red(),
+                    color.green(),
+                    color.blue(),
+                ];
+                let spread =
+                    rgb.iter().max().copied().unwrap_or(0)
+                        - rgb
+                            .iter()
+                            .min()
+                            .copied()
+                            .unwrap_or(0);
+                assert!(
+                    spread <= 8,
+                    "深色={dark} {what}: {rgb:?}"
+                );
             }
         }
     }
-    bad
-}
-
-/// 每张封面、深浅两套主题各走一遍,`check` 交回读不清的那些。
-#[track_caller]
-fn assert_glass_legible(
-    ui: &MainWindow,
-    check: impl Fn() -> Vec<String>,
-) {
-    ui.global::<ui::Glass>().set_available(true);
-    let mut bad = Vec::new();
-    for (name, dark, light) in COVERS {
-        ui.global::<Theme>()
-            .set_playing_tones(playing(&(dark, light)));
-        for theme in [true, false] {
-            ui.global::<Theme>().set_dark(theme);
-            bad.extend(check().into_iter().map(|line| {
-                format!("{name}封面 深色={theme} {line}")
-            }));
-        }
-    }
-    assert!(bad.is_empty(), "{}", bad.join("\n"));
-}
-
-/// **玻璃背后不管是什么颜色,条上的字与图标都读得出来。**
-///
-/// 比条高的整块颜色(歌单的方封面、二维码)糊开之后中间仍是原色,所以按原色量。
-#[test]
-fn glass_stays_legible_over_any_backdrop() {
-    let ui = window();
-    assert_glass_legible(&ui, || {
-        panes(&ui)
-            .iter()
-            .flat_map(|(pane, tone)| {
-                assert!(
-                    tone.fill.alpha() < 255,
-                    "{pane}不透明,就不是玻璃了"
-                );
-                BEHIND.iter().flat_map(move |behind| {
-                    illegible(tone, opaque(*behind))
-                        .into_iter()
-                        .map(move |line| {
-                            format!("{pane} {line}")
-                        })
-                })
-            })
-            .collect()
-    });
-}
-
-/// 一条线上每 `period` 像素有 `lit` 像素是亮的,用标准差 `sigma` 的高斯糊开之后,最亮处
-/// 剩原来的几分之几。逐像素加权求和,一段一段地算,不套公式。
-fn brightest_after_blur(
-    lit: f32,
-    period: f32,
-    sigma: f32,
-) -> f32 {
-    const STEP: f32 = 0.25;
-    let reach = (sigma * 5.0 / STEP) as i32;
-    let (mut hit, mut all) = (0.0, 0.0);
-    // 中心放在亮的那一段正中,那里最亮
-    for i in -reach..=reach {
-        let x = i as f32 * STEP;
-        let weight = (-x * x / (2.0 * sigma * sigma)).exp();
-        all += weight;
-        if (x + lit / 2.0).rem_euclid(period) < lit {
-            hit += weight;
-        }
-    }
-    hit / all
-}
-
-/// **条底下只有一行行的歌时,玻璃透得更多,字照样读得出来。**
-///
-/// 最坏的是一整列纯白(浅色主题下是纯黑)的缩略图。边长与行距从摆出来的列表上量:
-/// 缩略图哪天放大了,这里就红。
-#[test]
-fn glass_over_rows_stays_legible_over_a_column_of_covers() {
-    let ui = window();
-    ui.global::<ui::Session>().set_logged_in(true);
-    ui.global::<ui::Shell>().set_destination(3);
-    crate::show_tracks(
-        &ui,
-        (0..4)
-            .map(|i| crate::track_row(&i.to_string()))
-            .collect(),
-    );
-    ui.global::<ui::Glass>().set_available(true);
-    let sigma = ui.global::<ui::Glass>().get_blur();
-
-    for width in [420.0, 1280.0] {
-        ui.window().set_size(slint::LogicalSize::new(
-            width, 900.0,
-        ));
-        testing::mock_elapsed_time(
-            std::time::Duration::ZERO,
-        );
-        let covers: Vec<_> =
-            testing::ElementHandle::find_by_element_id(
-                &ui,
-                "TrackList::cover-slot",
-            )
-            .collect();
-        let side = covers[0].size().width;
-        let pitch = covers[1].absolute_position().y
-            - covers[0].absolute_position().y;
-        assert!(pitch > side, "行距 {pitch} 缩略图 {side}");
-        // 横着只有一列,竖着每行一张
-        let share =
-            brightest_after_blur(side, 10_000.0, sigma)
-                * brightest_after_blur(side, pitch, sigma);
-
-        assert_glass_legible(&ui, || {
-            let tone = ui
-                .global::<ui::Glass>()
-                .get_bar_over_rows();
-            let page = ui.global::<Theme>().get_base();
-            assert!(
-                tone.fill.alpha()
-                    < ui.global::<ui::Glass>()
-                        .get_bar()
-                        .fill
-                        .alpha(),
-                "底下只有歌的时候该更透"
-            );
-            BEHIND
-                .iter()
-                .flat_map(|cover| {
-                    let cover = slint::Color::from_argb_u8(
-                        (share * 255.0).ceil() as u8,
-                        opaque(*cover).red(),
-                        opaque(*cover).green(),
-                        opaque(*cover).blue(),
-                    );
-                    illegible(&tone, over(cover, page))
-                })
-                .collect()
-        });
-    }
-}
-
-/// 画不出背景模糊的端:底不透明,否则清晰的列表直接透上来,和条上的字叠在一起。
-#[test]
-fn glass_is_opaque_where_blur_is_unavailable() {
-    let ui = window();
-    ui.global::<ui::Glass>().set_available(false);
-    for dark in [true, false] {
-        ui.global::<Theme>().set_dark(dark);
-        for (pane, tone) in panes(&ui) {
-            assert_eq!(
-                tone.fill.alpha(),
-                255,
-                "{pane} 深色={dark}"
-            );
-        }
-    }
-    assert_eq!(
-        ui.global::<ui::Glass>()
-            .get_bar_over_rows()
-            .fill
-            .alpha(),
-        255
-    );
-    assert_eq!(ui.global::<ui::Glass>().get_blur(), 0.0);
-}
-
-/// 播放页那根条与抽屉属于沉浸层:换主题,底与上面的零件都不换颜色。
-#[test]
-fn the_immersive_glass_does_not_follow_the_theme() {
-    let ui = window();
-    ui.global::<ui::Glass>().set_available(true);
-    let (_, dark, light) = COVERS[0];
-    ui.global::<Theme>()
-        .set_playing_tones(playing(&(dark, light)));
-    ui.global::<Theme>().set_dark(true);
-    let shown = || {
-        let glass = ui.global::<ui::Glass>();
-        (
-            glass.get_immersive(),
-            glass.get_immersive_drawer(),
-        )
-    };
-    let before = shown();
-    ui.global::<Theme>().set_dark(false);
-    assert_eq!(shown(), before);
 }
 
 /// 出错提示那颗图标:压在它自己那一圈底上,也压在浮起的提示上,都要读得出来。

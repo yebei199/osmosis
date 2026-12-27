@@ -37,10 +37,11 @@
 ## 界面
 
 - [0007 版式由窗口宽度决定](0007-layout-mode-by-width-not-by-platform.md)
-- [0029 播放条是主条加抽屉](0029-player-bar-is-main-bar-plus-drawer.md)(由 0036、0044 修订)
+- [0029 播放条是主条加抽屉](0029-player-bar-is-main-bar-plus-drawer.md)(由 0036、0044、0050 修订)
 - [0036 九个一级目的地,一层导航](0036-one-level-of-music-destinations.md)
 - [0040 日夜开关是 unicat-switch](0040-the-day-night-switch-is-unicat-switch.md)
-- [0044 每一页是一张海报,颜色来自它的封面](0044-each-page-is-a-poster-coloured-by-its-cover.md)
+- [0044 每一页是一张海报,颜色来自它的封面](0044-each-page-is-a-poster-coloured-by-its-cover.md)(播放条的材料由 0050 修订)
+- [0050 播放条是一条海报,进度画成整首歌的波形](0050-the-bar-is-a-poster-strip-and-the-song-is-its-progress-track.md)
 - 已被 0044 取代:[0023 绿是唯一的强调色](0023-green-is-the-only-accent.md)、
   [0025 卡墙是主视图](0025-card-wall-is-the-music-main-view.md)、
   [0038 播放键是封面透镜](0038-the-play-key-is-a-cover-lens-not-a-shader.md)、

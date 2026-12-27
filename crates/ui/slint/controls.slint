@@ -1,7 +1,7 @@
 // 播放条的积木:播放键与输出设备区。
 //
 // 条身本身在 playerbar.slint —— 那里只有一个组件,四处实例。这里留下的是
-// 跨形态复用的零件:环形键迷你条与完整条都用,输出设备区在抽屉与个人页里。
+// 与别处共用的零件:输出设备区在抽屉与个人页里都有。
 
 import { DeviceRow } from "types.slint";
 import { Theme, Inks, Radius, Motion, TextSize, Space, Type, Weight } from "theme.slint";
@@ -11,30 +11,30 @@ import { Icon, Icons } from "icons.slint";
 import { ProgressBar, VolumeControl } from "progress.slint";
 export { ProgressBar, VolumeControl }
 
-// 播放键:正在放的那首的颜色实底,中间一枚图标。宽版式是横的药丸,紧凑版式是圆的。
+// 播放键:一颗实心的圆,条上唯一的重点。`diameter` 是画出来的,热区是整个组件。
 export component PlayKey inherits Rectangle {
     in property <bool> is-playing;
-    in property <length> long: 64px;
-    in property <length> short: 38px;
-    in property <Inks> inks: Theme.playing-inks;
+    in property <length> diameter: 48px;
     callback toggle();
 
-    width: root.long;
-    height: root.short;
+    width: root.diameter;
+    height: root.diameter;
     accessible-role: button;
     accessible-label: root.is-playing ? "暂停" : "播放";
     accessible-action-default => { root.toggle(); }
 
     Rectangle {
+        width: root.diameter;
+        height: root.diameter;
         border-radius: Radius.pill;
-        background: root.inks.accent;
-        transform-scale: touch.pressed ? 0.92 : touch.has-hover ? 1.04 : 1.0;
+        background: Theme.strip-inks.text;
+        transform-scale: touch.pressed ? 0.92 : touch.has-hover ? 1.05 : 1.0;
         animate transform-scale { duration: Motion.press; easing: Motion.press-ease; }
         animate background { duration: Motion.medium; easing: Motion.ease; }
         Icon {
-            size: 20px;
+            size: root.diameter * 0.46;
             source: root.is-playing ? Icons.pause-fill : Icons.play-fill;
-            colorize: root.inks.accent-text;
+            colorize: Theme.strip;
         }
     }
     touch := TouchArea {

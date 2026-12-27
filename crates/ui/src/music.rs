@@ -46,6 +46,9 @@ mod rules;
 mod scroll;
 #[cfg(not(target_arch = "wasm32"))]
 mod views;
+// 播放条上那排网点波形的数据(docs/adr/0050)。
+#[cfg(not(target_arch = "wasm32"))]
+mod waveform;
 // 放哪一首:控制条、传输层、自动续播。
 mod playback;
 // 当前页的海报:封面、颜色、网点浓度与统计(docs/adr/0044)。
@@ -202,6 +205,8 @@ struct Deck {
     radio: radio::Radio,
     /// 当前页那张海报的封面,与最近几张的缓存(见 `poster`)。
     poster: poster::PosterDesk,
+    /// 量响度的那张台子,与最近量的是哪一首(见 `waveform`)。
+    waveform: waveform::Desk,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -254,6 +259,7 @@ impl Deck {
             restored: Rc::default(),
             radio: radio::Radio::default(),
             poster: poster::PosterDesk::default(),
+            waveform: waveform::Desk::default(),
         }
     }
 
@@ -331,6 +337,7 @@ pub fn bind(
     );
     crate::library::playlist::bind_shelf(ui, &deck.shelf);
     poster::bind(ui, &deck);
+    crate::imagery::wave::bind(ui);
 
     // 缩略图目录削一次。放在这里而不是写入路径上:几百个文件的 metadata()
     // 是毫秒级,而挂在每次写入后面会让滚一次列表 stat 整个目录几十遍。

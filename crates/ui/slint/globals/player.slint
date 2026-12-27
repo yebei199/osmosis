@@ -62,7 +62,9 @@ export global Player {
     in property <bool> has-track: false;
     // 已放到全曲的几分之几,0..=1。夹取与格式化都在 Rust 侧(见 ui/src/progress.rs)。
     in property <float> progress-ratio: 0;
-    in property <string> progress-text;
+    // 放到哪(「1:23」)与总长(「3:41」)。平台没给总长时后一个是空串。
+    in property <string> elapsed-text;
+    in property <string> total-text;
     // 松手时跳到这个比例。
     callback seek(float);
     // 正在等跳转落地。跳到还没下到的位置要重开一个 range 请求,一首无损往后

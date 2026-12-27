@@ -171,8 +171,7 @@ open_play_page() {
   sleep 1
 }
 
-# 拖进度条到 `ratio`(0..1)附近。播放页要已经展开 —— 进度细轨长在
-# `PlayerBar` 里,只有那份 `pinned: true`(#157 F-002)。
+# 拖进度条到 `ratio`(0..1)附近。播放页要已经展开(#157 F-002)。
 # `drag_element` 从元素中心按下、插值挪到目标、松手,原样落进
 # `progress.slint` 的"没拖过就点哪跳哪、拖过了就用拖动落点"那套判断。
 seek_to() {

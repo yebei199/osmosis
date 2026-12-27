@@ -7,12 +7,13 @@
 // **不是一一对应的改名**:一次性的色往最近的语义上归,深色因此会有肉眼难辨的
 // 位移。严格 1:1 的话浅色那套要配 67 个值,配不出来。
 //
-// 三族表面,别混:
+// 四族表面,别混:
 //
-// - **常驻界面**(base/window/surface/raised/hover):导航、列表、控制条、卡片。
+// - **常驻界面**(base/window/surface/raised/hover):导航、列表、卡片。
 //   跟着明暗走。
 // - **沉浸层**(immersive*):播放页压在场景上的那块底,连同压在它上面的
 //   字与线。**整族两套主题下取值相同** —— 底钉死,字就得跟着钉死。
+// - **播放条**(strip*):播放条与抽屉那条深色海报,同样不随主题翻。
 // - **错误横幅**(danger*):自成一套,不跟别人共用名字 —— 共用了就没法只调它。
 //
 // 强调色有两个来源(docs/adr/0044):`page` 取自这一页展示的封面,`playing` 取自正在放的
@@ -113,7 +114,7 @@ export global Theme {
     property <Tone> immersive-tone: root.playing-tones.tinted
         ? root.playing-tones.dark : root.fallback-dark;
 
-    // 中性的那几样只写在这里,下面的 token 与玻璃上的零件都从它来。
+    // 中性的那几样只写在这里,下面的 token 与页面上的零件都从它来。
     // 次要字与最弱字由调用的地方给:底越透,字要越重。
     public pure function inks-of(tone: Tone, dark: bool, dim: color, faint: color) -> Inks {
         return {
@@ -142,8 +143,38 @@ export global Theme {
     out property <Inks> playing-inks: root.inks-of(root.playing, root.dark, root.neutral-dim, root.neutral-faint);
     // 直接铺在沉浸层上的列表(队列页)。
     out property <Inks> immersive-inks: root.inks-of(root.immersive-tone, true, #a3a4ab, #74757d);
-    // 播放页那块玻璃上的零件:背后更亮,字重一档。
-    out property <Inks> immersive-inks-on-glass: root.inks-of(root.immersive-tone, true, #c9cad1, #a3a4ab);
+    // 播放页里那根条上的零件:没有底,背后的画面直接透上来,次要字重一档。
+    out property <Inks> immersive-bar-inks: root.inks-of(root.bar-tone, true, #c9cad1, #a3a4ab);
+
+    // —— 播放条与抽屉:一条印好的深色海报,不随主题翻 ——
+    //
+    // 底是正在放的那张封面在海报上流到最暗处的那一种,压在它上面的字由 imagery/tone.rs 保证够清楚。
+    // 取不出颜色时整条都是中性的:深灰的底,强调就用主字的米白。这里不退回兜底的绿,
+    // 它与页面上取自封面的强调色打架。
+    property <Tone> bar-tone: root.playing-tones.tinted ? root.playing-tones.dark : {
+        deep: #232428, field-text: #f2f2f4, field-dim: #b4b5bc,
+        accent: #f2f2f4, accent-text: #232428, accent-ink: #f2f2f4,
+        accent-wash: #f2f2f421, accent-line: #f2f2f473,
+    };
+    out property <color> strip: root.bar-tone.deep;
+    out property <Inks> strip-inks: {
+        text: root.bar-tone.field-text,
+        dim: root.bar-tone.field-dim,
+        faint: root.bar-tone.field-dim.with-alpha(0.72),
+        hover: #ffffff12,
+        press: #ffffff24,
+        line: #ffffff1a,
+        line-strong: #ffffff3d,
+        edge: #ffffff0f,
+        sunken: root.strip.mix(#000000, 0.72),
+        raised: root.strip.mix(#ffffff, 0.82),
+        accent: root.bar-tone.accent,
+        accent-text: root.bar-tone.accent-text,
+        accent-ink: root.bar-tone.accent-ink,
+        accent-wash: root.bar-tone.accent-wash,
+        accent-line: root.bar-tone.accent-line,
+        on-dark: true,
+    };
 
     // 深色还是浅色。**只有 Rust 写它**(见 crates/ui/src/theme.rs),
     // 日月开关拨一下只喊一声。
@@ -162,7 +193,7 @@ export global Theme {
     out property <color> base: root.window;
     // 卡片、搜索框、开关型 chip。
     out property <color> surface: root.dark ? #1c1d20 : #ffffff;
-    // 浮起来的东西:控制条、抽屉、提示、分段控件选中的那一格。浅色下靠阴影浮起。
+    // 浮起来的东西:提示、分段控件选中的那一格。浅色下靠阴影浮起。
     out property <color> raised: root.page-inks.raised;
     // 凹进去的东西:分段控件的槽、键帽、报错原文框。
     out property <color> sunken: root.page-inks.sunken;
@@ -197,8 +228,6 @@ export global Theme {
     out property <color> immersive-line: #ffffff24;
     // 沉浸层上的强调(进度、红心):正在放的封面在深色那一档的取值,不随主题翻。
     out property <color> immersive-accent: root.immersive-tone.accent-ink;
-    // 沉浸层上的海报底色,同样不随主题翻。播放页那根条的玻璃掺一点它。
-    out property <color> immersive-field: root.immersive-tone.field;
     // 沉浸层上浮起来的东西:效果菜单。
     out property <color> immersive-raised: #1c1c20eb;
 
@@ -313,8 +342,6 @@ export global Radius {
     out property <length> md: 14px;
     // 内容面板、卡片、提示。
     out property <length> lg: 20px;
-    // 抽屉。
-    out property <length> drawer-compact: 24px;
     out property <length> xl: 28px;
     // 药丸与正圆:取多大都行,渲染时夹到短边一半。头像、圆钮这种「半径等于尺寸一半」
     // 的也走它,别再按像素归档 —— 那样尺寸一改就不圆了。
@@ -353,9 +380,9 @@ export global Layout {
     // 曲目一行多高。
     out property <length> row-h: 56px;
     out property <length> row-h-compact: 64px;
-    // 控制条多高。宽度铺满页面那一列,到 content-max 为止。
-    out property <length> bar-h: 76px;
-    out property <length> bar-h-compact: 64px;
+    // 播放条多高,也是条上那张封面的边长。宽度铺满侧栏右边那一整列。
+    out property <length> bar-h: 104px;
+    out property <length> bar-h-compact: 72px;
     // 底栏的图标带多高,手势条的 inset 另加。
     out property <length> tab-h: 64px;
     // 宽屏里时长那一列的定宽,各行的数字才竖着对齐。
@@ -399,12 +426,14 @@ export global Motion {
     out property <duration> lyric: root.calm ? 200ms : 450ms;
     // 播放页只看一句时,这么久没有输入,顶上那排与播放条就淡出。
     out property <duration> linger: 3s;
+    // 波形从平的长成整首歌的样子。关掉动态效果就直接换。
+    out property <duration> grow: root.calm ? 0ms : 400ms;
     // 换主题时颜色跟着 unicat 的天色走,临界阻尼。
     out property <duration> theme: 1200ms;
     out property <easing> theme-ease: cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-// 阴影的三档。每个元素最多一道外投影、一道内阴影加一圈边,设计稿从不叠更多。
+// 阴影的两档。每个元素最多一道外投影、一道内阴影加一圈边,设计稿从不叠更多。
 // 浅色下颜色淡得多:同样的黑在亮底上重得多。负的 spread 让浮起的东西只在下方落影,
 // 只有 Skia 画得出(无头测试的软件渲染没有阴影)。
 export global Elevation {
@@ -412,68 +441,15 @@ export global Elevation {
     out property <length> card-y: 1px;
     out property <length> card-blur: 2px;
     out property <color> card-color: Theme.dark ? #00000059 : #14281614;
-    // 控制条。
-    out property <length> float-y: 18px;
-    out property <length> float-blur: 40px;
-    out property <length> float-spread: Theme.dark ? -14px : -16px;
-    out property <color> float-color: Theme.dark ? #000000cc : #14281652;
-    // 抽屉、提示。
+    // 提示、菜单。
     out property <length> overlay-y: 30px;
     out property <length> overlay-blur: Theme.dark ? 70px : 64px;
     out property <length> overlay-spread: Theme.dark ? -18px : -20px;
     out property <color> overlay-color: Theme.dark ? #000000d9 : #14281661;
 }
 
-// 一块玻璃的颜色:底、上半截的反光、棱上的高光、四周的线,与压在它上面的零件。
-export struct GlassTone {
-    fill: color,
-    sheen: color,
-    rim: color,
-    line: color,
-    // 强调色(`accent-ink`)在玻璃上只够 3:1,只给图标用,不写字。
-    inks: Inks,
-}
-
-// 毛玻璃:隔着一块表面看见糊开的背后。只有 Skia 后端画得出 `backdrop-blur`,画不出的端
-// (web,与无头测试的软件渲染)用不透明的底。由 Rust 按端写一次(crates/ui/src/lib.rs)。
+// 画不画得出 `backdrop-blur`:只有 Skia 后端行,web 与无头测试的软件渲染不行。歌词栏远处的
+// 模糊看它。由 Rust 按端写一次(crates/ui/src/lib.rs)。
 export global Glass {
     in property <bool> available: false;
-    // 高斯的标准差,不是半径。
-    out property <length> blur: root.available ? 28px : 0px;
-
-    // 底透到多少由对比度定:背后最坏的颜色糊开之后,字仍有 4.5:1、图标 3:1(tests/theme.rs)。
-    // 次要字因此比 `Theme.text-dim` 重一档,否则底得实到看不出是玻璃。
-    pure function chrome(opacity: float, dim: color) -> GlassTone {
-        return {
-            fill: Theme.raised.mix(Theme.playing.field, Theme.dark ? 0.9 : 0.92)
-                .with-alpha(root.available ? opacity : 1),
-            sheen: Theme.dark ? #ffffff0a : #ffffff4d,
-            rim: Theme.dark ? #ffffff6b : #ffffff,
-            line: Theme.line,
-            inks: Theme.inks-of(Theme.playing, Theme.dark, dim, Theme.text-dim),
-        };
-    }
-    // 沉浸层上的,不随主题翻。
-    pure function sunk(opacity: float) -> GlassTone {
-        return {
-            fill: Theme.immersive-raised.with-alpha(1).mix(Theme.immersive-field, 0.9)
-                .with-alpha(root.available ? opacity : 1),
-            sheen: #ffffff0a,
-            rim: #ffffff6b,
-            line: #ffffff14,
-            inks: Theme.immersive-inks-on-glass,
-        };
-    }
-
-    // 播放条,底下什么都可能滚过去:歌单的方封面、二维码、整块颜色的卡片都比条高,
-    // 糊开之后中间仍是原来的颜色,所以按纯黑纯白算。
-    out property <GlassTone> bar: root.chrome(0.82, Theme.dark ? #c9cad1 : #44454d);
-    // 播放条,底下只有一行行的歌:最亮的是那一列小缩略图,糊开之后至多剩一半,底可以透得多。
-    out property <GlassTone> bar-over-rows: Theme.dark
-        ? root.chrome(0.56, #d6d7dd) : root.chrome(0.62, #44454d);
-    // 抽屉:同一块材料,带字的行多,底实一些。
-    out property <GlassTone> drawer: root.chrome(0.92, Theme.dark ? #c9cad1 : #44454d);
-    // 播放页里的条与抽屉。3D 场景由用户拨动,最亮能到哪算不出来,按纯白算。
-    out property <GlassTone> immersive: root.sunk(0.8);
-    out property <GlassTone> immersive-drawer: root.sunk(0.92);
 }

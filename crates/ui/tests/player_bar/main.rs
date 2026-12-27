@@ -71,12 +71,12 @@ fn key_width(ui: &MainWindow, label: &str) -> f32 {
         .width
 }
 
-/// 环形播放键的直径。它的标签随播放态在「播放 / 暂停」之间换,
+/// 播放键的直径。它的标签随播放态在「播放 / 暂停」之间换,
 /// 任一时刻只有一个在场 —— 探针得认这一点,不能两个都要。
 fn ring_width(ui: &MainWindow) -> f32 {
     key(ui, "播放")
         .or_else(|| key(ui, "暂停"))
-        .expect("找不到环形播放键")
+        .expect("找不到播放键")
         .size()
         .width
 }
@@ -104,6 +104,27 @@ fn click_point(ui: &MainWindow, x: f32, y: f32) {
         position,
         button,
     });
+}
+
+/// 走 `ms` 毫秒。窗口宽度推出版式的那几个 `changed` 只在时钟走一步时派发。
+fn settle(ms: u64) {
+    testing::mock_elapsed_time(
+        std::time::Duration::from_millis(ms),
+    );
+}
+
+/// 有歌、窗口这么宽,版式照宽度推出来。
+fn playing_at(width: f32) -> MainWindow {
+    let ui = playing_app();
+    resize(&ui, width);
+    ui
+}
+
+fn resize(ui: &MainWindow, width: f32) {
+    ui.window()
+        .set_size(slint::LogicalSize::new(width, 900.0));
+    ui.global::<Shell>().set_compact(width < 600.0);
+    settle(0);
 }
 
 /// 往某个元素的正中真按一下。
@@ -152,7 +173,8 @@ fn drawer_shape(ui: &MainWindow) -> (f32, Vec<String>) {
     (h, rows)
 }
 
-// 断言分两份:主条本身(#85)在 `bar.rs`,抽屉那一层(#86)在 `drawer.rs`。
-// 上面这些探针两边都要,所以留在这里 —— 子模块看得见 crate 根的私有项。
+// 断言分三份:主条本身(#85)在 `bar.rs`,抽屉那一层(#86)在 `drawer.rs`,
+// 波形与拖动在 `wave.rs`。上面这些探针几边都要,所以留在这里 —— 子模块看得见 crate 根的私有项。
 mod bar;
 mod drawer;
+mod wave;

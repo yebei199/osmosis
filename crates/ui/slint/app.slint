@@ -16,6 +16,7 @@ import { TrackRow, DeviceRow, PlaylistRow, ArtistRow, ArtistRankRow, LyricRow } 
 import { Profile } from "globals/profile.slint";
 import { Player } from "globals/player.slint";
 import { Viz } from "globals/viz.slint";
+import { Waveform } from "globals/waveform.slint";
 import { Shell } from "globals/shell.slint";
 import { Library } from "globals/library.slint";
 import { Session } from "globals/session.slint";
@@ -24,7 +25,7 @@ import { PlaylistList } from "playlists.slint";
 import { ArtistList } from "artists.slint";
 import { NavItem, IconButton, Button, ButtonKind, TextField, MenuItem, Sheet } from "widgets.slint";
 import { Icon, Icons } from "icons.slint";
-import { PlayerBar, BarMetrics } from "playerbar.slint";
+import { PlayerBar } from "playerbar.slint";
 import { Theme, Type, Motion, Space, Radius, TextSize, Layout, Weight, Elevation, Glass } from "theme.slint";
 // 再导出一次:全局要从**入口文件**导出,slint 才会给 Rust 生成访问器
 // (crates/ui/src/theme.rs 靠 `ui.global::<Theme>()` 写那一位布尔值)。
@@ -39,6 +40,7 @@ export { Library }
 export { Poster }
 export { Shell }
 export { Viz }
+export { Waveform }
 import { DayNight } from "globals/daynight.slint";
 export { DayNight }
 export { Player }
@@ -83,17 +85,10 @@ export component MainWindow inherits Window {
         running: root.group-expanded && !root.group-action-pressed && !root.group-panel-open;
         triggered => { root.group-expanded = false; }
     }
-    // 控制条多宽:与页面那一列对齐。**同一时刻全应用一个数**,播放页里也是它 —— 条上摆几样、
-    // 抽屉里剩几样都看这个宽度,两处不一样宽就成了两根条(docs/adr/0029)。
-    property <length> bar-w: Shell.compact
-        ? root.width - root.safe-area-insets.left - root.safe-area-insets.right - 2 * 8px
-        : min(root.width - root.safe-area-insets.left - root.safe-area-insets.right - root.nav-w, root.content-max-w)
-            - 2 * Layout.page-x;
-    // 条底下只会滚过一行行的歌、歌手或文件,那块玻璃可以透得多(theme.slint 的 `Glass`)。
-    // 歌单是大方封面,个人、设置、已屏蔽有整块颜色;窗口矮于 520,海报也伸到条底下。
-    property <bool> playlists-shown: Library.open-playlist-name == ""
-        && (Shell.destination == 1 || (Shell.destination == 2 && Library.search-tab == 2));
-    property <bool> rows-under-bar: Shell.destination < 7 && !root.playlists-shown && root.height >= 520px;
+    // 播放条多宽:侧栏右边整整一列,手机上左右到边。**同一时刻全应用一个数**,条上摆几样、
+    // 抽屉里剩几样都看它,播放页里也是(docs/adr/0029)。
+    property <length> bar-w: root.width - root.safe-area-insets.left - root.safe-area-insets.right
+        - (Shell.compact ? 0px : root.nav-w);
     // 帧率,由 Rust 测量并推送。仅在 `Shell.show-fps` 为真时被推送。
     // 名册里除本机之外的在线设备,由信令服务端主动推送(见 crates/syncplay)。
 
@@ -661,14 +656,11 @@ export component MainWindow inherits Window {
                             // **一个实例管所有目的地** —— 不是每页各摆一根:各摆一根就有各自的
                             // 容器内缩与各自的形态,而那正是用户点名的「不统一」(docs/adr/0029)。
                             // 播放页开着时让位:覆层整个盖住这一层,它自己带一根同样的条。
-                            // 页面从它底下滚过去,条自己是一块玻璃(glass.slint),中间不再垫别的。
+                            // 贴着这一列的底边,页面从它底下滚过去。
                             if Player.has-track && !Shell.play-page-open: PlayerBar {
-                                x: panel.x + (panel.width - self.width) / 2;
-                                // 间隙与 BarMetrics.bottom-gap 是同一个数:页面按它留空,
-                                // 条按它落位,两边对不上就会差出一条缝或者压住一行。
-                                y: panel.y + panel.height - self.height - BarMetrics.bottom-gap;
+                                x: panel.x;
+                                y: panel.y + panel.height - self.height;
                                 width-cap: root.bar-w;
-                                glass: root.rows-under-bar ? Glass.bar-over-rows : Glass.bar;
                             }
 
                             // 「更多」面板:盖在内容区上,贴着底栏上沿。只在紧凑版式出现。

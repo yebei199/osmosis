@@ -1,0 +1,16 @@
+import { Player } from "player.slint";
+
+// 一首歌各处有多响,与它是哪一首的。`levels` 是固定份数的 0..=1(crates/audio/src/loudness.rs)。
+export struct SongLevels { track: string, levels: [float] }
+
+// 播放条上那排网点波形的数据(docs/adr/0050)。
+export global Waveform {
+    // 最近量好的那一首。唯一写者是 crates/ui/src/music/waveform.rs。
+    in property <SongLevels> measured;
+    // 量的正是在放的这一首。换了歌它当场变假,上一首的起伏贴不到新歌上。
+    out property <bool> ready: Player.now-id != "" && root.measured.track == Player.now-id;
+
+    // 画成一张只有透明度的图,颜色由用的地方上(crates/ui/src/imagery/wave.rs)。
+    // 参数:响度、几列、几行、一格几个物理像素、放没放过、长到几成(0 = 每列一样大)。
+    pure callback dots([float], int, int, int, bool, float) -> image;
+}

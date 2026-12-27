@@ -5,17 +5,24 @@
 //! 的绝对读数,得在同一个钟上比。
 
 /// `CLOCK_MONOTONIC`,纳秒。
+pub fn monotonic_ns() -> i64 {
+    read(libc::CLOCK_MONOTONIC)
+}
+
+/// 本线程到此刻用掉的 CPU 时间,纳秒。读不出来给 0。
+pub(crate) fn thread_cpu_ns() -> u64 {
+    read(libc::CLOCK_THREAD_CPUTIME_ID).max(0) as u64
+}
+
 // 64 位目标上 `time_t` 就是 i64,32 位(armv7)上是 i32:转换得留着。
 #[allow(clippy::useless_conversion)]
-pub fn monotonic_ns() -> i64 {
+fn read(clock: libc::clockid_t) -> i64 {
     let mut ts = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,
     };
     // SAFETY: 传入的是栈上一个有效的 timespec,clock_gettime 只往里写。
-    unsafe {
-        libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts)
-    };
+    unsafe { libc::clock_gettime(clock, &mut ts) };
     i64::from(ts.tv_sec) * 1_000_000_000
         + i64::from(ts.tv_nsec)
 }

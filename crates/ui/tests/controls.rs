@@ -191,12 +191,3 @@ fn the_ring_play_key_still_toggles_playback() {
         "值该纹丝不动 —— 写它是 Rust 的活"
     );
 }
-
-// 「拖动时不被每秒的位置刷新拽回去」这一条**没有测试**。
-//
-// 骨架里原本有它,写不出来:无头测试驱动不了真实指针,而 ProgressBar 既不是
-// 独立编译的类型(build.rs 只编 app.slint)、又长在一个 `if` 里,Rust 侧
-// 引用不到它的属性。造一条只断言"属性没被改写"的测试等于自欺,故不留。
-//
-// 那一行因此写成声明式的 `dragging ? drag-ratio : ratio`(见 controls.slint),
-// 靠形状而不是靠断言;改它要手动验一次:拖住不放,看滑块会不会自己往回跳。

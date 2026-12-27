@@ -7,6 +7,8 @@
 //! 两个来源,所以它们会对不上:解码器回读时位置可能略微越过总长,而平台偶尔
 //! 干脆不给总长。两种情况都在这里收干净,不留给界面去判。
 
+use slint::ComponentHandle as _;
+
 /// 一个时间点写成 `分:秒`,秒补零。
 ///
 /// 不写小时:超过一小时的单曲不是这个应用要处理的东西,而为它多一段
@@ -20,23 +22,28 @@ pub fn clock(seconds: f64) -> String {
     format!("{}:{:02}", total / 60, total % 60)
 }
 
-/// 进度那一行:`已放 / 总长`。
-///
-/// 总长不知道(平台没给,`duration_ms` 为 0)时**只给已放的那一半** ——
-/// 写成 "1:23 / 0:00" 是在说一句假话,而那句假话看起来像个 bug。
-pub fn progress_text(
+/// 总长那一格。不知道(平台没给,`duration_ms` 为 0)时是空的 ——
+/// 写成 "0:00" 是在说一句假话,而那句假话看起来像个 bug。
+fn total(duration_ms: i64) -> String {
+    if duration_ms <= 0 {
+        return String::new();
+    }
+    clock(duration_ms as f64 / 1000.0)
+}
+
+/// 把放到哪、总长多少推给播放条。三个写者(本机、停着、遥控)都走这里。
+pub fn push(
+    ui: &crate::MainWindow,
     position_secs: f64,
     duration_ms: i64,
-) -> String {
-    if duration_ms <= 0 {
-        return clock(position_secs);
-    }
-
-    format!(
-        "{} / {}",
-        clock(position_secs),
-        clock(duration_ms as f64 / 1000.0)
-    )
+) {
+    let player = ui.global::<crate::Player>();
+    player.set_progress_ratio(ratio(
+        position_secs,
+        duration_ms,
+    ));
+    player.set_elapsed_text(clock(position_secs).into());
+    player.set_total_text(total(duration_ms).into());
 }
 
 /// 进度条填到几分之几,0.0 到 1.0。
@@ -125,32 +132,22 @@ mod tests {
         );
     }
 
-    /// 进度文案是 已放/总长,分:秒,秒补零。
+    /// 放到哪与总长都写成 分:秒,秒补零。
     ///
     /// 补零不是好看:"3:7" 会被读成三分七秒还是三分七十秒,取决于读的人。
     #[test]
-    fn progress_text_reads_as_minutes_and_seconds() {
-        assert_eq!(
-            progress_text(7.0, 221_000),
-            "0:07 / 3:41"
-        );
-        assert_eq!(
-            progress_text(221.0, 221_000),
-            "3:41 / 3:41"
-        );
-        assert_eq!(
-            progress_text(0.0, 60_000),
-            "0:00 / 1:00"
-        );
+    fn times_read_as_minutes_and_seconds() {
+        assert_eq!(clock(7.0), "0:07");
+        assert_eq!(clock(221.0), "3:41");
+        assert_eq!(total(221_000), "3:41");
+        assert_eq!(total(60_000), "1:00");
     }
 
-    /// 平台没给总长时只显示已放的那一半。
-    ///
-    /// "1:23 / 0:00" 是在说一句假话,而那句假话看起来像个 bug。
+    /// 平台没给总长时那一格空着,不写 "0:00"。
     #[test]
     fn an_unknown_duration_shows_only_the_elapsed_side() {
-        assert_eq!(progress_text(83.0, 0), "1:23");
-        assert_eq!(progress_text(83.0, -1), "1:23");
+        assert_eq!(total(0), "");
+        assert_eq!(total(-1), "");
     }
 
     /// 比例夹在 0..=1。

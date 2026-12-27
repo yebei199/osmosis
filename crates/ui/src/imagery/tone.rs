@@ -395,6 +395,14 @@ mod tests {
                 "{what} dark={dark} 主按钮融进了海报底: {apart}"
             );
         }
+        // 播放条铺的是深色那一档的暗部,开着的图标与放过的网点压在它上面(theme.slint 的 `strip`)
+        if dark {
+            let lit = wcag(tone.accent_ink, tone.deep);
+            assert!(
+                lit >= 4.5,
+                "{what} 条上的强调色: {lit}"
+            );
+        }
         let white = Color::from_rgb_u8(255, 255, 255);
         let glow = wcag(tone.glow, white);
         assert!(

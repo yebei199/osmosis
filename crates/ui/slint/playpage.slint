@@ -158,7 +158,7 @@ export component PlayPage inherits FocusScope {
     in property <length> safe-right;
     in property <length> safe-top;
     in property <length> safe-bottom;
-    // 控制条内缩,由窗口根给 —— 全应用一个数。
+    // 页面上那根条多宽,由窗口根给:条上摆几样在这里也照它。
     in property <length> bar-w;
 
     // ── 分地方 ──
@@ -439,7 +439,8 @@ export component PlayPage inherits FocusScope {
             Theme.immersive.with-alpha((root.flowing ? 0.7 : 0.95) * (1 - root.word-presence)) 100%);
     }
 
-    // 走进封面:顶上那排与播放条后面各压一层暗,封面再亮也读得清。跟着它们一起淡,中间留给字。
+    // 走进封面:顶上那排与播放条后面各压一层暗,封面再亮也读得清 —— 条自己不铺底,
+    // 到条的上沿就得压够。跟着它们一起淡,中间留给字。
     if root.entered && Viz.staged: head-veil := Rectangle {
         y: 0px;
         width: 100%;
@@ -458,8 +459,8 @@ export component PlayPage inherits FocusScope {
         opacity: root.chrome;
         background: @linear-gradient(180deg,
             Theme.immersive.with-alpha(0) 0%,
-            Theme.immersive.with-alpha(0.62) 50%,
-            Theme.immersive.with-alpha(0.72) 100%);
+            Theme.immersive.with-alpha(0.76) 44%,
+            Theme.immersive.with-alpha(0.86) 100%);
     }
 
     // 宽版式的歌词栏压在地形上:从栏的左边起往右加深。
@@ -687,23 +688,22 @@ export component PlayPage inherits FocusScope {
     }
 
     // 竖向进度滑条与右缘时间读数已退场(docs/adr/0029):同一页两套 seek 面
-    // (槽宽、颜色、把手规则各一套)、同一个时间读数显示两遍。seek 归条上
-    // 那道细轨,时间归条上那一行。
+    // (槽宽、颜色、把手规则各一套)、同一个时间读数显示两遍。seek 与时间都归条上那一排。
 
     // 功能层:全应用共用的那一条(playerbar.slint)。这里只管摆位置,
     // 尺寸一概归组件自己 —— 一根条到处一样(docs/adr/0029)。
     // 功能永远在最上层 2D、点得到 —— docs/adr/0010。
     //
-    // **不许套布局。** 条身的高度随抽屉开合变(收起 62px,展开 262px),而布局
-    // 会拿自己那一格的高度把它焊死;条内所有摆位都按 parent.height 算,于是抽屉
-    // 从条的位置往下铺、盖住主条、越过窗口下缘。按下缘定位、高度让组件自己说,
-    // 抽屉才向上长 —— 壳里那根(app.slint)一直是这么摆的。
+    // **不许套布局。** 条身的高度随抽屉开合变,而布局会拿自己那一格的高度把它焊死;
+    // 条内所有摆位都按 parent.height 算,于是抽屉从条的位置往下铺、盖住主条、越过窗口下缘。
+    // 按下缘定位、高度让组件自己说,抽屉才向上长 —— 壳里那根(app.slint)一直是这么摆的。
     player-bar := PlayerBar {
         immersive: true;
-        x: (parent.width - self.width) / 2;
-        y: parent.height - self.height - root.safe-bottom - BarMetrics.bottom-gap;
-        // 与壳里那根同一个内缩常量,不再各给各的(docs/adr/0029)。
-        width-cap: root.bar-w;
+        x: root.safe-left;
+        y: parent.height - self.height - root.safe-bottom;
+        // 这里没有侧栏,条铺满整窗,封面落在左下角;摆几样仍照页面那一列。
+        width-cap: root.width - root.safe-left - root.safe-right;
+        column: root.bar-w;
         opacity: root.chrome;
     }
 
