@@ -1,13 +1,14 @@
-// 桌面构建能用多少资源。依据是 2026-12-27 在 pc3(28 核、31 GiB)上用 v0.6.0 冷编的实测。
+// 桌面构建能用多少资源。依据是 2026-12-27 在 pc3(28 核、31 GiB)上的实测。
 export const CONTAINER_NAME = "osmosis-release-build";
 
 /**
  * 容器的内存上限,也是向 heavy-run 预留的数:两处取同一个值。
  *
- * 实测进程自己最多占 6.8 GiB(9 个 rustc 并行时,不是最后的 fat LTO),连文件缓存峰值 7.8 GiB。
- * 取 9 GiB,留约三成余量(这个上限下冷编过一遍,没有被杀的进程),同时还放得下另一个默认大小(9.3 GiB)的任务,预算是 18.7 GiB。
+ * 进程自己最多占 9.9 GiB(v0.7.0):bevy_pbr、ui、bevy_render 这几个最大的 crate 撞在一起编的时候。撞不撞得上看排程,
+ * v0.6.0 那次没撞上,只有 6.8 GiB,照它定的 9 GiB 上限在 v0.7.0 编不动。取 14 GiB,留约四成余量;机器的重活预算是
+ * 18.7 GiB,编的这几分钟里放不下另一个默认大小(9.3 GiB)的任务。贴着上限会怎样见 memory-guard.ts。
  */
-export const MEMORY = "9G";
+export const MEMORY = "14G";
 
 /** 28 核的三分之一,与 heavy-run 给共享任务的份额一致。cargo 按它定并行数,内存峰值也随它涨。 */
 export const CPUS = 9;

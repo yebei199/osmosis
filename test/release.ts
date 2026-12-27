@@ -5,12 +5,13 @@
 //   bun test/release.ts
 //
 // 覆盖:从零发一版、草稿接着传、已公开且一致就不动、不一致就停、产物校验不过不发布、版本对不上不编、
-// 没有说明文件不发、镜像失败或等不到照发、没提交的改动不进产物、中途挪 tag 不公开。
+// 没有说明文件不发、镜像失败或等不到照发、没提交的改动不进产物、中途挪 tag 不公开、内存贴着上限就停。
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { guardMemory } from "../release/memory-guard.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const work = mkdtempSync(join(tmpdir(), "osmosis-release-test-"));
@@ -347,6 +348,30 @@ for (const [name, world] of MISSING_IMAGES) {
   const r = c.run("build");
   check("成功,四份产物齐", r.ok && ASSETS.every((n) => existsSync(join(c.dir, "out", TAG, n))), r.output);
   check("完全没碰 GitHub", !r.calls.includes("gh "), r.calls);
+}
+
+{
+  console.log("内存看门");
+  /** 依次给出这些进程内存(上限 100),读完停在最后一个;返回停过几次、见过的最大值。 */
+  const watch = async (shares: (number | undefined)[]) => {
+    let at = 0;
+    let stops = 0;
+    const read = () => {
+      const anon = shares[Math.min(at++, shares.length - 1)];
+      return anon === undefined ? "" : `anon ${anon}\nfile 3\nanon_thp 7\n100\n`;
+    };
+    const guard = guardMemory(read, () => stops++, 1);
+    while (stops === 0 && at < shares.length + 20) await new Promise((done) => setTimeout(done, 1));
+    // 多等一会儿,停过之后不该再停第二次
+    await new Promise((done) => setTimeout(done, 20));
+    guard.end();
+    return { stops, peak: guard.peak() };
+  };
+  const stuck = await watch([50, 96]);
+  check("贴着上限不降:停一次", stuck.stops === 1 && stuck.peak === 96, JSON.stringify(stuck));
+  const dips = await watch([96, 96, 96, 96, 96, 80, 96, 96, 96, 96, 96, 80]);
+  check("中间降下来过就重新数", dips.stops === 0 && dips.peak === 96, JSON.stringify(dips));
+  check("读不出来不当成满", (await watch([undefined])).stops === 0);
 }
 
 console.log(failures === 0 ? "==> 全部通过" : `==> ${failures} 处失败`);
