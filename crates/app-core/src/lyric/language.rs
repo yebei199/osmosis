@@ -1,5 +1,6 @@
 //! 歌词给人看什么:中文原文整首不显示,中文译文整份去掉(ADR 0045)。
 
+use super::interleaved::without_interleaved_glosses;
 use crate::LyricLineDto;
 
 /// 假名或谚文占到全部字数的这个百分比,就算「成规模」。
@@ -11,8 +12,10 @@ const SCRIPT_PERCENT: usize = 10;
 /// 把收到的整首歌词变成给人看的那一份:原文是中文给空表,
 /// 译文是中文则去掉全部译文,其余原样。两份各看各的全部文字。
 pub fn shown_lyric(
-    mut lines: Vec<LyricLineDto>,
+    lines: Vec<LyricLineDto>,
 ) -> Vec<LyricLineDto> {
+    // 先摘混在原文里的译文:译文加署名会过半,外文歌就被当成中文歌藏掉
+    let mut lines = without_interleaved_glosses(lines);
     if is_chinese(
         lines.iter().map(|line| line.text.as_str()),
     ) {
@@ -33,7 +36,7 @@ pub fn shown_lyric(
 /// 一段文字按文字种类数出来的量。汉字、假名、谚文按字数,
 /// 别的字母文字按词数 —— 一个英文词与一个汉字分量相当,按字母数会压倒汉字。
 #[derive(Default)]
-struct Tally {
+pub(super) struct Tally {
     han: usize,
     kana: usize,
     hangul: usize,
@@ -41,7 +44,7 @@ struct Tally {
 }
 
 impl Tally {
-    fn of(text: &str) -> Self {
+    pub(super) fn of(text: &str) -> Self {
         let mut tally = Self::default();
         let mut in_word = false;
         for ch in text.chars() {
@@ -90,8 +93,42 @@ impl Tally {
         tally
     }
 
-    fn total(&self) -> usize {
+    pub(super) fn total(&self) -> usize {
         self.han + self.kana + self.hangul + self.words
+    }
+
+    /// 以汉字为主。
+    pub(super) fn is_han(&self) -> bool {
+        self.han > self.kana + self.hangul + self.words
+    }
+
+    /// 假名成规模。整首合起来问才准。
+    pub(super) fn is_japanese(&self) -> bool {
+        self.sizable(self.kana)
+    }
+
+    /// 谚文成规模。整首合起来问才准。
+    fn is_korean(&self) -> bool {
+        self.sizable(self.hangul)
+    }
+
+    fn sizable(&self, count: usize) -> bool {
+        count > 0
+            && count * 100 >= self.total() * SCRIPT_PERCENT
+    }
+}
+
+impl<'a> std::iter::Sum<&'a Tally> for Tally {
+    fn sum<I: Iterator<Item = &'a Tally>>(
+        tallies: I,
+    ) -> Self {
+        tallies.fold(Self::default(), |mut all, tally| {
+            all.han += tally.han;
+            all.kana += tally.kana;
+            all.hangul += tally.hangul;
+            all.words += tally.words;
+            all
+        })
     }
 }
 
@@ -102,30 +139,17 @@ impl Tally {
 fn is_chinese<'a>(
     texts: impl Iterator<Item = &'a str>,
 ) -> bool {
-    let mut all = Tally::default();
-    let mut content_lines = 0;
-    let mut han_lines = 0;
-    for text in texts {
-        let line = Tally::of(text);
-        if line.total() == 0 {
-            continue;
-        }
-        content_lines += 1;
-        if line.han > line.kana + line.hangul + line.words {
-            han_lines += 1;
-        }
-        all.han += line.han;
-        all.kana += line.kana;
-        all.hangul += line.hangul;
-        all.words += line.words;
-    }
+    let sung: Vec<Tally> = texts
+        .map(Tally::of)
+        .filter(|line| line.total() > 0)
+        .collect();
+    let han_lines =
+        sung.iter().filter(|line| line.is_han()).count();
+    let all: Tally = sung.iter().sum();
 
-    let sizable = |count: usize| {
-        count * 100 >= all.total() * SCRIPT_PERCENT
-    };
-    han_lines * 2 > content_lines
-        && !sizable(all.kana)
-        && !sizable(all.hangul)
+    han_lines * 2 > sung.len()
+        && !all.is_japanese()
+        && !all.is_korean()
 }
 
 #[cfg(test)]

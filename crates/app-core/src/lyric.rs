@@ -5,6 +5,7 @@
 
 use crate::LyricLineDto;
 
+mod interleaved;
 mod language;
 pub use language::shown_lyric;
 

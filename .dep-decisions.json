@@ -156,10 +156,10 @@
     "date": "2026-12-16"
   },
   "rust:tokio": {
-    "version": "1.55.0",
+    "version": "1.55.1",
     "verdict": "upgrade",
-    "reason": "修读写与进程回收的小问题，没用 full 特性，parking_lot 改动不影响",
-    "date": "2026-12-26"
+    "reason": "兼容的小修,随 v0.10.1",
+    "date": "2026-12-28"
   },
   "rust:tokio-tungstenite": {
     "version": "0.30.0",
@@ -240,5 +240,10 @@
     "verdict": "fix",
     "reason": "用户决定随 v0.3.6 升级有修复的依赖",
     "date": "2026-12-16"
+  },
+  "vuln:RUSTSEC-2026-0724": {
+    "verdict": "fix",
+    "reason": "Slint 窗口后端(i-slint-backend-winit)带进来的 zbus 5.19,上游还没升到 6.9,另跟;自己用的已是 6.9.0",
+    "date": "2026-12-28"
   }
 }
