@@ -12,8 +12,13 @@ use type_setting::TypeSpec;
 
 /// 字此刻有多显,`0..=1`。界面还没量出来的坏值当没有字。
 pub(crate) fn presence(stage: &WordStage) -> f32 {
-    if stage.presence.is_finite() {
-        stage.presence.clamp(0.0, 1.0)
+    share(stage.presence)
+}
+
+/// 界面报来的一个几成,收进 `0..=1`;非有限的坏值当 0。
+pub(crate) fn share(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(0.0, 1.0)
     } else {
         0.0
     }

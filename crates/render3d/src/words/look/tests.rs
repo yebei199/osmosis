@@ -18,6 +18,8 @@ fn frame() -> WordsFrame<'static> {
             gloss_size: 0.04,
             width: 0.88,
             presence: 1.0,
+            next_y: 0.85,
+            open: 1.0,
             ..Default::default()
         },
         ..Default::default()
@@ -29,9 +31,8 @@ fn sheet() -> Sheet {
     Sheet {
         size: Vec2::new(800.0, 200.0),
         first_line_y: 70.0,
-        ink: Rect::new(20.0, 20.0, 780.0, 120.0),
+        ink: [20.0, 780.0],
         em: 90.0,
-        dot: 3.0,
     }
 }
 
@@ -42,20 +43,170 @@ fn assert_near(got: f32, expected: f32) {
     );
 }
 
-/// 界面说第一行字的中线在哪,它就在哪;左右居中;一个像素对一个像素。
-#[test]
-fn the_first_line_lands_where_the_ui_said() {
-    let room = Room::new(&frame(), SIZE);
-    let at = room.origin(&sheet());
-    assert_near(at.y + 70.0, 0.6 * 900.0);
-    assert_near(at.x + 400.0, 800.0);
+fn written_in(
+    frame: &WordsFrame<'_>,
+    lines: [Option<&Sheet>; 3],
+    since: f32,
+    shown: f32,
+) -> Uniforms {
+    let room = Room::new(frame, SIZE);
+    let mut look = Uniforms::default();
+    look.write(&room, lines, since, shown);
+    look
+}
 
+fn written(
+    lines: [Option<&Sheet>; 3],
+    since: f32,
+) -> Uniforms {
+    written_in(&frame(), lines, since, 1.0)
+}
+
+/// 三句都有时,第 `i` 句第一行的中线在画布哪一行。
+fn middle(look: &Uniforms, i: usize) -> f32 {
+    look.place[i].y + 70.0 * look.place[i].z
+}
+
+/// 站稳的当前句:第一行中线在界面说的地方,左右居中,原大,对齐到整像素。
+#[test]
+fn the_standing_line_lands_where_the_ui_said() {
     let odd = Sheet {
         size: Vec2::new(801.0, 200.0),
         first_line_y: 70.3,
         ..sheet()
     };
-    assert_eq!(room.origin(&odd).fract(), Vec2::ZERO);
+    let look = written([None, Some(&odd), None], 5.0);
+    let place = look.place[1];
+    assert_eq!(place.z, 1.0);
+    assert_eq!(
+        Vec2::new(place.x, place.y).fract(),
+        Vec2::ZERO
+    );
+    assert!((place.y + 70.3 - 540.0).abs() <= 0.5);
+    assert!((place.x + 400.5 - 800.0).abs() <= 0.5);
+}
+
+/// 当前句从挂着的位置和大小出发,移上去变成原大;路上不取整。
+#[test]
+fn the_current_line_rises_from_where_it_hung() {
+    let sheet = sheet();
+    let all = [Some(&sheet); 3];
+    let start = written(all, 0.0);
+    assert_near(start.place[1].z, 0.6);
+    assert_near(middle(&start, 1), 0.85 * 900.0);
+    assert_near(start.place[1].x, 800.0 - 240.0);
+    assert_near(start.ink[1].y, 0.0);
+
+    let halfway = written(all, 0.35);
+    assert_near(halfway.place[1].z, 0.8);
+    assert_near(middle(&halfway, 1), 0.725 * 900.0);
+
+    let done = written(all, 2.0);
+    assert_near(done.place[1].z, 1.0);
+    assert_near(middle(&done, 1), 540.0);
+    assert_near(done.ink[1].y, 1.0);
+    assert_near(done.ink[1].z, 0.62);
+}
+
+/// 离场的原地淡掉。
+#[test]
+fn a_leaving_line_fades_where_it_stood() {
+    let sheet = sheet();
+    let line = [Some(&sheet), None, None];
+    let start = written(line, 0.0);
+    let gone = written(line, 0.4);
+    assert_near(start.place[0].w, 1.0);
+    assert_near(gone.place[0].w, 0.0);
+    assert_eq!(start.place[0].y, gone.place[0].y);
+    assert_near(middle(&gone, 0), 540.0);
+}
+
+/// 下一句小一号、暗一些、不点亮;刚出现时低一点,随挂出来的程度浮上来。
+#[test]
+fn the_next_line_floats_up_under_the_current_one() {
+    let sheet = sheet();
+    let all = [None, Some(&sheet), Some(&sheet)];
+    let half = written_in(&frame(), all, 5.0, 0.5);
+    let full = written_in(&frame(), all, 5.0, 1.0);
+    assert_near(full.place[2].z, 0.6);
+    assert_near(full.place[2].w, 1.0);
+    assert_near(half.place[2].w, 0.5);
+    assert_near(middle(&full, 2), 765.0);
+    assert_near(middle(&half, 2), 765.0 + 0.025 * 900.0);
+    assert_near(full.ink[2].y, 0.0);
+    assert_near(full.ink[2].z, 0.68);
+}
+
+/// 当前句有两行原文时整句往上让,底边不碰挂着的下一句;下一句的位置不因它而变。
+/// 离场时停在让过的那个位置,不跳回去。
+#[test]
+fn a_tall_line_makes_room_upwards() {
+    let tall = Sheet {
+        size: Vec2::new(800.0, 340.0),
+        ..sheet()
+    };
+    let small = sheet();
+    let look =
+        written([None, Some(&tall), Some(&small)], 5.0);
+    let bottom = look.place[1].y + 340.0;
+    assert!(bottom < look.place[2].y);
+    assert!(middle(&look, 1) < 540.0);
+    assert_near(middle(&look, 2), 765.0);
+
+    let next =
+        written([Some(&tall), Some(&small), None], 0.0);
+    assert_near(next.place[0].y, look.place[1].y);
+    assert_near(middle(&next, 1), 765.0);
+}
+
+/// 收起字的路上实字先淡;场景收成一张封面时不挂下一句。
+#[test]
+fn letters_fade_first_and_a_shut_scene_hangs_nothing() {
+    let sheet = sheet();
+    let all = [None, Some(&sheet), Some(&sheet)];
+    let mut fading = frame();
+    fading.words.presence = 0.6;
+    let look = written_in(&fading, all, 5.0, 1.0);
+    assert_near(look.place[1].w, 0.0);
+
+    let mut shut = frame();
+    shut.words.open = 0.0;
+    let look = written_in(&shut, all, 5.0, 1.0);
+    assert_near(look.place[1].w, 1.0);
+    assert_near(look.place[2].w, 0.0);
+}
+
+/// 收成一张封面:远近与旋开都没有。坏值当收着。
+#[test]
+fn a_shut_scene_is_flat_and_still() {
+    for (open, share) in [
+        (1.0, 1.0),
+        (0.5, 0.5),
+        (f32::NAN, 0.0),
+        (3.0, 1.0),
+    ] {
+        let mut frame = frame();
+        frame.words.open = open;
+        let room = Room::new(&frame, SIZE);
+        let mut look = Uniforms::cover(
+            &room,
+            &Motion::default(),
+            &Turnover::<()>::default(),
+        );
+        look.scenery(0.8, 0.6, 7);
+        assert_near(look.open, share);
+        assert_near(look.risen, 0.8 * share);
+        assert_near(look.whirl, 0.6 * share);
+        assert_eq!(look.seed, 7);
+    }
+}
+
+/// FNV-1a 的公开测试向量,取低 16 位。
+#[test]
+fn the_seed_follows_the_cover() {
+    assert_eq!(seed_of(b""), 0x9DC5);
+    assert_eq!(seed_of(b"a"), 0x292C);
+    assert_eq!(seed_of(b"foobar"), 0xF968);
 }
 
 /// 字号按窗高、行宽按窗宽换成像素。
@@ -85,78 +236,33 @@ fn hidden_or_broken_words_are_not_set() {
     assert!(hidden(|words| words.line_y = f32::NAN));
 }
 
-/// 去拼字的取自字背后那一片:字往下挪,取的也往下挪;字正压着封面中心时就是正中。
-#[test]
-fn the_clearing_is_behind_the_words() {
-    let centre = |line_y: f32| {
-        let mut frame = frame();
-        frame.words.line_y = line_y;
-        Room::new(&frame, SIZE).clearing(&sheet()).centre
-    };
-    // 封面中心在 405 像素;整块字高 200,中线比第一行低 30。
-    assert_near(centre((405.0 - 30.0) / 900.0), 0.5);
-    // 封面高 540 像素:字往下挪半个封面,就在封面底边。
-    assert_near(
-        centre((405.0 - 30.0 + 270.0) / 900.0),
-        1.0,
-    );
-}
-
-/// 实字等粒子快到齐才从左边开始显,译文更晚;最后都全显出来。
-#[test]
-fn letters_wait_for_the_grains() {
-    let early = Show::coming(FLY * 0.5);
-    assert!(early.along < 0.0);
-    assert_eq!(early.gloss, 0.0);
-    let late = Show::coming(60.0);
-    assert!(late.along > 2.0);
-    assert_near(late.words, 0.92);
-    assert_near(late.gloss, 0.8);
-}
-
-/// 离场的一句先是全显着的,很快淡干净,不与新的一句叠着。
-#[test]
-fn a_leaving_line_fades_out_quickly() {
-    let start = Show::leaving(0.0);
-    assert_near(start.words, 0.92);
-    assert_near(start.gloss, 0.8);
-    let gone = Show::leaving(0.3);
-    assert_eq!((gone.words, gone.gloss), (0.0, 0.0));
-}
-
-fn written(
-    lines: [Option<&Sheet>; 2],
-    since: f32,
-) -> Uniforms {
-    let room = Room::new(&frame(), SIZE);
-    let mut look = Uniforms::default();
-    look.write(&room, lines, since);
-    look
-}
-
-/// 字后面那片压暗:有字就暗,一句接一句时一直暗着不闪,飞回封面后亮回来。
+/// 字后面那片压暗:有字就暗,一句接一句时一直暗着不闪,唱完亮回来。
 #[test]
 fn the_cover_dims_only_behind_words() {
     let sheet = sheet();
     let line = Some(&sheet);
     for since in [0.0, 0.3, 0.6, 5.0] {
-        let hush = written([line, line], since).hush;
+        let hush = written([line, line, None], since).hush;
         assert_near(hush, 1.0);
     }
-    assert_near(written([None, line], 0.0).hush, 0.0);
-    assert_near(written([None, line], 5.0).hush, 1.0);
-    assert_near(written([line, None], 5.0).hush, 0.0);
-    assert_near(written([None, None], 5.0).hush, 0.0);
+    let hush = |lines, since| written(lines, since).hush;
+    assert_near(hush([None, line, None], 0.0), 0.0);
+    assert_near(hush([None, line, None], 5.0), 1.0);
+    assert_near(hush([line, None, None], 5.0), 0.0);
+    // 只挂着下一句,台上没有字。
+    assert_near(hush([None, None, line], 5.0), 0.0);
 }
 
 /// 没有的那一句各项是 0,着色器据此不画它。
 #[test]
 fn an_absent_line_is_all_zeros() {
     let sheet = sheet();
-    let look = written([None, Some(&sheet)], 1.0);
-    assert_eq!(look.ink[0], Vec4::ZERO);
-    assert_eq!(look.show[0], Vec4::ZERO);
-    assert_eq!(look.ink[1].z, 90.0);
+    let look = written([None, Some(&sheet), None], 1.0);
+    for i in [0, 2] {
+        assert_eq!(look.place[i], Vec4::ZERO);
+        assert_eq!(look.ink[i], Vec4::ZERO);
+    }
+    assert_eq!(look.ink[1].x, 90.0);
 }
 
 /// 封面中心换算过去,再按着色器的投影换回来,还是界面说的那一点。

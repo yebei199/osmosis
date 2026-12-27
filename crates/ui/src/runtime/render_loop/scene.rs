@@ -257,6 +257,8 @@ fn word_stage(viz: &Viz<'_>) -> VizWordStage {
         presence,
         top,
         bottom,
+        next_y,
+        open,
     } = viz.get_word_stage();
     VizWordStage {
         line_y,
@@ -266,6 +268,8 @@ fn word_stage(viz: &Viz<'_>) -> VizWordStage {
         presence,
         top,
         bottom,
+        next_y,
+        open,
     }
 }
 

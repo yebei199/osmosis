@@ -30,7 +30,7 @@
 - [0010 装饰入 3D,功能留 2D](0010-play-page-decoration-in-3d-function-in-2d.md)(歌词怎么摆归 0046、0047)
 - [0041 封面实物这个效果](0041-the-cover-as-an-object-is-the-default-effect.md)(背景与版式由 0046 修订,默认档由 0047 取代)
 - [0046 封面与歌词同在一页,各占一块](0046-cover-and-lyrics-share-the-play-page.md)(由 0047 修订)
-- [0047 歌词由封面的粒子拼成](0047-lyrics-are-made-of-the-cover.md)
+- [0047 歌词与封面同在一片粒子里](0047-lyrics-are-made-of-the-cover.md)
 - [0045 中文歌词与中文译文不显示](0045-chinese-lyrics-are-not-shown.md)
 - 已被 0041 取代:[0014 视觉预设只留一档](0014-one-visual-preset-with-the-seam-left-in-place.md)
 - 已被 0047 取代:[0012 封面点云是一个 mesh](0012-cover-point-cloud-is-one-mesh-in-the-bevy-scene.md)

@@ -216,20 +216,27 @@ export component PlayPage inherits FocusScope {
     property <length> solo-top: root.head + (root.room - solo-title.height
         - root.solo-side * (1 + root.reflection)) * (Shell.compact ? 0.35 : 0.5);
 
-    // 只看一句:封面占到窗高的三分之二,中间略偏上。
-    property <length> single-side: min(root.height * 0.66, root.width * 0.8, root.room);
-    property <length> single-y: clamp(root.height * 0.45,
+    // 化字只看一句:场景铺开,封面大过能用的地方,边上化开,伸到条后面没关系。
+    property <bool> spread: root.single && Viz.viz-effect == 0;
+    // 走进封面只看一句:封面占到窗高的三分之二,中间略偏上。
+    property <length> single-side: root.spread ? min(root.height * 0.86, root.width * 0.95)
+        : min(root.height * 0.66, root.width * 0.8, root.room);
+    property <length> single-y: root.spread ? root.height * 0.46 : clamp(root.height * 0.45,
         root.head + root.single-side / 2,
         max(root.head + root.single-side / 2, root.foot - root.single-side / 2));
 
-    // 字横在封面靠下处,窄屏压在封面下沿。字号按窗高,窄了按窗宽封顶,一行总排得下七个汉字;
-    // 再给两行原文加两行译文留够高,不压到播放条。
-    property <length> word-y: root.single-y + root.single-side * (Shell.compact ? 0.43 : 0.17);
+    // 字横在封面靠下处。字号按窗高,窄了按窗宽封顶,一行总排得下七个汉字;再留够高,不压到播放条:
+    // 化字要放下一行原文一行译文、外加挂着的下一句(共 3.15 个字号;原文有两行的往上让,见 render3d 的 words/look.rs),走进封面是两行原文两行译文。
+    property <length> word-y: root.spread ? root.height * 0.62
+        : root.single-y + root.single-side * (Shell.compact ? 0.43 : 0.17);
     property <length> word-size: max(0px, min(
-        root.height * 0.098, root.width * 0.125, (root.foot - root.word-y) / 3));
+        root.height * (root.spread ? 0.082 : 0.098), root.width * 0.125,
+        (root.foot - root.word-y) / (root.spread ? 3.15 : 3)));
+    property <length> next-y: root.word-y + root.word-size * 2.35;
     // 展开时粒子先回封面,歌词栏随后淡入。
     property <float> word-presence: root.single && !Viz.queue-page-open ? 1 : 0;
-    animate word-presence { duration: Motion.stage; easing: Motion.ease; }
+    property <float> word-open: root.columned ? 0 : 1;
+    animate word-presence, word-open { duration: Motion.stage; easing: Motion.ease; }
     property <WordStage> word-stage: {
         line-y: root.word-y / max(1px, root.height),
         size: root.word-size / max(1px, root.height),
@@ -238,6 +245,8 @@ export component PlayPage inherits FocusScope {
         presence: root.word-presence,
         top: root.head / max(1px, root.height),
         bottom: root.foot / max(1px, root.height),
+        next-y: root.next-y / max(1px, root.height),
+        open: root.word-open,
     };
     function report-words() {
         Viz.word-stage = root.word-stage;

@@ -76,3 +76,24 @@ fn stillness_lands_the_verse_at_once() {
     assert_eq!(still.stage, [None, Some(1)]);
     assert!(still.since > FLIGHT);
 }
+
+/// 下一句露面之前就备好了;动效停着时直接挂全。
+#[test]
+fn the_hung_verse_is_ready_before_it_shows() {
+    let mut held: Vec<usize> = Vec::new();
+    let mut shown_verses = Vec::new();
+    for position in (5_000..20_000).step_by(16) {
+        let cue = at(position, false);
+        if let Some((verse, shown)) = cue.next
+            && shown > 0.0
+        {
+            assert!(held.contains(&verse), "{position}");
+            shown_verses.push(verse);
+        }
+        held.extend(cue.missing(&held));
+    }
+    shown_verses.dedup();
+    assert_eq!(shown_verses, [0, 1, 2]);
+    assert_eq!(at(5_300, false).next, Some((0, 0.5)));
+    assert_eq!(at(5_300, true).next, Some((0, 1.0)));
+}

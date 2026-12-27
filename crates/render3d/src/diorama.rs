@@ -28,7 +28,7 @@ use crate::lyric::shelf::{Cue, Shelf};
 use crate::lyric::{presence, type_spec};
 use crate::motion::Tick;
 use crate::seam::{
-    CoverUpdate, DepthUpdate, DioramaFrame, LyricUpdate,
+    CoverUpdate, DepthUpdate, LyricUpdate, News,
     WordsFrame, drawable_side, fills,
 };
 use crate::stage::Stage;
@@ -57,6 +57,8 @@ pub struct Diorama {
     turn: u64,
     /// 这一轮的封面,等着远近图。
     cover: Option<Picture>,
+    /// 料齐了、还没开工的一单:这一档没选中时不为它花算力。
+    waiting: Option<Order>,
     /// 镜头上一次在哪。旧布景收起来时停在那儿,不跟着新歌的位置跳回去。
     walk: Walk,
 }
@@ -79,42 +81,36 @@ impl Diorama {
             }),
             turn: 0,
             cover: None,
+            waiting: None,
             walk: Walk::default(),
         }
     }
 
     pub fn paint(
         &mut self,
-        frame: &DioramaFrame<'_>,
+        frame: &WordsFrame<'_>,
     ) -> Painted {
-        let words = &frame.words;
-        self.stage.step(&Tick::from(words));
-        self.receive(
-            words.cover,
-            frame.depth,
-            words.lyrics,
-        );
-        if words.still {
-            self.stage.turnover.settle();
-        }
+        self.receive(frame.news);
+        self.stage.step(&Tick::from(frame));
+        self.prepare();
         let canvas = self.stage.canvas(self.brush.gpu());
         if let Some(canvas) = &canvas {
-            self.draw(words, canvas);
+            self.draw(frame, canvas);
         }
-        let mut painted = self.stage.painted(canvas);
-        painted.settling |= self.preparing();
-        painted
+        self.stage.painted(canvas, self.preparing())
     }
 
-    /// 这一帧没在显示:只收下,不画。备料照做,换封面直接落到终态。
-    pub fn keep(
-        &mut self,
-        cover: CoverUpdate<'_>,
-        depth: DepthUpdate<'_>,
-        lyrics: LyricUpdate<'_>,
-    ) {
-        self.receive(cover, depth, lyrics);
+    /// 这一帧没在显示:只收下,不画。换封面直接落到终态。
+    pub fn keep(&mut self, news: News<'_>) {
+        self.receive(news);
         self.stage.rest();
+    }
+
+    /// 把收齐的料交给后台。选中走进封面时每帧要调([`Self::paint`] 里已经调了)。
+    pub fn prepare(&mut self) {
+        if let Some(order) = self.waiting.take() {
+            self.workshop.order(self.turn, order);
+        }
     }
 
     /// 这张封面的布景备好了没有。旧布景还在收的那一小段也算:收完了才轮到别人来画。
@@ -132,15 +128,10 @@ impl Diorama {
         was.or(now)
     }
 
-    fn receive(
-        &mut self,
-        cover: CoverUpdate<'_>,
-        depth: DepthUpdate<'_>,
-        lyrics: LyricUpdate<'_>,
-    ) {
-        self.change_cover(cover);
-        self.change_depth(depth);
-        if let LyricUpdate::Show(verses) = lyrics {
+    fn receive(&mut self, news: News<'_>) {
+        self.change_cover(news.cover);
+        self.change_depth(news.depth);
+        if let LyricUpdate::Show(verses) = news.lyrics {
             self.shelf.rehearse(verses);
             self.blocking.rehearse(sections(verses));
         }
@@ -163,6 +154,7 @@ impl Diorama {
         };
         self.turn += 1;
         self.cover = cover;
+        self.waiting = None;
         self.stage.turnover.clear();
     }
 
@@ -180,8 +172,7 @@ impl Diorama {
                 size,
                 bytes: near.to_vec(),
             };
-            self.workshop
-                .order(self.turn, Order { cover, depth });
+            self.waiting = Some(Order { cover, depth });
         }
     }
 
@@ -226,8 +217,9 @@ impl Diorama {
         self.shelf.prepare(
             spec,
             cue,
-            |_| true,
-            |setting, spec| Line::new(gpu, setting, spec),
+            |setting, spec, _| {
+                Line::new(gpu, setting, spec)
+            },
         );
         let [was, now] = self.stage.turnover.sides();
         if let Some(scenery) = was.or(now)

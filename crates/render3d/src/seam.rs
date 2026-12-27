@@ -22,7 +22,7 @@ pub struct Pointer {
 ///
 /// 三态而不是 `Option`:换歌与拿到新封面是两件事,中间隔着几百毫秒的网络,
 /// 而封面常常根本拿不到。两者挤进一个 `Option`,画面就会一直挂着上一首
-/// (见 `docs/adr/0014`)。
+/// (见 `docs/adr/0047` 规则 5)。
 #[derive(Clone, Copy, Debug, Default)]
 pub enum CoverUpdate<'a> {
     /// 没有新消息,保持现状。绝大多数帧都是这个。
@@ -152,6 +152,10 @@ pub struct WordStage {
     pub width: f32,
     /// 字此刻有多显:展开整栏时界面把它收到 0,粒子随之回到封面上。
     pub presence: f32,
+    /// 挂在当前句下面的下一句第一行的中线。走进封面不看。
+    pub next_y: f32,
+    /// 化字的场景铺开几成:0 收成一张封面,给别的东西让地方。走进封面不看。
+    pub open: f32,
     /// 字能站的上下界。走进封面自己挑地方,只在这中间挑;化字不看。
     pub top: f32,
     pub bottom: f32,
@@ -178,7 +182,16 @@ pub struct VizFrame<'a> {
     pub height: u32,
 }
 
-/// 化字一帧要的全部输入。
+/// 把歌词画进场景的效果这一帧收到的消息。没在显示的也要收。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct News<'a> {
+    pub cover: CoverUpdate<'a>,
+    /// 属于最近的那张封面,所以先收封面再收它。
+    pub depth: DepthUpdate<'a>,
+    pub lyrics: LyricUpdate<'a>,
+}
+
+/// 化字与走进封面一帧要的全部输入。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct WordsFrame<'a> {
     /// 播放页时钟,同 [`VizFrame::time`]。
@@ -189,20 +202,12 @@ pub struct WordsFrame<'a> {
     pub still: bool,
     /// 同 [`VizFrame::audio`]。
     pub audio: &'a [u8],
-    pub cover: CoverUpdate<'a>,
     pub pointer: Pointer,
-    pub lyrics: LyricUpdate<'a>,
+    pub news: News<'a>,
     /// 封面摆在哪、多大,同 [`VizFrame::placement`]。
     pub placement: Placement,
     pub words: WordStage,
     /// 画布的物理像素尺寸。
     pub width: u32,
     pub height: u32,
-}
-
-/// 走进封面一帧要的全部输入:化字要的那些,加上封面的远近图。
-#[derive(Clone, Copy, Debug, Default)]
-pub struct DioramaFrame<'a> {
-    pub words: WordsFrame<'a>,
-    pub depth: DepthUpdate<'a>,
 }

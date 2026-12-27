@@ -13,8 +13,12 @@ use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use crate::{MainWindow, Viz};
 
 const WORDS: i32 = 0;
-/// 走进封面的编号。只有它要远近图。
-pub(crate) const DIORAMA: i32 = 3;
+const DIORAMA: i32 = 3;
+
+/// 这个效果用得上封面的远近图。
+pub(crate) fn takes_depth(index: i32) -> bool {
+    matches!(index, WORDS | DIORAMA)
+}
 
 /// 这个效果把歌词画进场景。
 pub(crate) fn sings(index: i32) -> bool {
@@ -107,6 +111,19 @@ mod tests {
         ]
         .map(|effect| sings(index_of(effect)));
         assert_eq!(singing, [true, false, false, true]);
+    }
+
+    /// 化字与走进封面按远近摆封面,另外两个用不着远近图。
+    #[test]
+    fn two_effects_take_the_depth_map() {
+        let takes = [
+            PlayEffect::Words,
+            PlayEffect::Object,
+            PlayEffect::Terrain,
+            PlayEffect::Diorama,
+        ]
+        .map(|effect| takes_depth(index_of(effect)));
+        assert_eq!(takes, [true, false, false, true]);
     }
 
     /// 化字与走进封面铺满整窗;封套周围、地形的天上都要垫流动背景。

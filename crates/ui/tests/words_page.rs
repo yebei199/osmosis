@@ -27,21 +27,26 @@ pub(crate) fn singing(
     ui
 }
 
-/// 字占着的那一块:两行原文加一行译文,行高算 1.3 倍字号。
+/// 字占着的那一块:当前句的第一行起,到挂着的下一句(0.6 倍大,原文、译文各一行)的底。
+/// 行高 1.3 倍字号,原文与译文之间空 0.2 个字号。
 fn word_block(ui: &MainWindow, (w, h): (f32, f32)) -> Area {
     let at = ui.global::<Viz>().get_word_stage();
     let top = (at.line_y - at.size * 0.65) * h;
+    let hung = 0.6 * (at.size * 0.85 + at.gloss_size * 1.3);
     Area {
         left: (1.0 - at.width) / 2.0 * w,
         top,
         right: (1.0 + at.width) / 2.0 * w,
-        bottom: top
-            + (at.size * 2.6 + at.gloss_size * 1.3) * h,
+        bottom: (at.next_y + hung) * h,
     }
 }
 
 fn presence(ui: &MainWindow) -> f32 {
     ui.global::<Viz>().get_word_stage().presence
+}
+
+fn open(ui: &MainWindow) -> f32 {
+    ui.global::<Viz>().get_word_stage().open
 }
 
 pub(crate) fn expanded(ui: &MainWindow) -> bool {
@@ -61,9 +66,9 @@ fn sizes() -> impl Iterator<Item = ((f32, f32), bool)> {
         .chain(NARROW.map(|size| (size, true)))
 }
 
-/// 宽窄都一样:封面居中,封面和字都不压顶上那行、不压播放条;歌名只在播放条上。
+/// 宽窄都一样:封面居中,当前句与挂着的下一句都不压顶上那行、不压播放条;歌名只在播放条上。
 #[test]
-fn the_cover_and_the_line_clear_the_bars() {
+fn the_cover_is_centred_and_the_lines_clear_the_bars() {
     let ui = singing(WIDE[0], false);
     for (size, compact) in sizes() {
         resize(&ui, size, compact);
@@ -74,11 +79,6 @@ fn the_cover_and_the_line_clear_the_bars() {
 
         let centre = (cover.left + cover.right) / 2.0;
         assert!((centre - size.0 / 2.0).abs() < 1.0);
-        assert!(
-            cover.top >= entry.bottom - 0.5
-                && cover.bottom <= bar.top + 0.5,
-            "{size:?}:封面 {cover:?}"
-        );
         assert!(
             line.top > entry.bottom
                 && line.bottom <= bar.top,
@@ -91,31 +91,32 @@ fn the_cover_and_the_line_clear_the_bars() {
             ));
         }
         assert_eq!(presence(&ui), 1.0);
+        assert_eq!(open(&ui), 1.0);
         assert!(!present(&ui, "PlayPage::lyrics"));
     }
 }
 
-/// 用户点过头的样品的比例:封面边长、字的中线离封面中心多远、字号。
+/// 用户点过头的原型的比例:封面边长与中心、两句字的中线。
 #[test]
 fn the_proportions_match_the_approved_sample() {
     let ui = singing(WIDE[0], false);
     let near = |got: f32, want: f32| {
         assert!((got - want).abs() < 1e-3, "{got} {want}");
     };
-    for (size, compact, side, below) in [
-        ((1280.0, 800.0), false, 0.66, 0.17),
-        // 边长是窗宽的 0.8。
-        ((420.0, 900.0), true, 0.8 * 420.0 / 900.0, 0.43),
+    for (size, compact, side, line_y) in [
+        ((1280.0, 800.0), false, 0.86, 0.62),
+        // 边长是窗宽的 0.95。
+        ((420.0, 900.0), true, 0.95 * 420.0 / 900.0, 0.62),
     ] {
         resize(&ui, size, compact);
         let cover = ui.global::<Viz>().get_placement();
         let line = ui.global::<Viz>().get_word_stage();
         near(cover.side, side);
-        near(line.line_y - cover.y, below * side);
+        near(cover.y, 0.46);
+        near(line.line_y, line_y);
+        near(line.next_y - line.line_y, 2.35 * line.size);
         near(line.width, 0.88);
     }
-    resize(&ui, WIDE[0], false);
-    near(ui.global::<Viz>().get_word_stage().size, 0.098);
 }
 
 /// 点一下画面展开整栏:字收起、歌词看得见、封面让开;再点一下歌词收回原样。宽窄都有。
@@ -132,6 +133,7 @@ fn tapping_the_picture_opens_the_whole_sheet() {
         settle(&ui);
         assert!(expanded(&ui), "{size:?}:没展开");
         assert_eq!(presence(&ui), 0.0, "字没收起");
+        assert_eq!(open(&ui), 0.0, "场景没收起");
         assert!(column_lit(&ui), "{size:?}:看不见歌词");
         let aside = cover(&ui, size);
         let title = area_of(&ui, "PlayPage::play-title");
@@ -244,6 +246,7 @@ fn a_song_without_lyrics_has_nothing_to_open() {
     settle(&ui);
 
     assert_eq!(presence(&ui), 0.0);
+    assert_eq!(open(&ui), 1.0, "没有歌词时场景照样铺开");
     assert!(present(&ui, "PlayPage::solo-title"));
     assert!(!present(&ui, "PlayPage::lyrics-entry"));
     click(&ui, "PlayPage::picture");

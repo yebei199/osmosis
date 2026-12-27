@@ -1,12 +1,9 @@
-//! 备好的几句,按句留着。至多三句:正离场的、正在唱的、下一句。下一句提前备好,
-//! 换句那一帧不用等。
+//! 备好的几句,按句留着。至多三句:正离场的、正在唱的、下一句。上一句一起飞就备下一句,
+//! 早于它露面,换到它那一帧也不用等。
 
 use super::script::{self, FLIGHT};
 use super::type_setting::{Setting, TypeSpec, Typesetter};
 use crate::seam::Verse;
-
-/// 提前多久备下一句,毫秒。
-const AHEAD_MS: i64 = 1_500;
 
 /// 动效停着时当作早已到位。
 const LANDED: f32 = 60.0;
@@ -41,21 +38,19 @@ impl<L> Shelf<L> {
 
     /// 备齐 `cue` 要的几句,用不上的放掉。`spec` 变了全部重来,`None` 是此刻没有字。
     ///
-    /// `fits` 说还没上台的那句合不合用,不合用就重备;台上的照旧,半路换掉会跳。
+    /// `make` 的第三个参数是这一句唱的次序(见 [`script::ordinal`])。
     pub(crate) fn prepare(
         &mut self,
         spec: Option<TypeSpec>,
         cue: &Cue,
-        fits: impl Fn(&L) -> bool,
-        mut make: impl FnMut(&Setting, TypeSpec) -> L,
+        mut make: impl FnMut(&Setting, TypeSpec, usize) -> L,
     ) {
         if std::mem::replace(&mut self.spec, spec) != spec {
             self.lines.clear();
         }
         let Some(spec) = spec else { return };
-        self.lines.retain(|(verse, line)| {
-            cue.plays(*verse)
-                || (cue.ahead == Some(*verse) && fits(line))
+        self.lines.retain(|(verse, _)| {
+            cue.plays(*verse) || cue.ahead == Some(*verse)
         });
         let held: Vec<usize> =
             self.lines.iter().map(|(at, _)| *at).collect();
@@ -66,8 +61,18 @@ impl<L> Shelf<L> {
                 verse.gloss.as_deref(),
                 spec,
             );
-            self.lines.push((at, make(&setting, spec)));
+            let nth = script::ordinal(&self.verses, at);
+            self.lines
+                .push((at, make(&setting, spec, nth)));
         }
+    }
+
+    /// 第 `verse` 行备好的那一份。
+    pub(crate) fn line(&self, verse: usize) -> Option<&L> {
+        self.lines
+            .iter()
+            .find(|(held, _)| *held == verse)
+            .map(|(_, line)| line)
     }
 
     /// 离场的与上场的,没有、没备好是 `None`。
@@ -75,13 +80,7 @@ impl<L> Shelf<L> {
         &self,
         cue: &Cue,
     ) -> [Option<&L>; 2] {
-        cue.stage.map(|verse| {
-            let verse = verse?;
-            self.lines
-                .iter()
-                .find(|(held, _)| *held == verse)
-                .map(|(_, line)| line)
-        })
+        cue.stage.map(|verse| self.line(verse?))
     }
 }
 
@@ -92,7 +91,9 @@ pub(crate) struct Cue {
     pub stage: [Option<usize>; 2],
     /// 换场走了几秒。
     pub since: f32,
-    /// 接下来那句。
+    /// 挂出来的下一句与挂出来几成,见 [`script::hung`]。
+    pub next: Option<(usize, f32)>,
+    /// 下一个起飞的句子,先备着。
     ahead: Option<usize>,
 }
 
@@ -104,11 +105,14 @@ impl Cue {
         still: bool,
     ) -> Self {
         let now = script::stage(verses, position_ms);
-        let next = script::stage(
-            verses,
-            position_ms.saturating_add(AHEAD_MS),
-        );
         let since = if still { LANDED } else { now.since };
+        // 停着时只在换句那几下才画一帧,等不到开口前那一刻:从头就挂着。
+        let next = if still {
+            script::coming(verses, position_ms)
+                .map(|verse| (verse, 1.0))
+        } else {
+            script::hung(verses, position_ms)
+        };
         Self {
             // 飞完了,从哪句来的就不相干了。
             stage: [
@@ -116,7 +120,8 @@ impl Cue {
                 now.to,
             ],
             since,
-            ahead: next.to,
+            next,
+            ahead: script::coming(verses, position_ms),
         }
     }
 

@@ -20,7 +20,7 @@ tempfile.workspace = true
 # 否则 android 构建会被 feature 统一拉进 winit。
 #
 # renderer-skia(而非 femtovg):inner-shadow 只在 Skia 上实现,而它是玻璃卡片
-# 厚度感的来源(见 crates/ui/slint/glass.slint)。顺带让桌面与 android 用上同一个
+# 厚度感的来源(见 crates/ui/slint/widgets.slint)。顺带让桌面与 android 用上同一个
 # 渲染器 —— android 的后端本就强制 skia。理由与代价见 docs/adr/0006-*。
 # unstable-wgpu-29 是纹理共享的前提:render3d 自建的 device 要能转发给 Slint。
 # 没有 renderer-skia-wgpu 这种 feature —— skia 的 wgpu 路径就是 renderer-skia +
@@ -31,7 +31,7 @@ slint = { workspace = true, features = [
     "renderer-software",
     "unstable-wgpu-29",
 ] }
-# 硬依赖:播放页的封面实物与点云在它里面,没有它播放页就只剩静态版式。
+# 硬依赖:播放页的四个效果都在它里面,没有它播放页就只剩静态版式。
 # 运行期要 vulkan(见仓库根的 slint.nix)。
 render3d.workspace = true
 

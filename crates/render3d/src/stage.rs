@@ -25,11 +25,14 @@ impl<T> Default for Stage<T> {
 }
 
 impl<T> Stage<T> {
-    /// 走一帧,交回走了几秒。
+    /// 走一帧,交回走了几秒。动效停着时换封面直接落到终态,所以新封面要在这之前收下。
     pub(crate) fn step(&mut self, tick: &Tick<'_>) -> f32 {
         self.size = tick.size;
         let delta = self.motion.step(tick);
         self.turnover.step(delta);
+        if tick.still {
+            self.turnover.settle();
+        }
         delta
     }
 
@@ -47,16 +50,18 @@ impl<T> Stage<T> {
         Canvas::fit(&mut self.canvas, gpu, self.size)
     }
 
-    /// 画完了交出去。
+    /// 画完了交出去。`busy`:换封面与拖动之外,这个效果自己还有没走完的过渡。
     pub(crate) fn painted(
         &self,
         canvas: Option<Canvas>,
+        busy: bool,
     ) -> Painted {
         Painted {
             image: canvas
                 .map(|canvas| canvas.image)
                 .unwrap_or_default(),
-            settling: self.turnover.moving()
+            settling: busy
+                || self.turnover.moving()
                 || self.motion.swinging(),
         }
     }

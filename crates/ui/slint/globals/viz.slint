@@ -12,8 +12,10 @@ export struct CoverPlacement { x: float, y: float, side: float }
 // 当前这句摆在哪(docs/adr/0047)。line-y 是第一行的中线,它与两个字号都以窗口高计;
 // width 是字最宽占窗口宽的几成;presence 是字此刻有多显,0 = 收起来,只剩封面。
 // top、bottom 是字能站的上下界,以窗口高计:走进封面自己挑地方,不看 line-y。
+// next-y 是挂着的下一句第一行的中线;open 是化字的场景铺开几成,0 = 收成一张封面。这两个走进封面不看。
 export struct WordStage {
     line-y: float, size: float, gloss-size: float, width: float, presence: float, top: float, bottom: float,
+    next-y: float, open: float,
 }
 
 export global Viz {

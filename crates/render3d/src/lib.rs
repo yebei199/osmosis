@@ -1,6 +1,5 @@
 //! 3D 桥:用 **bevy** 在**共享的** wgpu-29 device 上离屏渲染,产出一张 [`slint::Image`]
-//! 交给 UI 层合成。桌面 / android 入口硬依赖本 crate;web / ios 永不碰它 ——
-//! 由 `xtask boundaries` 守住这条边界。
+//! 交给 UI 层合成。桌面与 android 两个入口硬依赖本 crate(docs/adr/0011)。
 //!
 //! 架构约束(见计划 `bevy-serialized-dove`):
 //! - device 由本 crate 自建(Manual),同一套 instance/adapter/device/queue
@@ -53,9 +52,9 @@ pub use press::{
 };
 pub use scene::Scene;
 pub use seam::{
-    CoverUpdate, DepthUpdate, DioramaFrame, LyricUpdate,
-    Placement, Pointer, SharedTexture, Verse, VizFrame,
-    WordStage, WordsFrame,
+    CoverUpdate, DepthUpdate, LyricUpdate, News, Placement,
+    Pointer, SharedTexture, Verse, VizFrame, WordStage,
+    WordsFrame,
 };
 pub use terrain::{Terrain, TerrainFrame};
 pub use words::Words;

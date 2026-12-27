@@ -64,30 +64,25 @@ impl Stage {
         width: u32,
         height: u32,
     ) -> ui::Painted {
-        let kept = cover(&controls.cover);
-        let depth = depth(&controls.depth);
+        let news = news(controls, lyrics);
         let opens = self.handover.opens(
             self.diorama.ready(),
             self.words.resting(),
         );
         if opens {
-            let shown = self.diorama.paint(
-                &render3d::DioramaFrame {
-                    words: words_frame(
-                        controls, lyrics, width, height,
-                    ),
-                    depth,
-                },
-            );
+            let shown = self.diorama.paint(&words_frame(
+                controls, lyrics, width, height,
+            ));
             if self.diorama.ready() {
-                self.words.keep(kept, lyrics);
+                self.words.keep(news);
                 return painted(shown);
             }
             // 旧布景收完了,新的还没备好:化字从散着的样子接过去。
             self.handover.opens(false, true);
             self.words.gather();
         } else {
-            self.diorama.keep(kept, depth, lyrics);
+            self.diorama.keep(news);
+            self.diorama.prepare();
         }
         let mut shown =
             self.words(controls, lyrics, width, height);
@@ -147,21 +142,33 @@ impl Stage {
         lyrics: render3d::LyricUpdate<'_>,
     ) {
         let kept = cover(&controls.cover);
+        let news = news(controls, lyrics);
         let effect = controls.effect;
         if !matches!(effect, WORDS | DIORAMA) {
-            self.words.keep(kept, lyrics);
+            self.words.keep(news);
         }
         if effect != TERRAIN {
             self.terrain.keep(kept);
         }
         if effect != DIORAMA {
-            let depth = depth(&controls.depth);
-            self.diorama.keep(kept, depth, lyrics);
+            self.diorama.keep(news);
             self.handover = Default::default();
         }
         if matches!(effect, WORDS | TERRAIN | DIORAMA) {
             self.scene.keep(kept);
         }
+    }
+}
+
+/// 化字与走进封面都要收的消息。
+fn news<'a>(
+    controls: &'a ui::VizControls,
+    lyrics: render3d::LyricUpdate<'a>,
+) -> render3d::News<'a> {
+    render3d::News {
+        cover: cover(&controls.cover),
+        depth: depth(&controls.depth),
+        lyrics,
     }
 }
 
@@ -180,17 +187,25 @@ fn words_frame<'a>(
         presence,
         top,
         bottom,
+        next_y,
+        open,
     } = controls.words;
     render3d::WordsFrame {
         time: controls.time,
         position_ms: controls.position_ms,
         still: controls.still,
         audio: &controls.audio,
-        cover: cover(&controls.cover),
+        news: news(controls, lyrics),
         pointer: pointer(controls.pointer),
-        lyrics,
         placement: placement(controls.placement),
         words: render3d::WordStage {
+            next_y,
+            // 化字替走进封面顶着时收成一张封面,换过去才接得上。
+            open: if controls.effect == DIORAMA {
+                0.0
+            } else {
+                open
+            },
             line_y,
             size,
             gloss_size,

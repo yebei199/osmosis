@@ -80,7 +80,7 @@ impl Terrain {
         if let Some(canvas) = &canvas {
             self.draw(frame, canvas);
         }
-        self.stage.painted(canvas)
+        self.stage.painted(canvas, false)
     }
 
     /// 坏尺寸、全透明、超出显卡上限的封面当没来过。

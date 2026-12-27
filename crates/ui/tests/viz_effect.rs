@@ -165,20 +165,22 @@ fn the_scene_image_covers_the_whole_window() {
     }
 }
 
-/// 走进封面与化字同一套版式:封面、字摆的地方一样,两者才接得上;点一下画面展开整栏。
+/// 走进封面只看一句:封面占窗高的 0.66、字在它中心下面 0.17 个边长,化字顶上时用的也是
+/// 这一套,两者才接得上;点一下画面展开整栏。
 #[test]
-fn the_diorama_shares_the_words_layout() {
+fn the_diorama_keeps_its_own_layout() {
     let ui = play_window(1280.0, 800.0, false);
     let viz = ui.global::<Viz>();
     viz.set_lyric_rows(one_line());
-    settle();
-    let layout =
-        || (viz.get_placement(), viz.get_word_stage());
-    let words = layout();
-
     viz.set_viz_effect(3);
     settle();
-    assert!(layout() == words);
+    let near = |got: f32, want: f32| {
+        assert!((got - want).abs() < 1e-3, "{got} {want}");
+    };
+    let cover = viz.get_placement();
+    let stage = viz.get_word_stage();
+    near(cover.side, 0.66);
+    near(stage.line_y - cover.y, 0.17 * 0.66);
     assert!(element(&ui, "PlayPage::lyrics").is_none());
 
     element(&ui, "PlayPage::picture")
