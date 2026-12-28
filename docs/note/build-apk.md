@@ -22,7 +22,7 @@
 ## 为什么要套一层 Docker
 
 一个能出 APK 的机器要同时具备:JDK 17、Android SDK(platform 34 + build-tools)、
-NDK r27、Gradle 8.11、带 Android target 的 Rust、cargo-ndk。手工在每台机器上装齐
+NDK（版本见 docker/ndk-version）、Gradle 8.11、带 Android target 的 Rust、cargo-ndk。手工在每台机器上装齐
 既慢又容易版本漂移。`docker/Dockerfile` 把这些固定成一个可复现的镜像
 `osmosis-builder`,于是构建结果不再依赖「你这台机器装了什么」。(NixOS 上则由
 `Android.nix` 从 nix 二进制缓存提供同样版本的工具链,见文末「NixOS 原生路径」。)

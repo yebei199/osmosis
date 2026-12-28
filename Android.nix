@@ -1,6 +1,6 @@
 # Android APK 工具链的 nix-shell 形式 —— 用于替代 docker/Dockerfile 的
 # NixOS 原生方案。容器里有的东西这里都有:Android SDK(platform 34,
-# build-tools 34.0.0)、NDK r27、cargo-ndk、基于 JDK 17 的 gradle 8,
+# build-tools 34.0.0)、NDK、cargo-ndk、基于 JDK 17 的 gradle 8,
 # 以及配好 Android target 的 rustup。
 #
 #   nix-shell Android.nix
@@ -21,7 +21,7 @@ let
   };
 
   # 固定版本号,与 Docker 构建器所用的版本保持一致。
-  ndkVersion = "27.2.12479018";
+  ndkVersion = pkgs.lib.removeSuffix "\n" (builtins.readFile ./docker/ndk-version);
   buildToolsVersion = "34.0.0";
   platformVersion = "34";
 

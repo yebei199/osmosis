@@ -11,7 +11,7 @@
 
 | 文件 | 作用 |
 |------|------|
-| `Dockerfile` | 构建器镜像:JDK 17、Android SDK(platform 34)、NDK r27、Gradle 8、带 Android target 的 Rust、cargo-ndk |
+| `Dockerfile` | 构建器镜像:JDK 17、Android SDK(platform 34)、NDK（版本见 docker/ndk-version）、Gradle 8、带 Android target 的 Rust、cargo-ndk |
 | `build.sh` | 宿主机入口:建镜像、透传代理、挂载缓存卷、跑容器、把产物属主交回你 |
 
 真正的编译逻辑不在这里,而在 `../xtask/`——`cargo xtask android` **容器和本机通用**,

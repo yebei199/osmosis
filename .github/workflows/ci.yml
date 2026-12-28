@@ -185,7 +185,9 @@ jobs:
         if: matrix.target == 'aarch64-linux-android'
         run: |
           test -n "$ANDROID_HOME" && ls "$ANDROID_HOME/platforms"
-          bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          ndk=$(cat docker/ndk-version)
+          sdkmanager "ndk;$ndk"
+          bin="$ANDROID_HOME/ndk/$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
           test -x "$bin/aarch64-linux-android26-clang"
           {
             echo "CC_aarch64_linux_android=$bin/aarch64-linux-android26-clang"

@@ -1,6 +1,6 @@
 # Osmosis Android APK 的构建环境。
 #
-# 包含: JDK 17、Android SDK(platform 34 + build-tools)、NDK r27、
+# 包含: JDK 17、Android SDK(platform 34 + build-tools)、NDK、
 # Gradle、带 Android target 的 stable Rust,以及 cargo-ndk。
 #
 # 构建镜像:      docker build -t osmosis-builder docker/
@@ -29,7 +29,6 @@ ENV ANDROID_SDK_ROOT=$ANDROID_HOME
 ARG CMDLINE_TOOLS=11076708
 ARG ANDROID_PLATFORM=34
 ARG BUILD_TOOLS=34.0.0
-ARG NDK_VERSION=27.2.12479018
 
 RUN mkdir -p $ANDROID_HOME/cmdline-tools \
     && curl -fsSL -o /tmp/clt.zip \
@@ -40,14 +39,18 @@ RUN mkdir -p $ANDROID_HOME/cmdline-tools \
 
 ENV PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH
 
+COPY ndk-version /opt/ndk-version
+ARG NDK_VERSION
 RUN export JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS"; yes | sdkmanager --licenses > /dev/null \
+    && ndk="${NDK_VERSION:-$(cat /opt/ndk-version)}" \
     && sdkmanager \
         "platform-tools" \
         "platforms;android-${ANDROID_PLATFORM}" \
         "build-tools;${BUILD_TOOLS}" \
-        "ndk;${NDK_VERSION}"
+        "ndk;${ndk}" \
+    && ln -s "$ANDROID_HOME/ndk/$ndk" /opt/android-ndk
 
-ENV ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}
+ENV ANDROID_NDK_HOME=/opt/android-ndk
 ENV ANDROID_NDK_ROOT=$ANDROID_NDK_HOME
 
 # ---- Gradle -----------------------------------------------------------------
