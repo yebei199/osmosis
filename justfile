@@ -289,24 +289,24 @@ bang-dream repo=bang_dream_repo:
 bang-dream-login repo=bang_dream_repo:
     cd {{repo}} && go run ./cmd/qrlogin
 
-# 见 release/README.md「发桌面安装包」。断在哪都可以重跑。
+# 见 release/README.md「发桌面安装包和 APK」。断在哪都可以重跑。
 # 烘进去的地址不接受环境变量改写:发出去的包只连生产。
-# 在本机编桌面安装包并发到 GitHub Release。先推 tag、写好 release/<tag>.md
+# 在本机编桌面安装包和 APK 并发到 GitHub Release。先推 tag、写好 release/<tag>.md
 [group('发布')]
 release tag: (_release "publish" tag)
 
-# 只编不发,产物在 dist/release/<tag>/
+# 只编桌面包不发,产物在 dist/release/<tag>/
 [group('发布')]
 release-build tag: (_release "build" tag)
 
 # 同一时刻只许一个:两个一起跑会共用源码目录与 target 卷,也会同时改同一个 Release。退出码 75 就是另一个还在跑。
 _release step tag:
-    OSMOSIS_API_BASE={{production_api_base}} flock --nonblock --close --conflict-exit-code 75 \
+    RELEASE_CERT_SHA256={{release_cert_sha256}} OSMOSIS_API_BASE={{production_api_base}} flock --nonblock --close --conflict-exit-code 75 \
         ~/.cache/osmosis-release-desktop.lock bun release/release.ts {{step}} {{tag}}
 
-# 把一个已发布的 release 推到所有设备:pc3 编 APK 并补进 Release 资产、覆盖安装到
+# 把一个已发布的 release 推到所有设备:旧版缺 APK 时由 pc3 补包、覆盖安装到
 # rollout_models、抬 nixos_config、打印给 infra 的镜像引用。不给 tag 就取最新 release。
-# 见 release/README.md。只装 release、只 -r 覆盖,不卸载;nixos-rebuild 由用户自己跑。
+# 见 release/README.md。只装 release、只 -r 覆盖,不卸载;桌面端自动部署。
 [group('安卓')]
 rollout tag="":
     RELEASE_CERT_SHA256={{release_cert_sha256}} ROLLOUT_MODELS="{{rollout_models}}" \

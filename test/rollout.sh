@@ -174,7 +174,7 @@ expect "$(nix_file)" "hash = \"$(sri_of io.github.osmosis.svg)\";"
 git -C "$work/case/origin.git" log --oneline -1 > "$work/pushed"
 expect "$work/pushed" '0\.1\.15'
 expect "$work/out" 'ghcr\.io/yebei199/osmosis-server:0\.1\.15@sha256:abc'
-expect "$work/out" 'nixos-rebuild'
+expect "$work/out" '各主机自动部署'
 
 # 第二次跑:APK 已在 Release 上,不再远程构建;nixos_config 已是新版本,不再提交。
 before=$(git -C "$work/case/origin.git" rev-parse HEAD)

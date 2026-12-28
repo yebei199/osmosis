@@ -33,6 +33,6 @@
 
 1. 写好 `release/<tag>.md`,推 `v*` tag。GitHub Actions 出 arm64 服务端镜像,集群里的 flux 看到新版本就自动部署,
    见[镜像发布](../note/server-image-release.md)。
-2. 在 pc3 上 `just release <tag>`:在容器里编桌面安装包,传到草稿 Release,对过哈希再公开,
+2. 在 pc3 上 `just release <tag>`:在容器里编桌面安装包,再在本机编同一提交的签名 APK,一起传到草稿 Release,对过哈希再公开,
    见 [ADR 0048](../adr/0048-desktop-packages-are-built-on-our-own-machine.md)。
-3. `just rollout` 出 APK、装到名单上的设备、抬 nixos_config 里的版本,桌面随后自动更新。
+3. `just rollout` 下载并校验 APK、装到名单上的设备、抬 nixos_config 里的版本,桌面随后自动更新。

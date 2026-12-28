@@ -25,9 +25,13 @@ const MODEL_HASH = createHash("sha256").update(MODEL).digest("hex");
 const GOOD_BINARY = `\0${API}\0Slint MCP server listening on http://\0MainWindow\0${MODEL}\0`;
 const ASSETS = ["osmosis-desktop-x86_64-linux.zst", "io.github.osmosis.desktop", "io.github.osmosis.svg", "sha256sums.txt"];
 
+const APK = "osmosis-android-arm64-7.8.9.apk";
+const CERT = "b".repeat(64);
+
 type FakeRelease = { isDraft: boolean; assets: { name: string; state: string; digest: string }[]; notes: string };
 type World = {
   canWrite: boolean;
+  cert: string;
   release: FakeRelease | null;
   run: { databaseId: number; status: string; conclusion: string; url: string } | null;
   digestNote: string;
@@ -55,6 +59,11 @@ ${body}
 `;
 
 const FAKES: Record<string, string> = {
+  "nix-shell": fake(`
+if (process.env.OSMOSIS_API_BASE !== "${API}") die("线上地址不对");
+fs.mkdirSync("dist", { recursive: true });
+fs.writeFileSync("dist/osmosis-debug.apk", fs.readFileSync("marker"));`),
+  nix: fake(`console.log("V2 Signer: certificate SHA-256 digest: " + world.cert);`),
   gh: fake(`
 const sub = args.slice(0, 2).join(" ");
 if (args[0] === "api") console.log(world.canWrite);
@@ -142,7 +151,7 @@ class Case {
     sh(["git", "clone", "-q", "--bare", this.repo, join(this.dir, "origin.git")], this.dir);
     writeFileSync(join(this.repo, "release", `${TAG}.md`), `# ${TAG}\n\n这一版的说明\n`);
     this.world = {
-      canWrite: true, release: null, digestNote: `server-image-digest=${DIGEST}\n\nghcr.io/x/y@${DIGEST}\n`,
+      cert: CERT, canWrite: true, release: null, digestNote: `server-image-digest=${DIGEST}\n\nghcr.io/x/y@${DIGEST}\n`,
       run: { databaseId: 1, status: "completed", conclusion: "success", url: "https://run.invalid/1" },
       binary: GOOD_BINARY, buildExit: 0, corruptUploads: false, viewError: "", moveTagTo: "", model: MODEL, ...world,
     };
@@ -175,6 +184,8 @@ class Case {
         RELEASE_DIR: join(this.dir, "out"),
         RELEASE_IMAGE_WAIT_SECONDS: "0",
         GH_REPO: "o/r",
+        RELEASE_CERT_SHA256: CERT,
+        RELEASE_KEYSTORE: join(this.repo, "marker"),
         OSMOSIS_API_BASE: API,
       },
     });
@@ -210,7 +221,10 @@ for (const [name, body] of Object.entries(FAKES)) {
   writeFileSync(join(c.repo, "marker"), "uncommitted");
   const r = c.run();
   check("成功并公开", r.ok && isPublic(c), r.output);
-  check("公开的正好是四份资产", c.world.release?.assets.map((a) => a.name).sort().join() === [...ASSETS].sort().join());
+  check("公开的正好是六份资产", c.world.release?.assets.map((a) => a.name).sort().join() === [...ASSETS, APK, APK + ".sha256"].sort().join());
+  check("APK 来自同一提交", readFileSync(join(c.dir, "uploaded-" + APK), "utf8") === "committed");
+  check("APK 独立校验文件", readFileSync(join(c.dir, "uploaded-" + APK + ".sha256"), "utf8") ===
+    `${uploadedHash(c, APK)}  ${APK}\n`);
   const sums = readFileSync(join(c.dir, "uploaded-sha256sums.txt"), "utf8");
   check(
     "sha256sums.txt 的格式与顺序不变",
@@ -248,9 +262,20 @@ for (const [name, body] of Object.entries(FAKES)) {
   const tampered = c.run();
   check("报错并点名资产", !tampered.ok && tampered.output.includes("io.github.osmosis.svg"), tampered.output);
   check("没动 Release", releaseWrites(tampered.calls).length === 0, tampered.calls);
+  for (const missing of [APK, APK + ".sha256"]) {
+    c.change({ release: { ...release, assets: release.assets.filter((a) => a.name !== missing) } });
+    const incomplete = c.run();
+    check(`已公开缺 ${missing} 不能报成功`, !incomplete.ok && !releaseWrites(incomplete.calls).length);
+  }
   c.change({ release: { ...release, assets: release.assets.slice(0, 2) } });
   const lacking = c.run();
   check("缺资产也停", !lacking.ok && releaseWrites(lacking.calls).length === 0, lacking.output);
+}
+
+{
+  const c = new Case({ cert: "f".repeat(64) });
+  const r = c.run();
+  check("APK 签名不对不发布", !r.ok && r.output.includes("签名证书") && !releaseWrites(r.calls).length, r.output);
 }
 
 {

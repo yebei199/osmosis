@@ -37,17 +37,6 @@ skip() { summary+=("skip  $1"); }
 
 # ---- APK ----------------------------------------------------------------
 
-cert_ok() {
-    local got
-    # 只认「certificate SHA-256 digest:」后面那串,不认前缀:apksigner 37 把
-    # 「Signer #1 」改成了「V2 Signer: 」,钉死前缀那版在 v0.3.3 上读出空值。
-    got=$(nix shell nixpkgs#apksigner -c apksigner verify --print-certs "$1" \
-        | sed -n 's/^.*[Ss]igner.*certificate SHA-256 digest: \([0-9a-f]\{64\}\)$/\1/p' | head -n1)
-    [ "$got" = "$RELEASE_CERT_SHA256" ] && return 0
-    echo "签名证书 ${got:-<读不出>} 不是约定的 $RELEASE_CERT_SHA256" >&2
-    return 1
-}
-
 fetch_published_apk() {
     gh release download "$tag" -p "$apk_name" -p "$apk_name.sha256" -D "$ROLLOUT_DIR" --clobber \
         && (cd "$ROLLOUT_DIR" && sha256sum -c --quiet "$apk_name.sha256")
@@ -59,14 +48,14 @@ build_and_upload_apk() {
     remote_apk=$(ssh "$ROLLOUT_BUILD_HOST" bash -s -- "$tag" "$OSMOSIS_API_BASE" \
         < "$here/remote-build.sh" | tail -1) || return 1
     scp "$ROLLOUT_BUILD_HOST:${remote_apk:-dist/osmosis-debug.apk}" "$apk" || return 1
-    cert_ok "$apk" || return 1
+    bash "$here/verify-apk.sh" "$apk" || return 1
     (cd "$ROLLOUT_DIR" && sha256sum "$apk_name" > "$apk_name.sha256")
     gh release upload "$tag" "$apk" "$apk.sha256"
 }
 
 step_apk() {
     if gh release view "$tag" --json assets -q '.assets[].name' | grep -qxF "$apk_name"; then
-        fetch_published_apk && cert_ok "$apk" && { ok "APK: 沿用 Release 上的 $apk_name"; return 0; }
+        fetch_published_apk && bash "$here/verify-apk.sh" "$apk" && { ok "APK: 沿用 Release 上的 $apk_name"; return 0; }
         fail "APK: Release 上的 $apk_name 下载或校验失败"
         return 1
     fi

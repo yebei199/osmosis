@@ -1,10 +1,10 @@
-// 发桌面安装包:在本机编、本机传。用法与约定见同目录 README.md,为什么这样见 ADR 0048。
+// 发桌面安装包和 APK:在本机编、本机传。用法与约定见同目录 README.md,为什么这样见 ADR 0048。
 //
 //   bun release/release.ts publish v0.7.0   # 编、传、公开(just release)
 //   bun release/release.ts build v0.7.0     # 只编到 dist/release/<tag>/(just release-build)
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ASSET_NAMES, build, type Build, existing, type Hashes } from "./assets.ts";
+import { addApk, build, type Build, existing, type Hashes } from "./assets.ts";
 import { capture } from "./exec.ts";
 import { assertCanWrite, assertPublishedIntact, findRelease, publishDraft, uploadDraft } from "./github.ts";
 import { type ServerImage, waitForServerImage } from "./server-image.ts";
@@ -40,7 +40,7 @@ function summarize(source: Source, state: string, hashes: Hashes, built?: Build,
       `    产物在 ${built.dir}`,
     );
   }
-  for (const name of ASSET_NAMES) lines.push(`    ${hashes.get(name)}  ${name}`);
+  for (const name of hashes.keys()) lines.push(`    ${hashes.get(name)}  ${name}`);
   if (image) lines.push("digest" in image ? `    ${SERVER_IMAGE}@${image.digest}` : `    服务端镜像缺席:${image.missing}`);
   console.log(`\n${lines.join("\n")}`);
 }
@@ -59,8 +59,9 @@ async function publish(tag: string): Promise<void> {
   const previous = capture(["gh", "release", "view", "--json", "tagName", "--jq", ".tagName"]);
 
   const built = obtain(source);
-  uploadDraft(tag, built);
+  addApk(source, built);
   const image = await waitForServerImage(source.commit);
+  uploadDraft(tag, built);
   if (remoteCommit(tag) !== source.commit) throw new Error(`编译期间 ${tag} 被挪到了别的提交,没有公开`);
   publishDraft(tag, fullNotes(tag, notes, previous, image));
 

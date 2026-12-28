@@ -13,7 +13,9 @@ const BINARY = "osmosis-desktop-x86_64-linux.zst";
 const ENTRY_FILES = ["io.github.osmosis.desktop", "io.github.osmosis.svg"];
 export const SUMS = "sha256sums.txt";
 const SUMMED = [BINARY, ...ENTRY_FILES];
-export const ASSET_NAMES = [...SUMMED, SUMS];
+const DESKTOP = [...SUMMED, SUMS];
+export const apkName = (tag: string) => `osmosis-android-arm64-${tag.slice(1)}.apk`;
+export const assetNames = (tag: string) => [...DESKTOP, apkName(tag), `${apkName(tag)}.sha256`];
 
 /** 资产名 → 十六进制 sha256。 */
 export type Hashes = Map<string, string>;
@@ -22,6 +24,8 @@ export type Build = { dir: string; hashes: Hashes; stats: Stats; reused: boolean
 const root = resolve(import.meta.dirname, "..");
 const outputDir = (tag: string) =>
   join(process.env.RELEASE_DIR ? resolve(process.env.RELEASE_DIR) : join(root, "dist/release"), tag);
+
+export const apkChecksum = (name: string, hash: string) => `${hash}  ${name}\n`;
 
 const sha256 = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");
 
@@ -61,7 +65,7 @@ export function existing(source: Source): Build | undefined {
   if (!existsSync(join(dir, "build.json"))) return undefined;
   const record: Record = JSON.parse(readFileSync(join(dir, "build.json"), "utf8"));
   if (record.recipe !== recipe(source)) return undefined;
-  const hashes = new Map(ASSET_NAMES.map((name) => [name, sha256(join(dir, name))]));
+  const hashes = new Map(DESKTOP.map((name) => [name, sha256(join(dir, name))]));
   for (const [name, hash] of parseSums(readFileSync(join(dir, SUMS), "utf8")))
     if (hashes.get(name) !== hash) throw new Error(`${join(dir, name)} 被改过,删掉 ${dir} 再来`);
   return { dir, hashes, stats: record.stats, reused: true };
@@ -92,4 +96,16 @@ export function build(source: Source): Build {
   renameSync(partial, dir);
   const hashes = new Map([...parseSums(sums), [SUMS, sha256(join(dir, SUMS))]]);
   return { dir, hashes, stats, reused: false };
+}
+
+/** 在同一台构建机上串行编签名 APK。直接指定桌面使用的提交,不再解析一次 tag。 */
+export function addApk(source: Source, build: Build): void {
+  const name = apkName(source.tag);
+  const file = join(build.dir, name);
+  run(["bash", join(import.meta.dirname, "remote-build.sh"), source.commit, process.env.OSMOSIS_API_BASE!, file]);
+  run(["bash", join(import.meta.dirname, "verify-apk.sh"), file]);
+  const hash = sha256(file);
+  writeFileSync(`${file}.sha256`, apkChecksum(name, hash));
+  build.hashes.set(name, hash);
+  build.hashes.set(`${name}.sha256`, sha256(`${file}.sha256`));
 }

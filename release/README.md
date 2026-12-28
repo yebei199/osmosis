@@ -4,18 +4,18 @@
 
 | 命令 | 做什么 |
 |---|---|
-| `just release <tag>` | 编桌面安装包,发到 GitHub Release |
-| `just rollout [tag]` | 出安卓 APK、装到用户的设备、抬 nixos_config、打印镜像引用 |
+| `just release <tag>` | 编桌面安装包和签名 APK,一起发到 GitHub Release |
+| `just rollout [tag]` | 把 APK 装到用户的设备、抬 nixos_config、打印镜像引用 |
 
 服务端镜像不在这里:推 `v*` tag 后由 CI 编、由 flux 部署,见
 [`docs/note/server-image-release.md`](../docs/note/server-image-release.md)。
 
-## 发桌面安装包
+## 发桌面安装包和 APK
 
 ```sh
 git push origin v0.7.0          # 先推 tag,并写好 release/v0.7.0.md
 just release v0.7.0
-just release-build v0.7.0       # 只编不发,产物在 dist/release/v0.7.0/
+just release-build v0.7.0       # 只编桌面包不发,产物在 dist/release/v0.7.0/
 ```
 
 在 pc3 上跑,为什么见 [ADR 0048](../docs/adr/0048-desktop-packages-are-built-on-our-own-machine.md)。断在哪都可以原样重跑:
@@ -28,10 +28,12 @@ just release-build v0.7.0       # 只编不发,产物在 dist/release/v0.7.0/
    听拍子的权重(`crates/audio/beat-model.sha256` 钉住的那份)从 `beat-model` 这个 Release 下到
    `~/.cache/osmosis-beat-model/`,核对哈希后挂进容器。那个 Release 不是一版软件,建的时候要带 `--latest=false`。
 3. **校验、压缩**。烘的是线上地址、编进了 MCP、嵌了元素调试信息、编进了听拍子的权重,少一样就停。
-4. **发布**。建草稿,只传缺的和对不上的资产,从 GitHub 读回哈希核对,最后才公开。已公开且一致就什么都不做;
+4. **安卓**。在同一台机器用 [remote-build.sh](remote-build.sh) 编同一提交的 APK,核对签名,单独生成校验文件。
+   签名密钥见下文。安卓构建或验签失败就停,重跑时可沿用桌面产物。
+5. **发布**。建草稿,只传缺的和对不上的资产,从 GitHub 读回桌面四份与安卓两份资产的哈希核对,最后才公开。已公开且一致就什么都不做;
    已公开但对不上就报错,不覆盖。说明是 `release/<tag>.md` 的正文,脚本在后面补比较链接和服务端镜像的 digest。
    镜像还没编好就等,最多 30 分钟,等不到就写明缺席,照发。
-5. **汇总**。用时、内存峰值、各资产的哈希、镜像 digest。
+6. **汇总**。用时、内存峰值、各资产的哈希、镜像 digest。
 
 退出码 75 是另一个 `just release` 还在跑。它要用到全局装的 `heavy-run` 与 `container-lease`(都来自 nixos_config)。
 
@@ -47,14 +49,14 @@ just rollout            # 最新的 release
 just rollout v0.1.15    # 指定 tag
 ```
 
-**不管的**:打 tag、出桌面安装包(`just release`)与镜像(CI 管)、部署桌面(推上 nixos_config 后各主机自动追平)、
+**不管的**:打 tag、发布安装包(`just release`)与镜像(CI 管)、部署桌面(推上 nixos_config 后各主机自动追平)、
 改 infra 仓库(flux 自动升)。
 
 ### 四步
 
 每步独立,某步失败只进结尾汇总,不拦后面的;有失败时退出码非零。
 
-1. **APK**。Release 上已有本版 APK 就下载并校验,否则 ssh 到 `ROLLOUT_BUILD_HOST`(默认
+1. **APK**。Release 上已有本版 APK 就下载并校验,旧版缺 APK 时 ssh 到 `ROLLOUT_BUILD_HOST`(默认
    pc3)跑 [`remote-build.sh`](remote-build.sh):在 `~/.cache/osmosis-release` 的专用 clone
    里 checkout 这个 tag、编 release APK(烘 `api_base`)、`scp` 取回。签名证书对不上约定值
    就停,不上传、不装机。通过后 `gh release upload` 补两份资产(不 recreate release)。
@@ -87,7 +89,7 @@ release APK 用的是 gradle 的 debug 构建类型,签名密钥是 pc1 当初�
 
 ## APK 资产约定(稳定,下载 APK 的一方照此找资产、验哈希)
 
-每个 release 上补两份资产,名字固定,`<ver>` 是不带 `v` 的版本号(tag `v0.1.15` → `0.1.15`):
+每个 release 上有两份安卓资产,名字固定,`<ver>` 是不带 `v` 的版本号(tag `v0.1.15` → `0.1.15`):
 
 | 资产 | 内容 |
 |---|---|
@@ -99,7 +101,7 @@ release APK 用的是 gradle 的 debug 构建类型,签名密钥是 pc1 当初�
 - APK 内的 `versionName` = workspace 版本(同 `<ver>`),`versionCode` = `major*1000000 +
   minor*1000 + patch`(0.1.15 → 1015),由 `cargo xtask android` 传给 gradle。v0.1.14 及以前
   的 APK 里仍是 `0.1.0` / `1`。
-- 找「最新版」用 GitHub 的 latest release;某个 release 可能还没补上 APK(pc3 冷编实测约 12 分钟),
+- 找「最新版」用 GitHub 的 latest release;旧版可能没补上 APK,
   消费方要容忍资产缺席。
 - 应用内升级(`crates/api/src/update.rs`)不下 `.sha256` 文件,读的是 latest release JSON 里 APK
   资产自带的 `digest`(`sha256:<hex>`,GitHub 上传时自己算的):资产下载会跳到 GitHub 的资产 CDN,
