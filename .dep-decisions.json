@@ -102,10 +102,10 @@
     "date": "2026-12-16"
   },
   "rust:reqwest": {
-    "version": "0.13.5",
-    "verdict": "decline",
-    "reason": "0.13 的 rustls 强制 aws-lc 与 rustls-platform-verifier,安卓要 JNI 胶水;我们刻意用 ring+webpki 根,换来的新功能用不上",
-    "date": "2026-11-13"
+    "version": "0.13.6",
+    "verdict": "upgrade",
+    "reason": "用户 2026-12-30 定升级,另行安排:安卓要改证书校验并重测手机和平板",
+    "date": "2026-12-30"
   },
   "rust:rodio": {
     "version": "0.23.0",
@@ -216,10 +216,10 @@
     "date": "2026-11-13"
   },
   "rust:zbus": {
-    "version": "6.9.0",
+    "version": "6.11.0",
     "verdict": "upgrade",
-    "reason": "修了别的程序用未知头字段切断总线连接的安全问题；6.8 的不兼容只涉及没用到的 hand-over",
-    "date": "2026-12-26"
+    "reason": "修 RUSTSEC-2026-0740,兼容升级",
+    "date": "2026-12-30"
   },
   "vuln:RUSTSEC-2026-0592": {
     "verdict": "fix",
@@ -245,5 +245,15 @@
     "verdict": "fix",
     "reason": "Slint 窗口后端(i-slint-backend-winit)带进来的 zbus 5.19,上游还没升到 6.9,另跟;自己用的已是 6.9.0",
     "date": "2026-12-28"
+  },
+  "vuln:RUSTSEC-2026-0740": {
+    "verdict": "fix",
+    "reason": "升到 zbus 5.19.2 与 6.11.0",
+    "date": "2026-12-30"
+  },
+  "vuln:RUSTSEC-2026-0741": {
+    "verdict": "fix",
+    "reason": "升到 zvariant 5.15.2",
+    "date": "2026-12-30"
   }
 }
