@@ -132,10 +132,10 @@
     "date": "2026-12-16"
   },
   "rust:serde_json": {
-    "version": "1.0.157",
+    "version": "1.0.158",
     "verdict": "upgrade",
-    "reason": "v0.3.6 按用户决定升级",
-    "date": "2026-12-16"
+    "reason": "补丁版,修两个小错",
+    "date": "2026-12-31"
   },
   "rust:sha2": {
     "version": "0.11.3",
@@ -216,10 +216,10 @@
     "date": "2026-11-13"
   },
   "rust:zbus": {
-    "version": "6.11.0",
+    "version": "6.11.1",
     "verdict": "upgrade",
-    "reason": "修 RUSTSEC-2026-0740,兼容升级",
-    "date": "2026-12-30"
+    "reason": "补丁版,修 6.11.0 的崩溃和无目的地消息收发",
+    "date": "2026-12-31"
   },
   "vuln:RUSTSEC-2026-0592": {
     "verdict": "fix",
