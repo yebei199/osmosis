@@ -42,7 +42,7 @@ socket 子目录的属主，不要手动改它。宿主的 `127.0.0.1:5432` 也�
 
 Claude 的网络命名空间有自己的回环网卡，不能直连宿主的 5432；文件系统路径可共享，
 所以 `just server-dev` 默认通过 Unix socket 连接。显式设置的 `DATABASE_URL`
-（包括 `.env` 里的值）优先，不会被覆盖。`just pg-url` 输出 socket 连接串：
+优先，不会被覆盖。`just pg-url` 输出 socket 连接串：
 
 ```sh
 just server-dev
@@ -257,16 +257,15 @@ android 侧 `SLINT_MCP_PORT` 是构建期的 —— APK 由系统启动,进程�
 - 锁屏时 `screencap` 出 0 字节、`get_window_properties` 的 `size` 为空,那不是 MCP 坏了。解锁:
 
   ```sh
-  set -a; source .env; set +a
   adb shell input keyevent KEYCODE_WAKEUP
   adb shell input swipe 540 2200 540 600 200   # 不上滑 PIN 键盘不出来
-  adb shell input text "$ANDROID_DEVICE_PIN"
+  fnox exec -- sh -c 'adb shell input text "$ANDROID_DEVICE_PIN"'
   adb shell input keyevent KEYCODE_ENTER
   ```
 
   `wm dismiss-keyguard` 过不去。验证期间 `adb shell svc power stayon usb`,收尾 `stayon false`。
 - 服务端会把旧会话判失效,应用停在登录页。走 MCP 填 `LoginPage::username` /
-  `LoginPage::password`(值取 `.env` 的 `TEST_USERNAME` / `TEST_PASSWORD`),按无障碍标签「登录」点提交。
+  `LoginPage::password`(值由 `fnox exec` 给,`TEST_USERNAME` / `TEST_PASSWORD`),按无障碍标签「登录」点提交。
 - MIUI 的 `INSTALL_FAILED_USER_RESTRICTED` 多半不是开关关了(`getprop persist.security.adbinstall`
   为 `1` 就是开着),而是安全中心的确认页(`AdbInstallActivity`)十来秒没人点就按取消处理。无线 adb
   上一次 `uiautomator dump` 往返约 2.3s,host 端轮询追不上,检测和点击要在手机上用 `sh` 跑;bounds

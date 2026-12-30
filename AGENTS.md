@@ -84,6 +84,6 @@ Cargo workspace,依赖方向严格单向(`cargo xtask boundaries` 检查,ADR 000
   测试结果因此可能假红，也可能假绿。
 - 写代码可以并行，编译串行：几个 agent 按模块分文件并行写，各自不跑 cargo;全部写完后由派工方编译一次，
   再修错。全机的 cargo 守卫让同时发起的构建排队(nixos_config `home/features/development/rust/README.md`)。
-- `.env`(gitignored)里的 `ANDROID_DEVICE_PIN`、`TEST_USERNAME`/`TEST_PASSWORD` 与邀请码只按变量名
+- 密钥只走 `fnox.toml`(`fnox exec -- <命令>`,值在 Infisical 项目 `osmosis`),不建 `.env`。`ANDROID_DEVICE_PIN`、`TEST_USERNAME`/`TEST_PASSWORD` 与邀请码只按变量名
   引用,值不进任何入库文件、提交信息、issue 或注释。
 - 用户本人要看窗口或听声音时才用 `OSMOSIS_SHOW_WINDOW=1` / `OSMOSIS_REAL_AUDIO=1`。

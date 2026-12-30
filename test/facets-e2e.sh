@@ -9,18 +9,15 @@
 #
 # 前提:应用起着(桌面 just desktop-dev,安卓 just mcp-android)、已登录
 # (test/mcp-login.sh)、just server-dev 与 osmosis-pg 在跑。
-# 登录的账号默认取 .env 的 TEST_USERNAME,别的账号设 ACCOUNT。
+# 登录的账号默认取 fnox 给的 TEST_USERNAME,别的账号设 ACCOUNT。
 set -euo pipefail
 
 PORT="${PORT:-8091}"
 PG_CONTAINER="${PG_CONTAINER:-osmosis-pg}"
 
 if [ -z "${ACCOUNT:-}" ]; then
-  set -a
-  # shellcheck disable=SC1091
-  source "$(dirname "$0")/../.env"
-  set +a
-  ACCOUNT="${TEST_USERNAME:?.env 里缺 TEST_USERNAME,或者设 ACCOUNT}"
+  [ -n "${TEST_USERNAME:-}" ] || exec fnox -c "$(dirname "$0")/../fnox.toml" exec -- bash "$0" "$@"
+  ACCOUNT="$TEST_USERNAME"
 fi
 
 call() {

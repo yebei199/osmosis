@@ -54,7 +54,7 @@ pc1 播放器位置推进、源端停止本机音频,最后从源端遥控暂停
 test/mcp-login.sh           # 安卓默认 8090;桌面用 PORT=8091 test/mcp-login.sh
 ```
 
-凭据从 `.env` 读进 shell 变量再交给 `set_element_value`,**不进命令行、不打印**。
+凭据由 `fnox` 给进环境变量,再交给 `set_element_value`,**不进命令行、不打印**。
 判据是登录页从元素树里消失,不是看画面。
 
 它第一次跑就体现了价值:失败信息把责任定在「连不上服务端」,而不是脚本自己。
@@ -202,7 +202,7 @@ test/blocks-e2e.sh settings   # 设置页「已屏蔽」点「恢复」
 PORT=8090 test/blocks-e2e.sh queue   # 真机
 ```
 
-radio 与 outlets 走 HTTP:拿 `.env` 的 `TEST_USERNAME` / `TEST_PASSWORD` 登本机后端,
+radio 与 outlets 走 HTTP:拿 `fnox` 给的 `TEST_USERNAME` / `TEST_PASSWORD` 登本机后端,
 断言看响应与库。queue 与 settings 走 MCP,断言看 `block_rules` 的行数、`play_events`
 里有没有被屏蔽的那首。服务端连的不是 `osmosis` 库时用 `PG_DB` 指过去。
 

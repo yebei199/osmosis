@@ -6,7 +6,7 @@
 #   test/blocks-e2e.sh queue     界面上放日推,长按下一首「屏蔽此曲」,按「下一首」:跳过它
 #   test/blocks-e2e.sh settings  设置页「已屏蔽」点「恢复」:规则少一条
 #
-# radio 与 outlets 走 HTTP:用 .env 的 TEST_USERNAME / TEST_PASSWORD 登本机后端拿 token,
+# radio 与 outlets 走 HTTP:用 fnox 给的 TEST_USERNAME / TEST_PASSWORD 登本机后端拿 token,
 # 断言看响应与数据库。queue 与 settings 走应用内嵌的 MCP(桌面 8091 / 真机 8090),
 # 断言看数据库:block_rules 的行数、play_events 里有没有被屏蔽的那首。
 #
@@ -21,6 +21,7 @@ PORT="${PORT:-8091}"
 PG_CONTAINER="${PG_CONTAINER:-osmosis-pg}"
 PG_DB="${PG_DB:-osmosis}"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
+[ -n "${TEST_PASSWORD:-}" ] || exec fnox -c "$REPO/fnox.toml" exec -- bash "$0" "$@"
 
 sql() {
   docker exec "$PG_CONTAINER" psql -U slint -d "$PG_DB" -tAc "$1" | tr -d '[:space:]'
@@ -34,10 +35,6 @@ fail() {
 # ── HTTP ──
 
 login() {
-  set -a
-  # shellcheck disable=SC1091
-  . "$REPO/.env"
-  set +a
   TOKEN=$(curl -s -X POST "$API/login" -H 'Content-Type: application/json' \
     -d "{\"username\":\"$TEST_USERNAME\",\"password\":\"$TEST_PASSWORD\"}" \
     | python3 -c 'import json,sys; print(json.load(sys.stdin).get("token",""))')

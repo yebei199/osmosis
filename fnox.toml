@@ -1,0 +1,14 @@
+# 本机开发用的密钥,这里只有名字。值在 main-vps 的 Infisical(项目 osmosis,环境 dev),在网页上改。
+# 只有这样跑的命令拿得到:`fnox exec -- <命令>`。编译不要包在里面。
+[providers.infisical]
+type = "infisical"
+project_id = "d69c787f-a438-41bd-86a3-e09424befcbd"
+environment = "dev"
+path = "/"
+daemon_cache = false
+
+[secrets]
+ANDROID_DEVICE_PIN = { provider = "infisical", value = "ANDROID_DEVICE_PIN" }
+INVITE_CODE = { provider = "infisical", value = "INVITE_CODE" }
+TEST_PASSWORD = { provider = "infisical", value = "TEST_PASSWORD" }
+TEST_USERNAME = { provider = "infisical", value = "TEST_USERNAME" }

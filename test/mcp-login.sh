@@ -1,18 +1,13 @@
 #!/usr/bin/env bash
 # 用应用内嵌的 MCP 把界面登进去。端到端脚本(radio-e2e.sh 等)假定「已登录」,这份补上那一步。
 #
-# 凭据从 .env 读,全程只经过 shell 变量,不落进命令行、不打印。
+# 凭据由 fnox 给(fnox.toml),全程只经过环境变量,不落进命令行、不打印。
 # 端口默认 8090(安卓;桌面传 PORT=8091)。已登录时直接返回,可重复跑。
 set -euo pipefail
 
 PORT="${PORT:-8090}"
 
-set -a
-# shellcheck disable=SC1091
-source "$(dirname "$0")/../.env"
-set +a
-: "${TEST_USERNAME:?.env 里缺 TEST_USERNAME}"
-: "${TEST_PASSWORD:?.env 里缺 TEST_PASSWORD}"
+[ -n "${TEST_PASSWORD:-}" ] || exec fnox -c "$(dirname "$0")/../fnox.toml" exec -- bash "$0" "$@"
 
 call() {
   curl -s -X POST "http://127.0.0.1:$PORT/mcp" \

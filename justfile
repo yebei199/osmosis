@@ -1,7 +1,3 @@
-# 本机的 .env 进配方的环境(邀请码、测试账号)。文件不存在也不报错,
-# CI 上就是这样跑的。它在 .gitignore 里 —— 邀请码进了历史就等于没有邀请码。
-set dotenv-load := true
-
 apk := "dist/osmosis-debug.apk"
 # 应用内嵌 MCP server 的端口(见 mcp-* 配方与 .mcp.json)。桌面与真机**各占一个**:
 # 同一时刻两边都可能开着,共用一个号的话 `adb forward` 一挂,桌面就起不来,而 AI
@@ -230,9 +226,11 @@ rustfs:
 
 # 开发服务端,监听 127.0.0.1:3000。「Check server」按钮打的就是它。
 # 依赖 pg:容器停着直接跑会连不上库,报 PoolTimedOut。
+# 邀请码由 fnox 给(fnox.toml)。先编好再进 fnox,密钥不进编译的环境。
 [group('服务端')]
 server-dev: pg
-    DATABASE_URL="${DATABASE_URL:-{{pg_url}}}" cargo run -p server
+    cargo build -p server
+    DATABASE_URL="${DATABASE_URL:-{{pg_url}}}" fnox exec -- cargo run -p server
 
 # 一条命令起整套本地开发:bang-dream、服务端(连带 Postgres)、桌面端开到真实窗口。
 # 已在应答的后端不重起;后端日志写到 target/dev-logs/,终端里只留桌面端。Ctrl-C 一起收掉。

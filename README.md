@@ -69,7 +69,7 @@ just desktop-dev
 just pg                      # 终端 0:Postgres(账号、本地歌单、播放事件)
 just bang-dream-login        # 首次:扫码登录网易云,凭据按账号各存一份
 just bang-dream              # 终端 1:gRPC,监听 127.0.0.1:50051
-INVITE_CODE=... just server-dev   # 终端 2:axum,监听 127.0.0.1:3000
+just server-dev              # 终端 2:axum,监听 127.0.0.1:3000;邀请码由 fnox.toml 给
 just desktop-dev             # 终端 3:「Music」页搜歌、点一首出声
 ```
 
