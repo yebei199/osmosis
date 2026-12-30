@@ -27,6 +27,8 @@ pub(in crate::music) fn play_current(
     radio::resumed_playback(deck);
     let action =
         crate::runtime::trace::Action::begin("play");
+    deck.debut.begin(&track.id);
+    let ahead = ahead::arrive(deck, &track.id);
 
     // 备好的那一份先取走 —— 取不到就是走原路。这一步要在停旧歌之前:
     // 备着的话下面那段等待根本不存在,声音接上就换。
@@ -110,7 +112,11 @@ pub(in crate::music) fn play_current(
             let still_this_track = move || {
                 turns.load(std::sync::atomic::Ordering::SeqCst) == turn
             };
-            if let Ok(bytes) = api::fetch_bytes(&url).await
+            let bytes = match ahead {
+                Some(bytes) => Ok(bytes),
+                None => api::fetch_bytes(&url).await,
+            };
+            if let Ok(bytes) = bytes
                 && let Some(decoded) =
                     crate::imagery::cover::decode_off_thread(
                         bytes,
@@ -158,6 +164,8 @@ pub(in crate::music) fn play_current(
         let noticing = weak.clone();
         let preparing = action.clone();
         let committing = action.clone();
+        let listening = weak.clone();
+        let playing = track.clone();
         app_core::play(
             &deck.playback,
             track,
@@ -185,10 +193,15 @@ pub(in crate::music) fn play_current(
                     &commit.stream,
                     &commit.seeking,
                     decoded,
-                    health,
+                    health.clone(),
                     start,
                 );
                 committing.mark("sound");
+                if let Some(ui) = listening.upgrade() {
+                    waveform::play(
+                        &ui, &commit, &playing, health,
+                    );
+                }
             },
         )
         .await;
@@ -411,8 +424,6 @@ pub(in crate::music) fn start_auto_advance(
             // 进度搭这趟车,不另起一个定时器:位置已经在上面取过了,
             // 而两个定时器意味着两套"现在放到哪"的说法。
             push_progress(&ui, &deck, &state, position);
-            // 整首下完了就量一遍响度,画成条上那排波形。
-            waveform::measure(&ui, &deck, &state);
             // 组里出声时每秒报一次执行事实(故障、路由),给组里其他设备看。
             deck.group.report(device_report(&deck));
             // 服务端回来了就把没同步上去的那一批补提交(AC-12 的「恢复后
@@ -526,6 +537,7 @@ pub(in crate::music) fn start_auto_advance(
             // 备下一首。判据抽在 `should_prefetch`,这里只负责把当下的事实凑齐。
             // 备的是哪一首见 `upcoming`:组里是全局状态预告的那一首(#154)。
             let next = upcoming(&deck);
+            ahead::tend(&ui, &deck, next.as_ref());
             let already_have = deck.prefetching.get()
                 || next.as_ref().is_some_and(|next| {
                     deck.prefetched
@@ -543,7 +555,7 @@ pub(in crate::music) fn start_auto_advance(
                     true,
                 )
             {
-                start_prefetch(&deck, next);
+                start_prefetch(&ui, &deck, next);
             }
         },
     );

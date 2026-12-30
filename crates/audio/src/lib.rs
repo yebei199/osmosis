@@ -10,6 +10,7 @@
 //! 直链过期时上游返回的是一个 HTML 页面,不是音频。
 
 pub mod clock;
+mod disk;
 pub mod loudness;
 mod output;
 pub use output::route::{Route, current as route};

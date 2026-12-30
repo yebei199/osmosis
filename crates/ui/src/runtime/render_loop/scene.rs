@@ -105,7 +105,8 @@ pub(super) struct Taken {
     pub(super) audio: [u8; VIZ_AUDIO_BYTES],
     pub(super) cover: CoverUpdate,
     pub(super) depth: DepthUpdate,
-    /// 在放的这首歌的节奏,还没听出来是 `None`。
+    /// 在放的是哪一首,与它的节奏;还没听出来是 `None`。
+    pub(super) song: slint::SharedString,
     pub(super) rhythm: Option<Arc<[VizStretch]>>,
 }
 
@@ -118,7 +119,8 @@ pub(super) struct Scene {
     shown: Option<Look>,
     /// 交给场景的是哪一份歌词。
     given: Option<VerseEdition>,
-    /// 交给场景的是哪一份节奏。
+    /// 交给场景的是哪一首的哪一份节奏。
+    song: slint::SharedString,
     beat: Option<Arc<[VizStretch]>>,
     settling: bool,
     /// 连着几帧交不出图了。
@@ -205,7 +207,8 @@ impl Scene {
                     lyrics,
                     viz.get_translation_on(),
                 ),
-                rhythm: self.hand_beat(taken.rhythm),
+                rhythm: self
+                    .hand_beat(taken.song, taken.rhythm),
                 placement: look.placement,
                 words: word_stage(&viz),
             },
@@ -233,11 +236,14 @@ impl Scene {
         }
     }
 
-    /// 换了一份节奏才整份交出去。
+    /// 换了一份节奏才整份交出去,说清是换了歌还是同一首听得更全了。
     fn hand_beat(
         &mut self,
+        song: slint::SharedString,
         heard: Option<Arc<[VizStretch]>>,
     ) -> VizRhythm {
+        let continues = self.song == song;
+        self.song = song;
         let same = match (&self.beat, &heard) {
             (Some(given), Some(heard)) => {
                 Arc::ptr_eq(given, heard)
@@ -249,7 +255,12 @@ impl Scene {
             return VizRhythm::Unchanged;
         }
         self.beat.clone_from(&heard);
-        VizRhythm::Show(heard)
+        match heard {
+            Some(heard) if continues => {
+                VizRhythm::Refine(heard)
+            }
+            heard => VizRhythm::Show(heard),
+        }
     }
 
     /// 记下画出来的结果。交不出图的话等 [`PATIENCE`] 帧,再不行就等别的原因来的帧。

@@ -60,10 +60,12 @@ pub(in crate::music) fn upcoming(
 /// 失败不声张:预取只是提速,它没成的话照常走原路,用户什么都不会察觉。
 #[cfg(not(target_arch = "wasm32"))]
 pub(in crate::music) fn start_prefetch(
+    ui: &MainWindow,
     deck: &Deck,
     track: app_core::TrackDto,
 ) {
     deck.prefetching.set(true);
+    let weak = ui.as_weak();
     let deck = deck.clone();
     slint::spawn_local(async move {
         let ready = prepare(
@@ -82,6 +84,14 @@ pub(in crate::music) fn start_prefetch(
                 log::info!("预取就绪: {}", track.title);
                 *deck.prefetched.borrow_mut() =
                     Some((track.id, (decoded, health)));
+                // 路上队列可能已经改了:备的还是不是接下来那首,由它自己对
+                if let Some(ui) = weak.upgrade() {
+                    ahead::tend(
+                        &ui,
+                        &deck,
+                        upcoming(&deck).as_ref(),
+                    );
+                }
             }
             Err(error) => {
                 log::info!(

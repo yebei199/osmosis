@@ -318,28 +318,45 @@ fn the_diorama_follows_line_changes() {
     );
 }
 
-/// 节奏听出来了才给,一首给一次;换了歌,旧的当场撤掉。
+/// 节奏听出来了才给,一份给一次;同一首听得更全了,说清是接着的;换了歌,旧的当场撤掉。
 #[test]
-fn a_rhythm_is_handed_over_once_per_song() {
+fn a_rhythm_is_handed_over_once_per_version() {
     let (ui, mut frame_loop, calls) = singing(0);
     let now = Instant::now();
     let heard = frame_loop.feeds.rhythm.clone();
     let mut handed = |song: &str| {
         ui.global::<Player>().set_now_id(song.into());
         frame_loop.frame(&ui, now);
-        last(&calls, |shot| shot.passages)
+        last(&calls, |shot| {
+            shot.passages.map(|count| (count, shot.refines))
+        })
     };
-    let passage = audio::rhythm::Passage {
-        start: 0.0,
-        end: 2.0,
-        level: -12.0,
-        beats: None,
+    let rhythm = |count| audio::rhythm::Rhythm {
+        passages: vec![
+            audio::rhythm::Passage {
+                start: 0.0,
+                end: 2.0,
+                level: -12.0,
+                beats: None,
+            };
+            count
+        ],
+        loud: -9.0,
     };
     assert_eq!(handed("a"), None, "还没听出来");
 
-    heard.store("a".to_owned(), &[passage; 3]);
-    assert_eq!(handed("a"), Some(3));
+    heard.stage("a", rhythm(3));
+    assert_eq!(handed("a"), Some((3, true)));
     assert_eq!(handed("a"), None, "同一份又给了一遍");
-    assert_eq!(handed("b"), Some(0), "旧的没撤");
+    heard.stage("a", rhythm(4));
+    assert_eq!(handed("a"), Some((4, true)));
+    assert_eq!(handed("b"), Some((0, false)), "旧的没撤");
     assert_eq!(handed("b"), None);
+
+    heard.stage("c", rhythm(5));
+    assert_eq!(
+        handed("c"),
+        Some((5, false)),
+        "备好的下一首是换歌,不是接着上一首"
+    );
 }

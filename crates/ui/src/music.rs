@@ -24,6 +24,10 @@ use crate::{MainWindow, TrackRow};
 #[cfg(not(target_arch = "wasm32"))]
 use app_core::Queue;
 
+// 下一首除了声音还要备好什么:节奏、封面、远近图。
+#[cfg(not(target_arch = "wasm32"))]
+mod ahead;
+mod debut;
 #[cfg(not(target_arch = "wasm32"))]
 mod download;
 #[cfg(not(target_arch = "wasm32"))]
@@ -59,6 +63,7 @@ mod playback;
 #[cfg(not(target_arch = "wasm32"))]
 mod poster;
 
+pub(crate) use debut::Debut;
 pub(crate) use feed::{
     CoverFeed, Feeds, InkFeed, LyricFeed, VerseEdition,
 };
@@ -212,10 +217,12 @@ struct Deck {
     radio: radio::Radio,
     /// 当前页那张海报的封面,与最近几张的缓存(见 `poster`)。
     poster: poster::PosterDesk,
-    /// 通读整首歌的那张台子,与最近读的是哪一首(见 `waveform`)。
-    waveform: waveform::Desk,
-    /// 读出来的节奏,给播放页的画面。
-    rhythm: RhythmFeed,
+    /// 通读整首歌的那张台子,读出来的节奏与响度也只在这里(见 `waveform`、`rhythm`)。
+    surveyor: audio::survey::Surveyor,
+    /// 下一首提前备好的(见 `ahead`)。
+    ahead: ahead::Ahead,
+    /// 每首歌多久跳起来的账(见 `debut`)。
+    debut: Debut,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -269,8 +276,9 @@ impl Deck {
             presses: Rc::default(),
             radio: radio::Radio::default(),
             poster: poster::PosterDesk::default(),
-            waveform: waveform::Desk::default(),
-            rhythm: RhythmFeed::default(),
+            surveyor: Default::default(),
+            ahead: ahead::Ahead::default(),
+            debut: Debut::default(),
         }
     }
 
@@ -389,7 +397,8 @@ pub fn bind(
         lyrics: deck.lyrics.clone(),
         cover: deck.cover.clone(),
         ink: deck.poster.ink(),
-        rhythm: deck.rhythm.clone(),
+        rhythm: RhythmFeed::new(deck.surveyor.clone()),
+        debut: deck.debut.clone(),
     };
     (feeds, deck.frames.clone())
 }
@@ -428,6 +437,7 @@ pub fn bind(
         cover: CoverFeed::default(),
         ink: InkFeed::default(),
         rhythm: RhythmFeed::default(),
+        debut: Debut::default(),
     };
     (feeds, crate::runtime::trace::Frames::default())
 }

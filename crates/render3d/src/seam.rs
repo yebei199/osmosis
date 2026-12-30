@@ -93,19 +93,21 @@ pub enum LyricUpdate<'a> {
 pub struct Stretch {
     pub start: f64,
     pub end: f64,
-    /// 这一段的均方根响度,分贝,满幅是 0。
+    /// 比这首歌响起来时高多少分贝:0 是一样响,轻的是负数。
     pub loudness: f32,
     /// 从首拍起均分成几拍;0 是没有稳定的拍子。
     pub beats: u8,
 }
 
-/// 换了一份节奏才给。还没听出来、换歌了 = 空的一份。
+/// 换了一份节奏才给。
 #[derive(Clone, Copy, Debug, Default)]
 pub enum RhythmUpdate<'a> {
     #[default]
     Unchanged,
-    /// 首尾相接,从歌开头排到结尾。
+    /// 换歌了。首尾相接,从歌开头排到结尾;还没听出来是空的一份。
     Show(&'a [Stretch]),
+    /// 还是那首歌,又多听了一截,排法同上。从下一个小节起接上。
+    Refine(&'a [Stretch]),
 }
 
 /// 主体(封面)摆在窗口的哪儿、多大。镜像 `ui::VizPlacement`。

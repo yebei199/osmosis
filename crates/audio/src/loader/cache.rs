@@ -12,6 +12,7 @@ use tempfile::NamedTempFile;
 use super::{
     Loaded, Source, StreamHealth, decode, runtime,
 };
+use crate::disk::{self, Budget};
 
 const CAPACITY: u64 = 256 << 20;
 const MAX_TRACKS: usize = 256;
@@ -23,12 +24,7 @@ pub struct CacheEntry(PathBuf);
 impl CacheEntry {
     /// Use a digest scoped to session, platform and track. Never persist raw tokens.
     pub fn new(dir: &Path, key: &[u8; 32]) -> Self {
-        use std::fmt::Write;
-        let mut name = String::new();
-        for byte in key {
-            write!(name, "{byte:02x}").expect("写字符串");
-        }
-        Self(dir.join(name).with_extension("audio"))
+        Self(disk::named(dir, key, "audio"))
     }
 
     /// Decode a cache hit off the UI thread. `health` learns where the file is.
@@ -63,7 +59,7 @@ impl CacheEntry {
                 let input: Box<dyn Source> =
                     Box::new(BufReader::new(file));
                 match decode(input, Some(len)) {
-                    Ok(decoder) => Some(decoder),
+                    Ok(decoder) => Some((decoder, len)),
                     Err(error) => {
                         log::warn!("歌曲缓存损坏: {error}");
                         if let Err(error) =
@@ -82,10 +78,10 @@ impl CacheEntry {
                 log::warn!("读取歌曲缓存失败: {error}");
                 None
             });
-        if hit.is_some() {
-            health.keep_file(self.0.clone());
-        }
-        hit
+        let (decoder, len) = hit?;
+        health.opened(len);
+        health.keep_file(self.0.clone());
+        Some(decoder)
     }
 
     fn dir(&self) -> &Path {
@@ -96,7 +92,7 @@ impl CacheEntry {
     // 自动解锁。下次下载清走遗留文件，不依赖时间戳猜它还在不在用。
     fn temporary(&self) -> io::Result<NamedTempFile> {
         fs::create_dir_all(self.dir())?;
-        let _guard = self.lock_directory()?;
+        let _guard = disk::lock(self.dir())?;
         for item in fs::read_dir(self.dir())? {
             let item = item?;
             if item
@@ -123,12 +119,6 @@ impl CacheEntry {
         Ok(file)
     }
 
-    fn lock_directory(&self) -> io::Result<File> {
-        let lock = File::open(self.dir())?;
-        lock.lock()?;
-        Ok(lock)
-    }
-
     fn publish(
         &self,
         temp: &Path,
@@ -141,39 +131,18 @@ impl CacheEntry {
             return Ok(());
         }
         // 预取、播放和其他进程共用同一份空间预算。
-        let _guard = self.lock_directory()?;
+        let _guard = disk::lock(self.dir())?;
         if self.0.try_exists()? {
             return Ok(());
         }
-        let mut entries = Vec::new();
-        let mut bytes = len;
-        for entry in fs::read_dir(self.dir())? {
-            let entry = entry?;
-            if entry
-                .path()
-                .extension()
-                .is_some_and(|ext| ext == "audio")
-                && entry.file_type()?.is_file()
-            {
-                let meta = entry.metadata()?;
-                bytes += meta.len();
-                entries.push((
-                    meta.modified()?,
-                    meta.len(),
-                    entry.path(),
-                ));
-            }
-        }
-        entries.sort_unstable();
-        let mut count = entries.len() + 1;
-        for (_, size, path) in entries {
-            if bytes <= CAPACITY && count <= MAX_TRACKS {
-                break;
-            }
-            fs::remove_file(path)?;
-            bytes -= size;
-            count -= 1;
-        }
+        disk::make_room(
+            &self.0,
+            len,
+            Budget {
+                bytes: CAPACITY,
+                files: MAX_TRACKS,
+            },
+        )?;
         fs::hard_link(temp, &self.0)
     }
 }

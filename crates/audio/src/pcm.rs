@@ -6,8 +6,12 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
-use rodio::source::UniformSourceIterator;
 use rodio::{ChannelCount, Sample, SampleRate, Source};
+
+mod resampler;
+mod uniform;
+
+pub use uniform::Uniform;
 
 /// 播放链路统一的采样率。
 ///
@@ -18,21 +22,29 @@ pub const OUTPUT_SAMPLE_RATE: u32 = 48_000;
 /// 播放链路统一的声道数。
 pub const OUTPUT_CHANNELS: u16 = 2;
 
-/// 把任意来源统一成播放链路的采样率与声道数。
+/// [`OUTPUT_CHANNELS`],rodio 要的类型。
+pub(crate) fn channels() -> ChannelCount {
+    ChannelCount::new(OUTPUT_CHANNELS)
+        .expect("声道数是编译期常量,非零")
+}
+
+/// [`OUTPUT_SAMPLE_RATE`],rodio 要的类型。
+pub(crate) fn sample_rate() -> SampleRate {
+    SampleRate::new(OUTPUT_SAMPLE_RATE)
+        .expect("采样率是编译期常量,非零")
+}
+
+/// 播放链路上的一帧。
+type Frame = [Sample; OUTPUT_CHANNELS as usize];
+
+/// 把任意来源统一成播放链路的采样率与声道数。变率时带低通，听得见的频率不衰减、不混进假音，
+/// 时间轴与来源对齐;已经是这个格式的原样放过。
 ///
 /// **必须在 [`crate::buffered`] 之前套上**:它交出的源对外声称 48kHz 立体声,
 /// 格式对不上的话听到的是变调、变速或只剩半边声道的声音,而这一路上每一环
 /// 单看都"没报错"。
-pub fn normalize<S: Source>(
-    source: S,
-) -> UniformSourceIterator<S> {
-    UniformSourceIterator::new(
-        source,
-        ChannelCount::new(OUTPUT_CHANNELS)
-            .expect("声道数是编译期常量,非零"),
-        SampleRate::new(OUTPUT_SAMPLE_RATE)
-            .expect("采样率是编译期常量,非零"),
-    )
+pub fn normalize<S: Source>(source: S) -> Uniform<S> {
+    Uniform::new(source)
 }
 
 /// 把一路音频原样传下去,同时复制一份到支路。

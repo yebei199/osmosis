@@ -28,7 +28,7 @@ use crate::motion::Tick;
 use crate::score::Score;
 use crate::seam::{
     CoverUpdate, DepthUpdate, LyricUpdate, News,
-    RhythmUpdate, WordsFrame, fills, is_whole,
+    WordsFrame, fills, is_whole,
 };
 use crate::stage::Stage;
 use brush::{Brush, Figure};
@@ -75,7 +75,9 @@ impl Words {
         &mut self,
         frame: &WordsFrame<'_>,
     ) -> Painted {
-        self.receive(frame.news);
+        let now = seconds(frame.position_ms);
+        self.receive(frame.news, Some(now));
+        self.score.follow(now);
         let delta = self.stage.step(&Tick::from(frame));
         self.relief.step(delta);
         if frame.still {
@@ -93,7 +95,7 @@ impl Words {
 
     /// 这一帧没在显示:只收下,不画。换封面与远近直接落到终态,切回来不补放。
     pub fn keep(&mut self, news: News<'_>) {
-        self.receive(news);
+        self.receive(news, None);
         self.relief.settle();
         self.stage.rest();
     }
@@ -109,15 +111,18 @@ impl Words {
         self.stage.turnover.regather();
     }
 
-    fn receive(&mut self, news: News<'_>) {
+    /// `now` 是歌放到第几秒;没在显示是 `None`,没有正在走的动作要顾。
+    fn receive(
+        &mut self,
+        news: News<'_>,
+        now: Option<f64>,
+    ) {
         self.change_cover(news.cover);
         self.change_depth(news.depth);
         if let LyricUpdate::Show(verses) = news.lyrics {
             self.lines.rehearse(verses);
         }
-        if let RhythmUpdate::Show(stretches) = news.rhythm {
-            self.score = Score::arrange(stretches);
-        }
+        self.score.receive(news.rhythm, now);
         if let Some(cloud) = self.carver.take() {
             self.relief.arrive(self.brush.figure(&cloud));
         }
@@ -226,8 +231,12 @@ impl Words {
     }
 }
 
+fn seconds(position_ms: i64) -> f64 {
+    position_ms as f64 / 1000.0
+}
+
 fn moves(score: &Score, position_ms: i64) -> Moves {
-    let now = position_ms as f64 / 1000.0;
+    let now = seconds(position_ms);
     Moves {
         pulse: score.pulse(now),
         sands: score.sands(now),

@@ -61,18 +61,21 @@ pub enum VizLyrics {
 pub struct VizStretch {
     pub start: f64,
     pub end: f64,
-    /// 这一段的均方根响度,分贝,满幅是 0。
+    /// 比这首歌响起来时高多少分贝:0 是一样响,轻的是负数。
     pub loudness: f32,
     /// 从首拍起均分成几拍;0 是没有稳定的拍子。
     pub beats: u8,
 }
 
-/// 节奏这一帧的去向。还没听出来、换歌了 = `Show(None)`。
+/// 节奏这一帧的去向。
 #[derive(Clone, Debug, Default)]
 pub enum VizRhythm {
     #[default]
     Unchanged,
+    /// 换歌了;这首还没听出来是 `None`。
     Show(Option<std::sync::Arc<[VizStretch]>>),
+    /// 还是那首歌,又多听了一截。
+    Refine(std::sync::Arc<[VizStretch]>),
 }
 
 /// 字摆在哪。归一到窗口宽高(0..1,左上原点)。

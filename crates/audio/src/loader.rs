@@ -190,6 +190,9 @@ async fn open_stream(
             // 长度得在流被搬进解码任务之前问 —— 之后它就归解码器了。
             // 拿不到(上游没给 Content-Length)时这一首只能往前跳,见 [`decode`]。
             let byte_len = stream.content_length();
+            if let Some(len) = byte_len {
+                health.opened(len);
+            }
             let handle = stream.handle();
 
             // 解码要阻塞读若干秒(等够探测格式的字节),不能占着 async 线程。

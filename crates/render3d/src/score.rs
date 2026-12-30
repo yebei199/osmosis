@@ -1,8 +1,8 @@
 //! 把一首歌的节奏排成画面的动作:每一拍鼓多高、放下多少沙、镜头什么时候切近。纯计算,
-//! 只看歌放到哪,跳到哪都接得上。依据见 docs/adr/0047 的「跟着拍子动」。
+//! 只看歌放到哪,跳到哪都接得上。依据见 docs/adr/0052。
 
 use crate::curve::smoothstep;
-use crate::seam::Stretch;
+use crate::seam::{RhythmUpdate, Stretch};
 
 /// 空中最多同时有几批沙。与 `words.wgsl` 的 `POURS` 一致。
 pub(crate) const POURS: usize = 8;
@@ -19,10 +19,10 @@ const ARRIVING: f32 = 1.5;
 /// 响的段落里每两小节的头一拍再重一点。
 const PAIRED: f32 = 1.15;
 
-/// 比最响的那些小节低这么多分贝,就算最轻。
+/// 比这首歌响起来时低这么多分贝,就算最轻。
 const RANGE_DB: f32 = 12.0;
 /// 最轻的小节里拍子还剩几成力。
-const SOFTEST: f32 = 0.25;
+const SOFTEST: f32 = 0.5;
 /// 比前两小节响这么多分贝、自己也够响、离上次够远,才算进了新段落。
 const ARRIVAL_DB: f32 = 3.0;
 const LOUD: f32 = 0.6;
@@ -37,10 +37,17 @@ const TRICKLE: f32 = 0.16;
 /// 一批沙最多飘多久,秒。
 const AIRBORNE_SECS: f64 = 4.0;
 
+/// 两份里的同一个小节线会差几十毫秒:新的一拍比手上这小节的结尾早不到四分之一拍,就当是下一小节的首拍。
+/// 再宽就会把拆细了的半拍也算进来。
+const SAME_BEAT: f64 = 0.25;
+/// 往回走了这么多秒才算跳回去了,不是读数的抖动。
+const REWIND_SECS: f64 = 0.2;
+
 /// 一拍。
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Beat {
-    /// 从歌的第几秒开始鼓。
+    /// 拍子在歌的第几秒,与从第几秒开始鼓。
+    on: f64,
     at: f64,
     secs: f64,
     power: f32,
@@ -52,6 +59,15 @@ struct Beat {
 struct Pour {
     at: f64,
     much: f32,
+}
+
+/// 排进来的一个小节:从第几秒起有动作,名义上从哪到哪,一拍几秒。
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Bar {
+    from: f64,
+    start: f64,
+    until: f64,
+    beat: f64,
 }
 
 /// 此刻这一拍走到哪了。
@@ -86,26 +102,99 @@ pub(crate) struct Sand {
     pub nth: usize,
 }
 
-/// 整首歌排好的动作,各自按时刻排好。没有节奏时三样都是空的。
+/// 整首歌排好的动作。听得更全的一份来了就接上去,正在走的小节不变。
 #[derive(Default)]
 pub(crate) struct Score {
+    tune: Tune,
+    /// 从第几秒起接上的,与整份都照新的排的样子。跳回那之前就换成它。
+    fresh: Option<(f64, Tune)>,
+}
+
+impl Score {
+    /// 收下这一帧给的节奏。`now` 是歌放到第几秒;没在显示是 `None`,没有正在走的小节要顾,
+    /// 补来的也整份换上。
+    pub(crate) fn receive(
+        &mut self,
+        update: RhythmUpdate<'_>,
+        now: Option<f64>,
+    ) {
+        match (update, now) {
+            (RhythmUpdate::Unchanged, _) => {}
+            (
+                RhythmUpdate::Refine(stretches),
+                Some(now),
+            ) => self.refine(stretches, now),
+            (
+                RhythmUpdate::Show(stretches)
+                | RhythmUpdate::Refine(stretches),
+                _,
+            ) => *self = Self::arrange(stretches),
+        }
+    }
+
+    /// 换了一首歌。
+    pub(crate) fn arrange(stretches: &[Stretch]) -> Self {
+        Self {
+            tune: Tune::arrange(stretches),
+            fresh: None,
+        }
+    }
+
+    /// 还是这首歌,又多听了一截。歌正放到第 `now` 秒:这一小节照旧走完,从下一小节起照新的来。
+    /// 手上没有小节在走,就从新的下一拍起。
+    pub(crate) fn refine(
+        &mut self,
+        stretches: &[Stretch],
+        now: f64,
+    ) {
+        let fresh = Tune::arrange(stretches);
+        self.tune.graft(&fresh, now);
+        self.fresh = Some((now, fresh));
+    }
+
+    /// 每帧画之前叫一次:跳回接缝之前(单曲循环也是)就整份换成新的,从头走的不再是当初没听全的那份。
+    pub(crate) fn follow(&mut self, now: f64) {
+        if let Some((_, fresh)) =
+            self.fresh.take_if(|(since, _)| {
+                now < *since - REWIND_SECS
+            })
+        {
+            self.tune = fresh;
+        }
+    }
+
+    pub(crate) fn pulse(&self, now: f64) -> Pulse {
+        self.tune.pulse(now)
+    }
+
+    pub(crate) fn sands(&self, now: f64) -> [Sand; POURS] {
+        self.tune.sands(now)
+    }
+
+    pub(crate) fn close(&self, now: f64) -> f32 {
+        self.tune.close(now)
+    }
+}
+
+/// 排好的一份,各自按时刻排好。没有节奏时几样都是空的。
+#[derive(Default)]
+struct Tune {
+    bars: Vec<Bar>,
     beats: Vec<Beat>,
     pours: Vec<Pour>,
     arrivals: Vec<f64>,
 }
 
-impl Score {
-    pub(crate) fn arrange(stretches: &[Stretch]) -> Self {
+impl Tune {
+    fn arrange(stretches: &[Stretch]) -> Self {
         let mut score = Self::default();
-        let peak = peak_db(stretches);
         let mut last: Option<usize> = None;
         for (i, stretch) in stretches.iter().enumerate() {
             if stretch.beats == 0 {
                 score.trickle(stretch);
                 continue;
             }
-            let loud = (1.0
-                - (peak - stretch.loudness) / RANGE_DB)
+            let loud = (1.0 + stretch.loudness / RANGE_DB)
                 .clamp(0.0, 1.0);
             let since = i - last.unwrap_or_default().min(i);
             let arrives = loud > LOUD
@@ -140,6 +229,12 @@ impl Score {
     ) {
         let count = usize::from(bar.beats);
         let secs = (bar.end - bar.start) / count as f64;
+        self.bars.push(Bar {
+            from: bar.start - LEAD * secs,
+            start: bar.start,
+            until: bar.end,
+            beat: secs,
+        });
         for i in 0..count {
             let first = i == 0;
             let weight = match (count, first) {
@@ -152,6 +247,7 @@ impl Score {
                 * if first { opening } else { 1.0 };
             let at = bar.start + secs * i as f64;
             self.beats.push(Beat {
+                on: at,
                 at: at - LEAD * secs,
                 secs,
                 power,
@@ -178,8 +274,79 @@ impl Score {
         }));
     }
 
+    /// 从 `now` 之后的下一个小节起改照 `newer` 排。沙接着数:空中的还是原来那几批。
+    fn graft(&mut self, newer: &Self, now: f64) {
+        let (keep, from) = self.seam(newer, now);
+        if self.pours.is_empty() {
+            // 没有节奏时一直细细地漏,漏到哪了补记下来,后面才接得上数
+            self.pours = (0_u32..)
+                .map(|nth| f64::from(nth) * TRICKLE_SECS)
+                .take_while(|at| *at < keep)
+                .map(|at| Pour { at, much: TRICKLE })
+                .collect();
+        }
+        self.beats.retain(|beat| beat.on < keep);
+        self.pours.retain(|pour| pour.at < keep);
+        self.arrivals.retain(|at| *at < keep);
+        self.bars.retain(|bar| bar.start < keep);
+
+        let ahead = |at: f64| at >= from;
+        self.beats.extend(
+            newer.beats.iter().filter(|b| ahead(b.on)),
+        );
+        self.pours.extend(
+            newer.pours.iter().filter(|p| ahead(p.at)),
+        );
+        self.arrivals.extend(
+            newer.arrivals.iter().filter(|at| ahead(**at)),
+        );
+        // 新的那份里从中间接进来的小节,算从接缝起
+        self.bars.extend(
+            newer
+                .bars
+                .iter()
+                .filter(|bar| {
+                    ahead(bar.start)
+                        || bar.until - bar.beat >= from
+                })
+                .map(|bar| Bar {
+                    from: bar.from.max(keep),
+                    start: bar.start.max(keep),
+                    ..*bar
+                }),
+        );
+    }
+
+    /// 接缝:手上的留到哪(不含),新的从哪起。中间那点空档两边都没有动作。
+    fn seam(&self, newer: &Self, now: f64) -> (f64, f64) {
+        let walking = self
+            .bars
+            .iter()
+            .take_while(|bar| bar.from <= now)
+            .last()
+            .filter(|bar| now < bar.until);
+        if let Some(bar) = walking {
+            let edge = bar.until - SAME_BEAT * bar.beat;
+            return (edge, edge);
+        }
+        // 新的那份里这一拍已经出发了的话不从半路接,等下一拍
+        let from = newer
+            .beats
+            .iter()
+            .take_while(|beat| beat.at < now)
+            .last()
+            .map_or(now, |beat| now.max(beat.on.next_up()));
+        let keep = newer
+            .pours
+            .iter()
+            .map(|pour| pour.at)
+            .find(|at| *at >= from)
+            .unwrap_or(from);
+        (keep, from)
+    }
+
     /// 歌放到第 `now` 秒时的这一拍。
-    pub(crate) fn pulse(&self, now: f64) -> Pulse {
+    fn pulse(&self, now: f64) -> Pulse {
         let begun =
             self.beats.partition_point(|b| b.at <= now);
         let Some(beat) = begun
@@ -196,7 +363,7 @@ impl Score {
     }
 
     /// 此刻空中的沙。同一批始终在同一个位置上。
-    pub(crate) fn sands(&self, now: f64) -> [Sand; POURS] {
+    fn sands(&self, now: f64) -> [Sand; POURS] {
         let begun = if self.pours.is_empty() {
             (now.max(0.0) / TRICKLE_SECS) as usize + 1
         } else {
@@ -226,7 +393,7 @@ impl Score {
     }
 
     /// 镜头切近了几成:进新段落的那一下切到最近,停一会儿,再慢慢退回原处。
-    pub(crate) fn close(&self, now: f64) -> f32 {
+    fn close(&self, now: f64) -> f32 {
         let begun =
             self.arrivals.partition_point(|at| *at <= now);
         let Some(at) = begun
@@ -238,20 +405,6 @@ impl Score {
         let since = (now - at) as f32;
         1.0 - smoothstep(HOLD_CLOSE, BACK_BY, since)
     }
-}
-
-/// 最响的那些小节有多响:第 90 百分位,一两处爆音不算数。
-fn peak_db(stretches: &[Stretch]) -> f32 {
-    let mut levels: Vec<f32> = stretches
-        .iter()
-        .filter(|stretch| stretch.beats > 0)
-        .map(|stretch| stretch.loudness)
-        .collect();
-    levels.sort_by(f32::total_cmp);
-    levels
-        .get(levels.len() * 9 / 10)
-        .copied()
-        .unwrap_or_default()
 }
 
 /// 从第 `i` 段起的两段比它前面的两段平均响多少分贝。前面不够两段的不算变响;

@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{
     AtomicBool, AtomicU64, Ordering::Relaxed,
 };
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::task::Waker;
 use std::time::Duration;
 
 use stream_download::StreamState;
@@ -23,6 +24,10 @@ struct Progress {
     remaining_ms: AtomicU64,
     buffering: AtomicBool,
     file: OnceLock<PathBuf>,
+    /// 整首有多少字节。开流时就知道,不必等下完。
+    length: OnceLock<u64>,
+    /// 等着整首下完的。
+    waiting: Mutex<Vec<Waker>>,
 }
 
 impl StreamHealth {
@@ -78,6 +83,47 @@ impl StreamHealth {
 
     pub(crate) fn keep_file(&self, path: PathBuf) {
         self.0.file.get_or_init(|| path);
+        self.rouse();
+    }
+
+    /// 整首下完时叫醒 `waker`;已经下完了就当场叫。没下完就放弃的永远不叫。
+    pub(crate) fn wake_when_whole(&self, waker: Waker) {
+        self.waiting().push(waker);
+        // 先挂上再看:刚好在这中间下完的话,两边至少有一边看得见
+        if self.whole_file().is_some() {
+            self.rouse();
+        }
+    }
+
+    fn rouse(&self) {
+        let waiting = std::mem::take(&mut *self.waiting());
+        for waker in waiting {
+            waker.wake();
+        }
+    }
+
+    fn waiting(
+        &self,
+    ) -> std::sync::MutexGuard<'_, Vec<Waker>> {
+        self.0
+            .waiting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 流开出来了,整首有 `length` 字节。
+    pub(crate) fn opened(&self, length: u64) {
+        self.0.length.get_or_init(|| length);
+    }
+
+    /// 整首有多少字节。流还没开、或上游没说长度时没有。
+    pub(crate) fn length(&self) -> Option<u64> {
+        self.0.length.get().copied()
+    }
+
+    /// 说的是不是同一路流。
+    pub(crate) fn is(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
     }
 
     pub(super) fn finished(&self) {

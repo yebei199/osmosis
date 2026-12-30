@@ -2,8 +2,14 @@
 //!
 //! 与曲目缩略图放在同一个有上限的目录里,按封面 URL 存,名字带「-depth」。
 
+use core::time::Duration;
+
 use super::thumbnail;
 use crate::viz::DepthMap;
+
+/// 服务端忙时隔多久再问,最多再问几次。
+pub const RETRY_AFTER: Duration = Duration::from_secs(4);
+pub const RETRIES: u32 = 3;
 
 /// 要一张远近图的结果。
 pub enum Found {

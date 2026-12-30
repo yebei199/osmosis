@@ -13,6 +13,8 @@ stream-download.workspace = true
 tempfile.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
 rustfft = "6"
+# 把歌变到 48kHz(见 src/pcm/resampler.rs)。纯 Rust,底下就是上面的 rustfft。
+rubato = "5.2"
 # 听拍子的模型(见 src/rhythm)。纯 Rust,安卓不必带别的库;与 depth 同一版。
 # 缺省特性只多出几种用不到的注意力算子。
 tract-onnx = { version = "0.23.12", default-features = false }

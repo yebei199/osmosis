@@ -56,7 +56,10 @@ fn a_piece_is_silent_outside_the_song() {
 #[test]
 fn broken_weights_mean_no_answer() {
     let mel = vec![[0.0; BANDS]; 100];
-    assert_eq!(infer(b"<html>", &mel, &|| true), None);
+    assert_eq!(
+        infer(b"<html>", &mel, &|| true, &mut |_| ()),
+        None
+    );
 }
 
 /// 顶替真模型的一个:每帧的答复就是它自己头两个频带的数。
@@ -88,7 +91,8 @@ fn the_answers_line_up_with_the_frames() {
             })
             .collect();
         let heard =
-            hear(&model, &mel, &|| true).expect("听完");
+            hear(&model, &mel, &|| true, &mut |_| ())
+                .expect("听完");
         assert_eq!(heard.len(), frames);
         for (frame, logits) in heard.iter().enumerate() {
             let at = frame as f32;
@@ -97,9 +101,35 @@ fn the_answers_line_up_with_the_frames() {
     }
 }
 
+/// 每多听一段就交一版,都从歌开头起;末一段不另交,从返回值里拿。
+#[test]
+fn every_piece_is_handed_over_as_it_is_heard() {
+    let mel: Vec<Frame> = (0..4_000)
+        .map(|frame| [frame as f32; BANDS])
+        .collect();
+    let mut stages = Vec::new();
+    hear(&echo(), &mel, &|| true, &mut |heard| {
+        let last = heard.last().expect("听到了")[0];
+        stages.push((heard.len(), heard[0][0], last));
+    })
+    .expect("听完");
+    assert_eq!(
+        stages,
+        [(1_488, 0.0, 1_487.0), (2_976, 0.0, 2_975.0)]
+    );
+
+    hear(&echo(), &mel[..1_488], &|| true, &mut |_| {
+        panic!("只有一段还先交了一版")
+    })
+    .expect("听完");
+}
+
 /// 听到一半不要了,当场放下。
 #[test]
 fn an_unwanted_song_is_dropped_at_once() {
     let mel = vec![[0.0; BANDS]; 4_000];
-    assert!(hear(&echo(), &mel, &|| false).is_err());
+    assert!(
+        hear(&echo(), &mel, &|| false, &mut |_| ())
+            .is_err()
+    );
 }

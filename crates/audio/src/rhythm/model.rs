@@ -33,13 +33,14 @@ pub(super) fn weights() -> Option<&'static [u8]> {
     None
 }
 
-/// 一段一段地听完整首。跑不了记进日志;中途不要了安静地放下。两种都交回 `None`。
+/// 一段一段地听完整首,每多听一段就把到此为止的交给 `each`,末一段只在返回值里。跑不了记进日志;中途不要了安静地放下。两种都交回 `None`。
 pub(super) fn infer(
     weights: &[u8],
     mel: &[Frame],
     wanted: &dyn Fn() -> bool,
+    each: &mut dyn FnMut(&[Logits]),
 ) -> Option<Vec<Logits>> {
-    let heard = run(weights, mel, wanted)
+    let heard = run(weights, mel, wanted, each)
         .inspect_err(|error| {
             if wanted() {
                 log::warn!("听拍子的模型跑不了: {error:#}");
@@ -63,12 +64,13 @@ fn run(
     weights: &[u8],
     mel: &[Frame],
     wanted: &dyn Fn() -> bool,
+    each: &mut dyn FnMut(&[Logits]),
 ) -> TractResult<Vec<Logits>> {
     let plan = tract_onnx::onnx()
         .model_for_read(&mut &*weights)?
         .into_optimized()?
         .into_runnable()?;
-    hear(&plan, mel, wanted)
+    hear(&plan, mel, wanted, each)
 }
 
 /// 切成一段段叠着的听,再接成整首。
@@ -76,6 +78,7 @@ fn hear(
     plan: &Arc<TypedRunnableModel>,
     mel: &[Frame],
     wanted: &dyn Fn() -> bool,
+    each: &mut dyn FnMut(&[Logits]),
 ) -> TractResult<Vec<Logits>> {
     let mut heard = Vec::with_capacity(mel.len());
     for start in starts(mel.len()) {
@@ -90,6 +93,9 @@ fn hear(
         heard.extend_from_slice(
             &chunk[from..CHUNK - BORDER],
         );
+        if heard.len() < mel.len() {
+            each(&heard);
+        }
     }
     heard.truncate(mel.len());
     Ok(heard)

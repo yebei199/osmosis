@@ -74,6 +74,8 @@ struct Shot {
     verses: Option<Vec<VizVerse>>,
     /// 这一次给了节奏的话,它有几段;还没听出来是 0 段。
     passages: Option<usize>,
+    /// 给的节奏是接着同一首歌的。
+    refines: bool,
     presence: f32,
 }
 
@@ -138,7 +140,12 @@ impl Painter for Recorder {
                 VizRhythm::Show(all) => Some(
                     all.as_ref().map_or(0, |all| all.len()),
                 ),
+                VizRhythm::Refine(all) => Some(all.len()),
             },
+            refines: matches!(
+                controls.rhythm,
+                VizRhythm::Refine(_)
+            ),
             presence: controls.words.presence,
         });
         Some(Painted {
@@ -191,6 +198,7 @@ fn setup() -> (MainWindow, FrameLoop, Rc<Pace>, Rc<Calls>) {
             cover: music::CoverFeed::default(),
             ink: music::InkFeed::default(),
             rhythm: music::RhythmFeed::default(),
+            debut: music::Debut::default(),
         },
     );
     (ui, frame_loop, pace, calls)

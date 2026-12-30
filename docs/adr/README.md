@@ -57,6 +57,7 @@
 - [0019 跳转异步,裁决有界等待](0019-a-seek-is-asynchronous-with-a-bounded-verdict.md)
 - [0020 系统媒体控件住在平台入口](0020-media-controls-live-in-the-platform-entry.md)
 - [0034 音质与音源无关](0034-quality-is-a-source-agnostic-layer.md)
+- [0053 播放时不损伤声音,不调音色](0053-playback-returns-what-the-file-holds.md)
 - [0037 服务端只归档红心歌曲](0037-audio-cache-lifecycle.md)
 
 ## 多设备

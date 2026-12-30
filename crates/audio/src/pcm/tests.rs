@@ -67,16 +67,8 @@ fn normalize_forces_the_output_format() {
         OUTPUT_CHANNELS
     );
 
-    // 同样是 100ms,换算后该是 48000×0.1×2 个采样。重采样的边界处理
-    // 各实现差几个采样,所以给 1% 的余量而不是钉死。
-    let produced = normalized.count();
-    let expected = OUTPUT_SAMPLE_RATE as usize
-        * OUTPUT_CHANNELS as usize
-        / 10;
-    assert!(
-        produced.abs_diff(expected) < expected / 100,
-        "100ms 换算后应有约 {expected} 个采样,实得 {produced}"
-    );
+    // 同样是 100ms,换算后是 48000×0.1×2 个采样
+    assert_eq!(normalized.count(), 9_600);
 }
 
 /// tee 不能吃掉任何采样 —— 主路少一个采样,本机放出来的声音就缺一块。

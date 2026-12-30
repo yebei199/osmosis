@@ -75,6 +75,59 @@ fn a_metronome_reads_as_even_bars() {
     assert!((quieter - 6.02).abs() < 0.1, "{quieter}");
 }
 
+/// 每一帧的几率:一拍半秒,四拍一个首拍,从 0 到 `seconds` 秒。
+fn steady(seconds: usize) -> Vec<model::Logits> {
+    (0..=seconds * mel::FPS)
+        .map(|frame| {
+            [mel::FPS / 2, mel::FPS * 2].map(|every| {
+                if frame % every == 0 { 5.0 } else { -5.0 }
+            })
+        })
+        .collect()
+}
+
+/// 只听到开头三十秒时:听到的小节已经与整首的一样,没听到的如实说没有拍子,照样铺到结尾。
+/// 拍子是合成的,每个小节该在哪算得出来。
+#[test]
+fn the_opening_alone_already_reads_right() {
+    let power = [0.01; 900];
+    let logits = steady(90);
+    let read = |heard: usize| {
+        let bars = passages(&logits[..heard], &power, 90.0);
+        let last = bars.last().expect("铺满了").end;
+        assert_eq!(last, 90.0);
+        bars
+    };
+    let bar =
+        |bar: usize| (bar as f64 * 2.0, NonZeroU8::new(4));
+    let opening = read(30 * mel::FPS - 12);
+    let bars: Vec<_> = opening
+        .iter()
+        .map(|passage| (passage.start, passage.beats))
+        .collect();
+    let mut expected: Vec<_> = (0..15).map(bar).collect();
+    expected.push((30.0, None));
+    assert_eq!(bars, expected);
+
+    let whole: Vec<_> = read(logits.len())
+        .iter()
+        .map(|passage| (passage.start, passage.beats))
+        .collect();
+    assert_eq!(whole, (0..45).map(bar).collect::<Vec<_>>());
+}
+
+/// 响起来有多响看整首:安静的长前奏、一处爆音都不算数。
+#[test]
+fn the_loud_level_ignores_intros_and_bursts() {
+    // 一秒十块,共 100 秒:前 40 秒 -40 分贝,后面 -10 分贝,中间爆一下
+    let mut power = vec![1e-4; 400];
+    power.extend([0.1; 600]);
+    power[700] = 1.0;
+    let heard = loud(&power, 100.0);
+    assert!((heard + 10.0).abs() < 1e-3, "{heard}");
+    assert_eq!(loud(&[], 1.0), SILENCE_DB);
+}
+
 /// 满幅方波是 0 分贝,十分之一是 -20;静音与歌外不是负无穷。
 #[test]
 fn loudness_is_in_decibels_with_a_floor() {

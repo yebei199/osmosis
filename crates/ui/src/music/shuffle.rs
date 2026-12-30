@@ -74,8 +74,12 @@ fn settle(
     {
         return;
     }
-    let next = upcoming(deck).map(|track| track.id);
-    drop_stale(&deck.prefetched, next.as_deref());
+    let next = upcoming(deck);
+    drop_stale(
+        &deck.prefetched,
+        next.as_ref().map(|track| track.id.as_str()),
+    );
+    ahead::tend(ui, deck, next.as_ref());
     checkpoint(deck, deck.queue.borrow().index());
     push_media(ui, deck);
 }

@@ -235,16 +235,22 @@ impl ui::Painter for Stage {
         height: u32,
     ) -> Option<ui::Painted> {
         let verses = verses(&controls.lyrics);
-        let stretches = stretches(&controls.rhythm);
+        let (stretches, refines) =
+            stretches(&controls.rhythm);
         let scored = Scored {
             lyrics: verses.as_deref().map_or(
                 render3d::LyricUpdate::Unchanged,
                 render3d::LyricUpdate::Show,
             ),
-            rhythm: stretches.as_deref().map_or(
-                render3d::RhythmUpdate::Unchanged,
-                render3d::RhythmUpdate::Show,
-            ),
+            rhythm: match stretches.as_deref() {
+                None => render3d::RhythmUpdate::Unchanged,
+                Some(all) if refines => {
+                    render3d::RhythmUpdate::Refine(all)
+                }
+                Some(all) => {
+                    render3d::RhythmUpdate::Show(all)
+                }
+            },
         };
         self.keep_others(controls, scored);
         Some(match controls.effect {
@@ -349,30 +355,35 @@ fn verses(
     Some(copied.collect())
 }
 
-/// 换了一份节奏才有;没有新消息是 `None`,还没听出来是空的一份。
+/// 换了一份节奏才有;没有新消息是 `None`,还没听出来是空的一份。后一项:是不是接着同一首歌的。
 fn stretches(
     rhythm: &ui::VizRhythm,
-) -> Option<Vec<render3d::Stretch>> {
-    let ui::VizRhythm::Show(stretches) = rhythm else {
-        return None;
-    };
-    let copied = stretches.iter().flat_map(|all| {
-        all.iter().map(|stretch| {
-            let ui::VizStretch {
-                start,
-                end,
-                loudness,
-                beats,
-            } = *stretch;
-            render3d::Stretch {
-                start,
-                end,
-                loudness,
-                beats,
+) -> (Option<Vec<render3d::Stretch>>, bool) {
+    let (all, refines): (&[ui::VizStretch], bool) =
+        match rhythm {
+            ui::VizRhythm::Unchanged => {
+                return (None, false);
             }
-        })
+            ui::VizRhythm::Show(all) => {
+                (all.as_deref().unwrap_or_default(), false)
+            }
+            ui::VizRhythm::Refine(all) => (&all[..], true),
+        };
+    let copied = all.iter().map(|stretch| {
+        let ui::VizStretch {
+            start,
+            end,
+            loudness,
+            beats,
+        } = *stretch;
+        render3d::Stretch {
+            start,
+            end,
+            loudness,
+            beats,
+        }
     });
-    Some(copied.collect())
+    (Some(copied.collect()), refines)
 }
 
 fn pointer(from: ui::VizPointer) -> render3d::Pointer {

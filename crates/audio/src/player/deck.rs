@@ -14,9 +14,18 @@ use std::time::Duration;
 
 use rodio::{ChannelCount, Sample, SampleRate, Source};
 
-use crate::pcm::{OUTPUT_CHANNELS, OUTPUT_SAMPLE_RATE};
+use crate::pcm::OUTPUT_CHANNELS;
 
 type Boxed = Box<dyn Source + Send>;
+
+/// 防超限的固定余量,2dB(10^(-2/20)):所有声音等比小这么多,不改音色。
+///
+/// 有损编码的歌解出来会超过满幅,重采样又会把采样点之间的峰显出来,而输出转成整数时超出的
+/// 部分会被削平。量过缓存里的歌:11 首解码后最高 1.0dB;变到 48kHz 之后最高 1.87dB。
+///
+/// 只在这里和音量一起乘:频谱在这之前分走([`crate::player::Player`] 的 `attach`),
+/// 响度与节奏另外解码,都不受影响。界面上的音量不含它。
+pub(super) const HEADROOM: Sample = 0.794_328_2;
 
 /// 回调换下来、还没被界面线程收走的旧源最多这么多个。换歌是人按出来的，几个就够;
 /// 满了就只好在回调里就地释放。
@@ -213,6 +222,7 @@ impl Iterator for DeckSource {
         match current.next() {
             Some(sample) => Some(
                 sample
+                    * HEADROOM
                     * f32::from_bits(
                         self.shared
                             .volume
@@ -240,13 +250,11 @@ impl Source for DeckSource {
 
     /// 进来的每一路都先统一成这个格式(见 [`Deck::play`]),换源时混音器不必重新协商。
     fn channels(&self) -> ChannelCount {
-        ChannelCount::new(OUTPUT_CHANNELS)
-            .expect("声道数是编译期常量，非零")
+        crate::pcm::channels()
     }
 
     fn sample_rate(&self) -> SampleRate {
-        SampleRate::new(OUTPUT_SAMPLE_RATE)
-            .expect("采样率是编译期常量，非零")
+        crate::pcm::sample_rate()
     }
 
     fn total_duration(&self) -> Option<Duration> {

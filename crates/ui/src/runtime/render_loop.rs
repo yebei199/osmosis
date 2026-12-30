@@ -254,18 +254,22 @@ impl FrameLoop {
             vz.set_flow(painted.image);
         }
         if let Some((cue, audio)) = scene.zip(audio) {
+            let song = ui.global::<Player>().get_now_id();
+            let depth = self.depth.take();
+            if matches!(depth, DepthUpdate::Show(_)) {
+                self.feeds.debut.depth(now);
+            }
             demand.busy |= self.scene.paint(
                 ui,
                 self.painter.as_mut(),
                 &self.feeds.lyrics,
                 cue,
                 Taken {
-                    rhythm: self.feeds.rhythm.of(&ui
-                        .global::<Player>()
-                        .get_now_id()),
+                    rhythm: self.feeds.rhythm.of(&song),
+                    song,
                     audio,
                     cover,
-                    depth: self.depth.take(),
+                    depth,
                 },
                 now,
             );

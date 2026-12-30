@@ -1,21 +1,18 @@
 //! 封面的远近图什么时候取、取到了交给谁。当前效果是化字或走进封面时才取,一张封面取一次;
 //! 取不到这首不再问:化字画平的,走进封面由化字顶上。
 
-use core::time::Duration;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use slint::ComponentHandle as _;
 
-use crate::imagery::depth::{self, Found};
+use crate::imagery::depth::{
+    self, Found, RETRIES, RETRY_AFTER,
+};
 use crate::music::CoverFeed;
 use crate::viz::effect::takes_depth;
 use crate::{DepthMap, DepthUpdate, MainWindow, Viz};
-
-/// 服务端忙时隔多久再问,最多再问几次。
-const RETRY_AFTER: Duration = Duration::from_secs(4);
-const RETRIES: u32 = 3;
 
 /// 一张封面的远近图问到哪一步了。
 #[derive(Default)]

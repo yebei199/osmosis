@@ -9,6 +9,7 @@ pub(crate) struct Feeds {
     pub(crate) cover: CoverFeed,
     pub(crate) ink: InkFeed,
     pub(crate) rhythm: RhythmFeed,
+    pub(crate) debut: Debut,
 }
 
 /// 换了一份歌词时交给界面的全部内容。

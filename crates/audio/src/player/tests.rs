@@ -158,7 +158,7 @@ mod deck_side {
 
     use rodio::buffer::SamplesBuffer;
 
-    use super::deck::{DeckSource, deck};
+    use super::deck::{DeckSource, HEADROOM, deck};
 
     /// 48kHz 立体声的一段常数采样，换源前后格式不变，`normalize` 原样放过。
     fn constant(
@@ -186,8 +186,52 @@ mod deck_side {
         );
         deck.play(constant(0.5, 4));
         deck.set_volume(0.5);
-        assert_eq!(pull(&mut source, 2), vec![0.25; 2]);
+        assert_eq!(
+            pull(&mut source, 2),
+            vec![0.25 * HEADROOM; 2]
+        );
         assert!(!deck.empty());
+        assert!(
+            (deck.volume() - 0.5).abs() < f32::EPSILON,
+            "余量不算进界面上的音量"
+        );
+    }
+
+    /// 音量开满,满幅的歌、解码后超过满幅的歌,出去都不超过 1.0,也没被额外压小。
+    #[test]
+    fn full_scale_and_overshooting_songs_stay_within_range()
+    {
+        // 1.121 是真歌解码后量到的最高峰值
+        for peak in [1.0_f32, 1.121] {
+            let song: Vec<f32> = (0..8_820)
+                .flat_map(|n| {
+                    let turns =
+                        997.0 * f64::from(n) / 44_100.0;
+                    let s = (turns * std::f64::consts::TAU)
+                        .sin()
+                        as f32
+                        * peak;
+                    [s, s]
+                })
+                .collect();
+            let (deck, mut source) = deck();
+            deck.play(SamplesBuffer::new(
+                NonZero::new(2).unwrap(),
+                NonZero::new(44_100).unwrap(),
+                song,
+            ));
+            // 避开开头结尾:正弦在那里突然起落,本来就会冲过头
+            let loudest = pull(&mut source, 16_000)
+                [4_000..]
+                .iter()
+                .fold(0.0_f32, |top, s| top.max(s.abs()));
+            let want = peak * 10_f32.powf(-2.0 / 20.0);
+            assert!(loudest <= 1.0, "{peak}: {loudest}");
+            assert!(
+                (loudest - want).abs() < 1e-3,
+                "{peak}: {loudest},该是 {want}"
+            );
+        }
     }
 
     #[test]
@@ -195,7 +239,10 @@ mod deck_side {
     {
         let (deck, mut source) = deck();
         deck.play(constant(0.5, 2));
-        assert_eq!(pull(&mut source, 4), vec![0.5; 4]);
+        assert_eq!(
+            pull(&mut source, 4),
+            vec![0.5 * HEADROOM; 4]
+        );
         assert_eq!(
             pull(&mut source, 2),
             vec![0.0; 2],
@@ -229,11 +276,14 @@ mod deck_side {
             .expect("界面线程拿着槽的时候回调拉不动");
         assert_eq!(
             got,
-            vec![0.5; 2],
+            vec![0.5 * HEADROOM; 2],
             "换源还没取到，接着放旧的"
         );
         drop(held);
-        assert_eq!(pull(&mut source, 2), vec![0.75; 2]);
+        assert_eq!(
+            pull(&mut source, 2),
+            vec![0.75 * HEADROOM; 2]
+        );
     }
 
     /// 换下来的旧源不在回调线程上析构：析构可能要还几 MB 缓冲给系统。
@@ -305,7 +355,7 @@ mod deck_races {
 
     use rodio::buffer::SamplesBuffer;
 
-    use super::deck::deck;
+    use super::deck::{HEADROOM, deck};
 
     fn constant(
         value: f32,
@@ -325,7 +375,7 @@ mod deck_races {
      {
         let (deck, mut source) = deck();
         deck.play(constant(0.5, 2));
-        assert_eq!(source.next(), Some(0.5));
+        assert_eq!(source.next(), Some(0.5 * HEADROOM));
         deck.play(constant(0.75, 100));
         let held = deck.hold_slot();
         for _ in 0..5 {
@@ -336,7 +386,7 @@ mod deck_races {
             "新源还没换上，旧源放完不算放完"
         );
         drop(held);
-        assert_eq!(source.next(), Some(0.75));
+        assert_eq!(source.next(), Some(0.75 * HEADROOM));
         assert!(!deck.empty());
     }
 
@@ -347,15 +397,15 @@ mod deck_races {
     fn a_change_right_after_a_taken_one_is_taken_next() {
         let (deck, mut source) = deck();
         deck.play(constant(0.5, 100));
-        assert_eq!(source.next(), Some(0.5));
+        assert_eq!(source.next(), Some(0.5 * HEADROOM));
         deck.clear();
         deck.play(constant(0.75, 100));
         assert_eq!(
             source.next(),
-            Some(0.5),
+            Some(0.5 * HEADROOM),
             "这一帧的右声道仍是旧源"
         );
-        assert_eq!(source.next(), Some(0.75));
+        assert_eq!(source.next(), Some(0.75 * HEADROOM));
         assert!(!deck.empty());
     }
 }
@@ -367,17 +417,17 @@ mod deck_frames {
 
     use rodio::buffer::SamplesBuffer;
 
-    use super::deck::deck;
+    use super::deck::{HEADROOM, deck};
 
-    const LEFT: f32 = 0.25;
-    const RIGHT: f32 = -0.5;
+    const LEFT: f32 = 0.25 * HEADROOM;
+    const RIGHT: f32 = -0.5 * HEADROOM;
 
     /// 左右声道取不同常数的立体声源，读出来一眼看出有没有对调。
     fn stereo(frames: usize) -> SamplesBuffer {
         SamplesBuffer::new(
             NonZero::new(2).unwrap(),
             NonZero::new(48_000).unwrap(),
-            [LEFT, RIGHT].repeat(frames),
+            [0.25, -0.5].repeat(frames),
         )
     }
 
@@ -433,10 +483,10 @@ mod deck_frame_race {
 
     use rodio::buffer::SamplesBuffer;
 
-    use super::deck::deck;
+    use super::deck::{HEADROOM, deck};
 
-    const LEFT: f32 = 0.25;
-    const RIGHT: f32 = -0.5;
+    const LEFT: f32 = 0.25 * HEADROOM;
+    const RIGHT: f32 = -0.5 * HEADROOM;
     /// 一块的帧数，桌面 PipeWire 常见的 10ms@48kHz。
     const BLOCK_FRAMES: usize = 480;
     const SWITCHES: usize = 300;
@@ -445,7 +495,7 @@ mod deck_frame_race {
         SamplesBuffer::new(
             NonZero::new(2).unwrap(),
             NonZero::new(48_000).unwrap(),
-            [LEFT, RIGHT].repeat(48_000),
+            [0.25, -0.5].repeat(48_000),
         )
     }
 

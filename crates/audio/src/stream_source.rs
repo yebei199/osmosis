@@ -305,13 +305,11 @@ impl Source for ChannelSource {
     }
 
     fn channels(&self) -> ChannelCount {
-        ChannelCount::new(OUTPUT_CHANNELS)
-            .expect("声道数是编译期常量,非零")
+        crate::pcm::channels()
     }
 
     fn sample_rate(&self) -> SampleRate {
-        SampleRate::new(OUTPUT_SAMPLE_RATE)
-            .expect("采样率是编译期常量,非零")
+        crate::pcm::sample_rate()
     }
 
     /// 直播没有总时长。
