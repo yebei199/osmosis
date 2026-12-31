@@ -9,6 +9,9 @@ use std::time::{Duration, Instant};
 use rodio::mixer::{Mixer, MixerSource};
 
 use crate::AudioError;
+use crate::pcm::{
+    OUTPUT_SAMPLE_RATE, channels, sample_rate,
+};
 use crate::sync::SyncShared;
 
 #[cfg(target_os = "android")]
@@ -178,6 +181,7 @@ pub(crate) enum Signal {
 /// 一条活着的输出。drop 掉就关流、收线程。
 pub(crate) struct Output {
     pub mixer: Mixer,
+    fault: Fault,
     signals: mpsc::Sender<Signal>,
     thread: Option<JoinHandle<()>>,
 }
@@ -186,6 +190,39 @@ impl Output {
     /// 叫持流线程马上看一眼：暂停久了流是关着的，要出声时别让用户多等一个醒来周期。
     pub(crate) fn poke(&self) {
         let _ = self.signals.send(Signal::Poke);
+    }
+
+    /// 最近一次开流为什么没成;流开着就是 `None`。
+    pub(crate) fn fault(&self) -> Option<String> {
+        self.fault.why()
+    }
+}
+
+/// 声卡此刻打不开的原因。持流线程写，界面读。
+#[derive(Clone, Default)]
+struct Fault(Arc<Mutex<Option<String>>>);
+
+impl Fault {
+    /// 照一次开流的结果更新，结果原样交回。
+    fn note<S>(
+        &self,
+        opened: Result<S, AudioError>,
+    ) -> Result<S, AudioError> {
+        *self.lock() =
+            opened.as_ref().err().map(ToString::to_string);
+        opened
+    }
+
+    fn why(&self) -> Option<String> {
+        self.lock().clone()
+    }
+
+    fn lock(
+        &self,
+    ) -> std::sync::MutexGuard<'_, Option<String>> {
+        self.0.lock().unwrap_or_else(
+            std::sync::PoisonError::into_inner,
+        )
     }
 }
 
@@ -286,26 +323,70 @@ pub(crate) fn promotion_outcome(
     }
 }
 
-/// 开默认输出设备。流关在一条专属线程里：流对象不跨线程，断了也在那条线程上重开。
+/// 起持流线程，交出混音器。流关在那条专属线程里：流对象不跨线程，断了也在那里重开。
+///
+/// 声卡此刻打不开不算失败：开机时本程序可能比音频服务先起来，等要出声时持流线程接着开。
+/// 混音器的格式因此不问设备，定死成 [`crate::pcm`] 的输出格式，之后开的每条流都照它来。
 pub(crate) fn open(
     shared: Arc<SyncShared>,
 ) -> Result<Output, AudioError> {
-    let (ready_tx, ready_rx) = mpsc::channel();
-    let (stop_tx, stop_rx) = mpsc::channel();
+    open_with(shared, backend::start)
+}
+
+/// [`open`] 的正身。`start` 照混音器的格式开一条流，测试换成假的声卡。
+fn open_with<S: 'static>(
+    shared: Arc<SyncShared>,
+    start: impl Fn(
+        &SharedMixer,
+        &Arc<SyncShared>,
+        &Arc<AtomicBool>,
+    ) -> Result<S, AudioError>
+    + Send
+    + 'static,
+) -> Result<Output, AudioError> {
+    let (mixer, source) =
+        rodio::mixer::mixer(channels(), sample_rate());
+    let source: SharedMixer = Arc::new(Mutex::new(source));
+    let fault = Fault::default();
+    let noted = fault.clone();
+    let (signals, inbox) = mpsc::channel();
     let thread = std::thread::Builder::new()
         .name("audio-output".to_owned())
         .spawn(move || {
-            backend::run(shared, &ready_tx, &stop_rx)
+            let broken = Arc::new(AtomicBool::new(false));
+            let open = || {
+                noted.note(start(&source, &shared, &broken))
+            };
+            let first = open()
+                .inspect_err(|error| {
+                    log::warn!(
+                        "启动时没打开声卡，要出声时再开: {error}"
+                    );
+                })
+                .ok();
+            watch(
+                &inbox,
+                &shared,
+                &broken,
+                first,
+                open,
+                |elapsed| {
+                    let frames = (elapsed.as_secs_f64()
+                        * f64::from(OUTPUT_SAMPLE_RATE))
+                        as usize;
+                    let samples = frames
+                        * usize::from(
+                            channels().get(),
+                        );
+                    fill(&source, &mut vec![0.0; samples]);
+                },
+            );
         })
         .map_err(|e| AudioError::Device(e.to_string()))?;
-    let mixer = ready_rx.recv().map_err(|_| {
-        AudioError::Device(
-            "输出线程没开出设备就退出了".to_owned(),
-        )
-    })??;
     Ok(Output {
         mixer,
-        signals: stop_tx,
+        fault,
+        signals,
         thread: Some(thread),
     })
 }
@@ -456,6 +537,63 @@ mod tests {
     }
 
     const SEC: Duration = Duration::from_secs(1);
+
+    /// 等 `done` 成立，最多十秒。
+    fn eventually(what: &str, done: impl Fn() -> bool) {
+        let deadline = Instant::now() + 10 * SEC;
+        while !done() {
+            assert!(
+                Instant::now() < deadline,
+                "等不到: {what}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// 回归：开机时本程序比音频服务先起来，第一次开声卡失败。从前播放器就此作废，之后点什么
+    /// 都没声音，也没有一句提示。现在故障看得见，声卡一到就开。
+    #[test]
+    fn a_card_that_arrives_after_startup_is_opened_when_needed()
+     {
+        let present = Arc::new(AtomicBool::new(false));
+        let opened = Arc::new(AtomicBool::new(false));
+        let (card, seen) =
+            (present.clone(), opened.clone());
+        let shared = SyncShared::new();
+        shared.pause();
+        let output =
+            open_with(shared.clone(), move |_, _, _| {
+                if card.load(Ordering::SeqCst) {
+                    seen.store(true, Ordering::SeqCst);
+                    Ok(())
+                } else {
+                    Err(AudioError::Device(
+                        "no card".into(),
+                    ))
+                }
+            })
+            .expect("声卡没到也要交得出输出");
+        eventually("故障报出来", || {
+            output
+                .fault()
+                .is_some_and(|why| why.contains("no card"))
+        });
+
+        // 要出声而声卡还没到：故障一直在，不会假装在放
+        shared.resume();
+        output.poke();
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(output.fault().is_some());
+        assert!(!opened.load(Ordering::SeqCst));
+
+        present.store(true, Ordering::SeqCst);
+        eventually("声卡到了就打开", || {
+            opened.load(Ordering::SeqCst)
+        });
+        eventually("故障消失", || {
+            output.fault().is_none()
+        });
+    }
 
     /// 真 watch 持续开流失败时也只按窗写日志，Stop 不会被退避阻塞。
     #[test]

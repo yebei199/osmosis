@@ -141,6 +141,11 @@ pub fn describe_stream_loss(
     }
 }
 
+/// 声卡打不开时横幅说的那句。组里别的设备看到的故障也是它。
+pub fn describe_output_fault(why: &str) -> String {
+    format!("声卡打不开,正在重试: {why}")
+}
+
 /// 自动续播的判据:**只有**「本机在放 && 声源放空了」才推进队列。
 pub fn should_advance(
     state: &PlaybackState,

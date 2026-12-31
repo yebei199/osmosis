@@ -37,8 +37,8 @@ Cargo workspace,依赖方向严格单向(`cargo xtask boundaries` 检查,ADR 000
 
 - **门禁是 `just ci`**,逐字对应 `.github/workflows/ci.yml`(fmt、nextest+clippy `-D warnings`、
   android 交叉 clippy、boundaries)。CI 只在非 draft PR 和手动触发时跑,
-  直接 push 任何分支(含 master)都没有 CI。`ci-test` 依赖 Docker 里的 Postgres(`just pg`)
-  与 RustFS(`just rustfs`)。`test/` 下的端到端脚本不在其中,
+  直接 push 任何分支(含 master)都没有 CI。服务端测试用 nextest 跑，
+  自己起 Postgres 与 RustFS(`test/services.ts`),不必先起容器。`test/` 下的端到端脚本不在其中,
   按需手动跑。
 - **开发时只跑快速检查，测试留给夜里的 CI**:改完跑 `just agent-check`(cargo check
   `--all-targets`,带 `-p server` 等点名非默认成员)。`just agent-test`、`just ci*`、整套服务端测试

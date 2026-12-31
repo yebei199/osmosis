@@ -757,3 +757,29 @@ fn heard_tracks_still_play_in_other_batches() {
     super::advance_auto(&ui, &deck);
     assert_eq!(queue_now(&deck).as_deref(), Some("b"));
 }
+
+/// 声卡打不开挂横幅,打开了自己收;用户关掉的那次不再弹,别的横幅不动。
+#[test]
+fn the_output_fault_banner_lasts_as_long_as_the_fault() {
+    let (ui, _deck) = deck_window();
+    let shell = ui.global::<Shell>();
+    let banner = OutputFaultBanner::default();
+    let broken = || Some("no card".to_owned());
+
+    banner.update(&ui, broken());
+    assert_eq!(
+        shell.get_banner_text(),
+        "声卡打不开,正在重试: no card"
+    );
+    banner.update(&ui, None);
+    assert_eq!(shell.get_banner_text(), "");
+
+    banner.update(&ui, broken());
+    shell.set_banner_text("".into());
+    banner.update(&ui, broken());
+    assert_eq!(shell.get_banner_text(), "");
+
+    shell.set_banner_text("别的提示".into());
+    banner.update(&ui, None);
+    assert_eq!(shell.get_banner_text(), "别的提示");
+}

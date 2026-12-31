@@ -60,13 +60,11 @@ ci-fmt:
 # 来回切就是来回冷编。warning 的拦截改由 clippy 的 `-- -D warnings` 承担:
 # 那是传给最终 crate 的参数,不进依赖指纹,且 clippy 本就涵盖全部 rustc lint。
 #
-# 依赖 pg:server 的集成测试打真库,容器停着这一条整片红,报的还是 PoolTimedOut。
-# CI 那边给 test job 挂了同款 Postgres service,两边因此测的是同一件事。
-# rustfs 同理:`server/tests/objects.rs` 打的是真 S3
+# server 的集成测试打真库和真 S3:nextest 每次自己起一套,跑完就收(test/services.ts),不必先起容器。
 #
 # 桌面链路:单测 + clippy(-D warnings,和 CI 一致),外加 server 与 xtask
 [group('ci')]
-ci-test: pg rustfs
+ci-test:
     # nextest 每条测试独立进程，UI 合并成一个产物后仍隔离 Slint 的全局状态。
     CARGO_BUILD_JOBS=4 nix-shell slint.nix --run 'nice -n 19 cargo nextest run --no-run --locked'
     CARGO_BUILD_JOBS=4 nix-shell slint.nix --run 'cargo nextest run --locked'

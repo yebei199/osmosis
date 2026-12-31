@@ -380,6 +380,7 @@ pub(in crate::music) fn start_auto_advance(
     // 上次报过的那一首。起播上报搭这趟轮询的车,判据见 `play_to_report`。
     let reported: RefCell<Option<(String, String)>> =
         RefCell::new(None);
+    let output_fault = OutputFaultBanner::default();
     // 离上次存检查点过了几趟。放着的时候隔一阵存一次,重启后从附近接着。
     let since_checkpoint = std::cell::Cell::new(0u32);
 
@@ -388,6 +389,7 @@ pub(in crate::music) fn start_auto_advance(
         ADVANCE_POLL,
         move || {
             let Some(ui) = weak.upgrade() else { return };
+            output_fault.update(&ui, local_output_fault(&deck));
             // 组里只当遥控器(#142):本机不出声,控制条画全局状态。
             if is_silent_member(&deck) {
                 deck.group.push_playback(&ui);
@@ -731,6 +733,15 @@ pub(in crate::music) fn push_progress(
     );
 }
 
+/// 本机要出声而声卡打不开的原因。
+fn local_output_fault(deck: &Deck) -> Option<String> {
+    deck.player
+        .as_ref()
+        .as_ref()
+        .ok()
+        .and_then(audio::Player::output_fault)
+}
+
 /// 出声设备每秒报的执行事实:在放哪一条、有没有故障、走的什么路由、音量多大。
 #[cfg(not(target_arch = "wasm32"))]
 pub(in crate::music) fn device_report(
@@ -740,7 +751,10 @@ pub(in crate::music) fn device_report(
         entry_id: deck
             .execution
             .entry_at(deck.queue.borrow().index()),
-        fault: deck.alignment.fault(),
+        fault: deck.alignment.fault().or_else(|| {
+            local_output_fault(deck)
+                .map(|why| describe_output_fault(&why))
+        }),
         route: audio::route()
             .map(crate::sync::group::route_dto),
         volume: deck

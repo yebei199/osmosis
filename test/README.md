@@ -6,6 +6,13 @@
 `bun test/headless/check.ts`（在 slint.nix 环境里跑）判焦点不变、无新窗口、无真实音频链路、
 GPU 纹理在、与已有实例并存、AI 会话守卫。见 [headless/README.md](headless/README.md)。
 
+## services.ts —— 服务端测试自己起 PostgreSQL 与 RustFS
+
+nextest 选中 `server` 的测试时先跑它(`.config/nextest.toml`)。程序来自 `slint.nix`,数据放临时目录、不落盘,
+地址是随机的回环端口,几份测试同时跑互不相干。看守进程盯着 nextest,它一退出就停掉两个服务、删掉目录。
+桶在这里先建好:几条测试同时建一个新桶,抢输的会在桶没建完时去写而得到 403。
+没有这两个程序的机器(GitHub 的 runner)什么也不起,测试用默认地址。
+
 ## null-sink.ts —— 测试和开发实例一律不从真实声卡出声
 
 `PIPEWIRE_NODE=$(bun test/null-sink.ts) <应用>`:确保 PipeWire 里有一个叫 `osmosis_test_sink` 的

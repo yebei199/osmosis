@@ -52,6 +52,50 @@ pub(super) fn report_stream_loss(
     .expect("event loop must be running");
 }
 
+/// 声卡打不开的那条横幅:要出声而打不开时挂上,打开了自己收。
+///
+/// 一次故障只弹一回:用户手动关掉之后,到声卡好了再坏才会再弹。
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+pub(super) struct OutputFaultBanner {
+    /// 这次故障弹出去的那一句。
+    told: RefCell<Option<String>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl OutputFaultBanner {
+    /// 照此刻的故障(见 `audio::Player::output_fault`)更新横幅。
+    pub(super) fn update(
+        &self,
+        ui: &MainWindow,
+        fault: Option<String>,
+    ) {
+        let mut told = self.told.borrow_mut();
+        match (fault, told.as_ref()) {
+            (Some(why), None) => {
+                let text = describe_output_fault(&why);
+                crate::notice::banner_without_link(
+                    ui,
+                    text.clone(),
+                );
+                *told = Some(text);
+            }
+            (None, Some(text)) => {
+                // 只收自己那句:这期间横幅可能换成了别的
+                let shell = ui.global::<Shell>();
+                if shell.get_banner_text() == text.as_str()
+                {
+                    shell.set_banner_text(
+                        Default::default(),
+                    );
+                }
+                *told = None;
+            }
+            _ => {}
+        }
+    }
+}
+
 /// 点了暂无音源的歌说的那句。
 #[cfg(not(target_arch = "wasm32"))]
 const NO_SOURCE: &str = "暂无音源,服务器会接着找";

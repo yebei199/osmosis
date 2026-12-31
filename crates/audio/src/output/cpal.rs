@@ -1,22 +1,20 @@
 //! 桌面输出：cpal。呈现时刻 = 回调那一刻的单调时钟 + cpal 给出的 `playback − callback`
 //! (ALSA `snd_pcm_status` 的 delay;PipeWire 桌面上走的是 pipewire-alsa 插件)。
 
+use std::sync::Arc;
 use std::sync::atomic::{
     AtomicBool, AtomicI32, AtomicU64, Ordering,
 };
-use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use ::cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use rodio::mixer::Mixer;
-use rodio::{ChannelCount, SampleRate};
 
 use super::{
-    SharedMixer, Signal, fill, promotion_outcome,
-    wait_for_tid, watch,
+    SharedMixer, fill, promotion_outcome, wait_for_tid,
 };
 use crate::AudioError;
 use crate::clock::{monotonic_ns, thread_cpu_ns};
+use crate::pcm::{OUTPUT_CHANNELS, OUTPUT_SAMPLE_RATE};
 use crate::sync::{CallbackBlock, SyncShared};
 
 /// 开流后最多等这么久，等回调线程报上它的线程号。一块缓冲十几到几十毫秒，这是它的十几倍。
@@ -83,92 +81,6 @@ impl ErrorBurst {
     }
 }
 
-/// 开流、交出混音器，然后守着流直到被叫停。
-pub(super) fn run(
-    shared: Arc<SyncShared>,
-    ready: &mpsc::Sender<Result<Mixer, AudioError>>,
-    signals: &mpsc::Receiver<Signal>,
-) {
-    let device = match default_device() {
-        Ok(device) => device,
-        Err(error) => {
-            let _ = ready.send(Err(error));
-            return;
-        }
-    };
-    let config = match device.default_output_config() {
-        Ok(config) => config,
-        Err(error) => {
-            let _ = ready.send(Err(AudioError::Device(
-                error.to_string(),
-            )));
-            return;
-        }
-    };
-    let (Some(channels), Some(rate)) = (
-        ChannelCount::new(config.channels()),
-        SampleRate::new(config.sample_rate()),
-    ) else {
-        let _ = ready.send(Err(AudioError::Device(
-            "声卡报了 0 声道或 0Hz".to_owned(),
-        )));
-        return;
-    };
-    let (mixer, source) =
-        rodio::mixer::mixer(channels, rate);
-    let source: SharedMixer = Arc::new(Mutex::new(source));
-    let broken = Arc::new(AtomicBool::new(false));
-
-    let stream = match start(
-        &device,
-        &config.into(),
-        &source,
-        &shared,
-        &broken,
-    ) {
-        Ok(stream) => stream,
-        Err(error) => {
-            let _ = ready.send(Err(error));
-            return;
-        }
-    };
-    let _ = ready.send(Ok(mixer));
-
-    watch(
-        signals,
-        &shared,
-        &broken,
-        Some(stream),
-        || {
-            let device = default_device()?;
-            let config =
-                device.default_output_config().map_err(
-                    |e| AudioError::Device(e.to_string()),
-                )?;
-            start(
-                &device,
-                &config.into(),
-                &source,
-                &shared,
-                &broken,
-            )
-        },
-        |elapsed| {
-            let frames = (elapsed.as_secs_f64()
-                * f64::from(rate.get()))
-                as usize;
-            fill(
-                &source,
-                &mut vec![
-                    0.0;
-                    frames
-                        * usize::from(channels.get())
-                ],
-            );
-        },
-    );
-}
-
 fn default_device() -> Result<::cpal::Device, AudioError> {
     ::cpal::default_host()
         .default_output_device()
@@ -179,15 +91,20 @@ fn default_device() -> Result<::cpal::Device, AudioError> {
         })
 }
 
-fn start(
-    device: &::cpal::Device,
-    config: &::cpal::StreamConfig,
+/// 在此刻的默认设备上开一条流。格式照混音器的来，不问设备：重开时默认设备可能换了一台。
+pub(super) fn start(
     source: &SharedMixer,
     shared: &Arc<SyncShared>,
     broken: &Arc<AtomicBool>,
 ) -> Result<::cpal::Stream, AudioError> {
-    let channels = u64::from(config.channels.max(1));
-    let rate = u64::from(config.sample_rate.max(1));
+    let device = default_device()?;
+    let config = ::cpal::StreamConfig {
+        channels: OUTPUT_CHANNELS,
+        sample_rate: OUTPUT_SAMPLE_RATE,
+        buffer_size: ::cpal::BufferSize::Default,
+    };
+    let channels = u64::from(OUTPUT_CHANNELS);
+    let rate = u64::from(OUTPUT_SAMPLE_RATE);
     let source = source.clone();
     let shared = shared.clone();
     let errors = shared.clone();
@@ -201,7 +118,7 @@ fn start(
     let mut burst = ErrorBurst::default();
     let stream = device
         .build_output_stream(
-            *config,
+            config,
             move |data: &mut [f32], info: &::cpal::OutputCallbackInfo| {
                 if reported.load(Ordering::Relaxed) == TID_UNKNOWN {
                     // SAFETY: 无参数，只读本线程的线程号;只在第一块调一次
@@ -283,8 +200,13 @@ fn scheduling_policy(tid: i32) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::sync::{Mutex, mpsc};
+
+    use rodio::{ChannelCount, SampleRate};
     use similar_asserts::assert_eq;
+
+    use super::super::{Signal, watch};
+    use super::*;
 
     /// 使用真正的 cpal 后端错误类型复现 POLLERR 回调。
     fn pollerr() -> ::cpal::Error {

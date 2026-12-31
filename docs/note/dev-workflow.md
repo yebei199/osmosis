@@ -46,14 +46,13 @@ Claude 的网络命名空间有自己的回环网卡，不能直连宿主的 543
 
 ```sh
 just server-dev
-# 单独验证数据库，或给裸 cargo 命令指定同一个开发库：
+# 单独验证数据库：
 psql "$(just pg-url)" -c 'select 1'
-DATABASE_URL="$(just pg-url)" cargo test -p server
 ```
 
 URL 形如 `postgres://slint:devonly@localhost/osmosis?host=%2Fhome%2F…%2Fsocket`。
 `host` 参数是 socket **目录**的绝对路径，经过 URL 编码；sqlx 不会为这个连接发起 TCP
-或 DNS 请求。上述测试命令留给需要测试时使用，日常开发仍只跑 `just agent-check`。
+或 DNS 请求。服务端测试不用这个库，nextest 每次自己起一份(`test/services.ts`)。
 
 旧容器不会因 `docker start` 自动得到新挂载。`just pg` 检测不到共享 socket 会立即报错，
 不让服务端等到 `PoolTimedOut`。确认没有其他任务使用开发库后，迁移一次：

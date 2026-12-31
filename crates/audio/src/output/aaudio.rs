@@ -8,76 +8,23 @@
 //! 设备本身不是 48kHz 时由 AAudio 自己重采样。
 
 use std::ffi::c_void;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
 
 use ndk::audio::{
     AudioCallbackResult, AudioDirection, AudioFormat,
     AudioPerformanceMode, AudioStream, AudioStreamBuilder,
     Clockid,
 };
-use rodio::mixer::Mixer;
-use rodio::{ChannelCount, SampleRate};
 
-use super::{SharedMixer, Signal, fill, watch};
+use super::{SharedMixer, fill};
 use crate::AudioError;
 use crate::clock::monotonic_ns;
 use crate::pcm::{OUTPUT_CHANNELS, OUTPUT_SAMPLE_RATE};
 use crate::sync::SyncShared;
 
-/// 开流、交出混音器，然后守着流直到被叫停。
-pub(super) fn run(
-    shared: Arc<SyncShared>,
-    ready: &mpsc::Sender<Result<Mixer, AudioError>>,
-    signals: &mpsc::Receiver<Signal>,
-) {
-    let (Some(channels), Some(rate)) = (
-        ChannelCount::new(OUTPUT_CHANNELS),
-        SampleRate::new(OUTPUT_SAMPLE_RATE),
-    ) else {
-        let _ = ready.send(Err(AudioError::Device(
-            "输出格式是编译期常量，不该为零".to_owned(),
-        )));
-        return;
-    };
-    let (mixer, source) =
-        rodio::mixer::mixer(channels, rate);
-    let source: SharedMixer = Arc::new(Mutex::new(source));
-    let broken = Arc::new(AtomicBool::new(false));
-
-    let stream = match start(&source, &shared, &broken) {
-        Ok(stream) => stream,
-        Err(error) => {
-            let _ = ready.send(Err(error));
-            return;
-        }
-    };
-    let _ = ready.send(Ok(mixer));
-
-    watch(
-        signals,
-        &shared,
-        &broken,
-        Some(stream),
-        || start(&source, &shared, &broken),
-        |elapsed| {
-            let frames = (elapsed.as_secs_f64()
-                * f64::from(OUTPUT_SAMPLE_RATE))
-                as usize;
-            fill(
-                &source,
-                &mut vec![
-                    0.0;
-                    frames
-                        * usize::from(OUTPUT_CHANNELS)
-                ],
-            );
-        },
-    );
-}
-
 /// 开着的 AAudio 流。drop 时先停再关(`AudioStream` 自己 drop 只 close)。
-struct Running(AudioStream);
+pub(super) struct Running(AudioStream);
 
 impl Drop for Running {
     fn drop(&mut self) {
@@ -85,7 +32,8 @@ impl Drop for Running {
     }
 }
 
-fn start(
+/// 照混音器的格式开一条流。
+pub(super) fn start(
     source: &SharedMixer,
     shared: &Arc<SyncShared>,
     broken: &Arc<AtomicBool>,

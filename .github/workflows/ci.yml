@@ -127,6 +127,8 @@ jobs:
       # 这些都不在 default-members 里,单独点名 —— 裸 `cargo test` 只编不测。
       # nextest 隔离合并后的 UI 测试；doctest 仍由 cargo test 执行。
       - uses: taiki-e/install-action@nextest
+      # nextest 的准备脚本 test/services.ts 用它跑;这里没有 rustfs 程序,脚本直接用上面起好的两个服务。
+      - uses: oven-sh/setup-bun@v2
       - run: cargo nextest run --locked --config 'profile.dev.package."*".opt-level=0'
       - run: cargo test --locked --doc --config 'profile.dev.package."*".opt-level=0'
       - run: cargo nextest run --locked --config 'profile.dev.package."*".opt-level=0' -p audio -p syncplay -p server -p osmosis-depth -p xtask

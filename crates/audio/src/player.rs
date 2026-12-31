@@ -35,7 +35,7 @@ pub struct Player {
 }
 
 impl Player {
-    /// 打开默认音频设备。
+    /// 备好出声的那一头。声卡此刻打不开也算成，见 [`output::open`] 与 [`Self::output_fault`]。
     pub fn new() -> Result<Self, AudioError> {
         let shared = fresh_shared();
         let output = output::open(shared.clone())?;
@@ -177,6 +177,14 @@ impl Player {
     pub fn resume(&self) {
         self.shared.resume();
         self.output.poke();
+    }
+
+    /// 要出声而声卡打不开的原因。用不着声卡时(暂停着)是 `None`:那时没开流不是故障。
+    pub fn output_fault(&self) -> Option<String> {
+        if self.shared.idle() {
+            return None;
+        }
+        self.output.fault()
     }
 
     /// 当前源放空了没有。控制条靠它区分"暂停中"(false)与"放完了"(true),

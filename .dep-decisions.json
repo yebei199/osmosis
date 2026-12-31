@@ -120,10 +120,10 @@
     "date": "2026-12-16"
   },
   "rust:rusty-s3": {
-    "version": "0.12.0",
+    "version": "0.13.0",
     "verdict": "upgrade",
-    "reason": "v0.3.6 按用户决定升级",
-    "date": "2026-12-16"
+    "reason": "用户 2027-01-01 同意；出错返回错误而不是崩溃",
+    "date": "2027-01-01"
   },
   "rust:serde": {
     "version": "1.0.230",
@@ -216,10 +216,10 @@
     "date": "2026-11-13"
   },
   "rust:zbus": {
-    "version": "6.11.1",
+    "version": "6.12.0",
     "verdict": "upgrade",
-    "reason": "补丁版,修 6.11.0 的崩溃和无目的地消息收发",
-    "date": "2026-12-31"
+    "reason": "用户 2027-01-01 同意；兼容升级，修并发时的行为",
+    "date": "2027-01-01"
   },
   "vuln:RUSTSEC-2026-0592": {
     "verdict": "fix",
