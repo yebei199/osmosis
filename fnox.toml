@@ -12,3 +12,16 @@ ANDROID_DEVICE_PIN = { provider = "infisical", value = "ANDROID_DEVICE_PIN" }
 INVITE_CODE = { provider = "infisical", value = "INVITE_CODE" }
 TEST_PASSWORD = { provider = "infisical", value = "TEST_PASSWORD" }
 TEST_USERNAME = { provider = "infisical", value = "TEST_USERNAME" }
+
+# 线上账号(k3s 上的 osmosis),发行包登录页填这两个:`fnox -P online exec -- <命令>`。
+# 与 TEST_* 不是同一个库;线上邀请码只在 k3s 的 deploy/osmosis 里。
+[providers.online]
+type = "infisical"
+project_id = "d69c787f-a438-41bd-86a3-e09424befcbd"
+environment = "prod"
+path = "/"
+daemon_cache = false
+
+[profiles.online.secrets]
+ONLINE_PASSWORD = { provider = "online", value = "ONLINE_PASSWORD" }
+ONLINE_USERNAME = { provider = "online", value = "ONLINE_USERNAME" }
