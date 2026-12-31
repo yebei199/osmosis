@@ -266,6 +266,8 @@ android 侧 `SLINT_MCP_PORT` 是构建期的 —— APK 由系统启动,进程�
   `wm dismiss-keyguard` 过不去。验证期间 `adb shell svc power stayon usb`,收尾 `stayon false`。
 - 服务端会把旧会话判失效,应用停在登录页。走 MCP 填 `LoginPage::username` /
   `LoginPage::password`(值由 `fnox exec` 给,`TEST_USERNAME` / `TEST_PASSWORD`),按无障碍标签「登录」点提交。
+- pc1 开发库里测试账号的 id 是 368。服务端拿它当 `x-user-id` 发给 bang-dream 选凭据,所以扫码得到的网易云登录
+  要存成 bang-dream 的 `data/credentials/368.json` 才会被认。
 - MIUI 的 `INSTALL_FAILED_USER_RESTRICTED` 多半不是开关关了(`getprop persist.security.adbinstall`
   为 `1` 就是开着),而是安全中心的确认页(`AdbInstallActivity`)十来秒没人点就按取消处理。无线 adb
   上一次 `uiautomator dump` 往返约 2.3s,host 端轮询追不上,检测和点击要在手机上用 `sh` 跑;bounds
