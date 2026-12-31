@@ -12,6 +12,7 @@ import { Icon, Icons } from "icons.slint";
 import { PlayKey } from "controls.slint";
 import { ProgressBar, VolumeControl } from "progress.slint";
 import { Drawer, DrawerMetrics } from "drawer.slint";
+import { DeviceKey, DevicePanel, DeviceMetrics } from "devices.slint";
 import { Player } from "globals/player.slint";
 import { Shell } from "globals/shell.slint";
 import { Library } from "globals/library.slint";
@@ -117,7 +118,7 @@ component BarKey inherits VerticalLayout {
     }
 }
 
-// 抽屉键:评价、下载、电台、输出设备都在里面。宽窄两种排法共用。
+// 抽屉键:评价、下载、电台都在里面。宽窄两种排法共用。
 component MoreKey inherits VerticalLayout {
     in-out property <bool> open;
     in property <length> size: 36px;
@@ -148,14 +149,18 @@ export component PlayerBar inherits Rectangle {
 
     // 抽屉开着没有。私有于界面:Rust 不关心用户把抽屉拉没拉开。
     property <bool> drawer-open: false;
-    // 给摆条的那一页看:抽屉开着时播放页不淡出。
-    out property <bool> drawer-shown: root.drawer-open;
+    // 选设备的面板开着没有。与抽屉同一块地方,开一个就收另一个。
+    property <bool> devices-open: false;
+    changed drawer-open => { if (root.drawer-open) { root.devices-open = false; } }
+    changed devices-open => { if (root.devices-open) { root.drawer-open = false; } }
+    // 给摆条的那一页看:抽屉或面板开着时播放页不淡出。
+    out property <bool> drawer-shown: root.drawer-open || root.devices-open;
 
     property <Inks> inks: root.immersive ? Theme.immersive-bar-inks : Theme.strip-inks;
 
     // ── 唯一的一套尺寸(docs/design.md「播放条」)──
     property <length> bar-h: BarMetrics.bar-h;
-    property <length> pad: Shell.compact ? 12px : 20px;
+    property <length> pad: root.short ? 12px : 20px;
     // 封面右边那一块:字、按键与波形都在里面。
     property <length> body-x: root.bar-h + root.pad;
     property <length> body-w: root.width - root.body-x - root.pad;
@@ -166,14 +171,19 @@ export component PlayerBar inherits Rectangle {
     property <length> key-size: Shell.compact ? 44px : 40px;
 
     // 摆不下右边那一排就只剩一段:手机,或窗口刚过紧凑线、侧栏又占掉一截的时候。
-    property <bool> slim: Shell.compact || root.column < 600px;
+    property <bool> slim: Shell.compact || root.column < 640px;
+    // 只剩一段时音箱与抽屉键多大:手机上按手指的尺寸,桌面窄窗按鼠标的,省下的给歌名。
+    property <length> slim-key: Shell.compact ? 44px : 36px;
     // 连上一首也摆不下,它与时间一起进抽屉。
     property <bool> short: Shell.compact || root.column < 480px;
     // 右边放得下音量滑杆;放不下它就留在抽屉里。
     property <bool> roomy: root.column >= 768px;
     property <length> reach: clamp((root.column - 768px) / 4 + 48px, 48px, 92px);
-    // 右边那一排多宽:红心、随机、循环、抽屉键,摆得下时再加喇叭与滑杆。
-    property <length> tools-w: 4 * 36px + (root.roomy ? 44px + root.reach : 0px);
+    // 音箱键写得下字:加宽之后仍碰不到居中的那三颗键。
+    property <bool> named: root.column >= 1100px;
+    property <length> device-w: root.named && Shell.sound-label != "" ? DeviceMetrics.labelled-w : 36px;
+    // 右边那一排最多占多宽,给中间三颗键让位用:红心、随机、循环、音箱、抽屉键,摆得下时再加喇叭与滑杆。
+    property <length> tools-w: 4 * 36px + root.device-w + (root.roomy ? 44px + root.reach : 0px);
     // 中间三颗键对着整根条居中。封面占着左边,条不够宽时往右让一点,先给歌名留出一截。
     property <length> keys-w: root.play-size + 2 * root.key-size + 2 * Space.md;
     property <length> keys-x: max((root.width - root.keys-w) / 2,
@@ -190,24 +200,26 @@ export component PlayerBar inherits Rectangle {
     // 抽屉在 `if` 里,引用不到它的 height,所以高度从同一个 global 取 ——
     // 不是在这里抄一遍行高(ADR 0028 那次就是抄出来的债)。
     property <length> drawer-h: DrawerMetrics.height-of(
-        1 + (root.short ? 1 : 0) + (root.slim ? 2 : 0) + (root.roomy ? 0 : 1));
-    height: root.drawer-open ? root.drawer-h + root.bar-h : root.bar-h;
+        (root.short ? 1 : 0) + (root.slim ? 2 : 0) + (root.roomy ? 0 : 1));
+    property <length> panel-h: DeviceMetrics.panel-h(Shell.devices.length);
+    height: root.bar-h + (root.drawer-open ? root.drawer-h
+        : root.devices-open ? root.panel-h + DeviceMetrics.lift : 0px);
 
-    // 抽屉开着时,一层压暗的幕布盖住整个窗口;点条外任意处收起。
+    // 抽屉或面板开着时,一层压暗的幕布盖住整个窗口;点条外任意处收起。
     //
     // **必须声明在最前面。** slint 里后声明即在上层,命中测试也从上往下走;
     // 这块盖住整根条的 TouchArea 一旦排在后面,随机、循环、音量乃至主条上的
     // 上下曲全都点不动 —— 每一次点击都被它吃成「收起抽屉」。
     // 无障碍动作那条路不过命中测试,所以这个 bug 能骗过一整组按标签点的测试
     // (真按一下的探针见 tests/player_bar.rs 的 click_at)。
-    if root.drawer-open: Rectangle {
+    if root.drawer-shown: Rectangle {
         x: -4000px;
         y: -4000px;
         width: 8000px;
         height: 8000px;
         background: Theme.scrim;
         TouchArea {
-            clicked => { root.drawer-open = false; }
+            clicked => { root.drawer-open = false; root.devices-open = false; }
         }
     }
 
@@ -223,8 +235,6 @@ export component PlayerBar inherits Rectangle {
         shuffle-on: Player.shuffle-on;
         loop-mode: Player.loop-mode;
         volume: Player.volume;
-        devices: Shell.devices;
-        output-current: Shell.output-id;
         can-download: Player.now-id != "";
         download-state: Shell.download-text;
         liked: Player.now-liked;
@@ -245,7 +255,15 @@ export component PlayerBar inherits Rectangle {
         loop-cycled => { Player.loop-cycled(); }
         loop-set(mode) => { Player.loop-mode-set(mode); }
         volume-changed(v) => { Player.volume-changed(v); }
-        set-output(id) => { Shell.set-output(id); }
+    }
+
+    // ── 在哪放:浮在条的右上方;手机上左右到边 ──
+    if root.devices-open: device-panel := DevicePanel {
+        x: Shell.compact ? Space.sm : root.width - self.width - root.pad;
+        y: 0;
+        width: Shell.compact ? root.width - 2 * Space.sm : min(DeviceMetrics.panel-w, root.width - 2 * root.pad);
+        inks: Theme.strip-inks;
+        done => { root.devices-open = false; }
     }
 
     capsule := Rectangle {
@@ -317,7 +335,7 @@ export component PlayerBar inherits Rectangle {
         VerticalLayout {
             x: root.body-x;
             y: root.head-y;
-            width: root.slim ? root.body-w - slim-keys.width - Space.sm : root.keys-x - root.body-x - Space.lg;
+            width: root.slim ? slim-keys.x - root.body-x - Space.sm : root.keys-x - root.body-x - Space.lg;
             height: root.head-h;
             alignment: center;
             spacing: Shell.compact ? 0px : 1px;
@@ -340,7 +358,7 @@ export component PlayerBar inherits Rectangle {
 
         // 只剩一段:按键与抽屉键都靠右。
         slim-keys := HorizontalLayout {
-            x: root.width - self.width - (root.pad - 12px);
+            x: root.width - self.width - (root.pad - (root.slim-key - 20px) / 2);
             y: root.head-y;
             width: self.preferred-width;
             height: root.head-h;
@@ -350,9 +368,15 @@ export component PlayerBar inherits Rectangle {
                 play-size: root.play-size;
                 previous-shown: !root.short;
             }
+            if root.slim: slim-device-key := DeviceKey {
+                inks: root.inks;
+                size: root.slim-key;
+                open: root.devices-open;
+                clicked => { root.devices-open = !root.devices-open; }
+            }
             if root.slim: MoreKey {
                 inks: root.inks;
-                size: 44px;
+                size: root.slim-key;
                 open <=> root.drawer-open;
             }
         }
@@ -369,9 +393,10 @@ export component PlayerBar inherits Rectangle {
         }
 
         if !root.slim: HorizontalLayout {
-            x: root.width - root.pad - root.tools-w + root.key-air;
+            // 靠右,按实际摆出来的宽:设备名短的时候左边不空一截。
+            x: root.width - self.width - root.pad + root.key-air;
             y: root.head-y;
-            width: root.tools-w;
+            width: self.preferred-width;
             height: root.head-h;
             BarKey {
                 inks: root.inks;
@@ -408,6 +433,12 @@ export component PlayerBar inherits Rectangle {
                     volume: Player.volume;
                     changed(v) => { Player.volume-changed(v); }
                 }
+            }
+            device-key := DeviceKey {
+                inks: root.inks;
+                labelled: root.named;
+                open: root.devices-open;
+                clicked => { root.devices-open = !root.devices-open; }
             }
             MoreKey {
                 inks: root.inks;

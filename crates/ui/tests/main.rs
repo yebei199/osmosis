@@ -2,10 +2,10 @@
 
 mod banner;
 mod controls;
+mod device_panel;
 mod download;
 mod facets;
 mod fonts;
-mod group_capsule;
 mod liked;
 mod literals;
 mod login;

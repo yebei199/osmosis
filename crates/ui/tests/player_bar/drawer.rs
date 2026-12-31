@@ -76,45 +76,6 @@ fn a_wide_bar_holds_the_modes_itself() {
     assert_eq!(sliders(), 1, "抽屉里又摆了一份");
 }
 
-/// 名册里的设备只以输出设备的身份出现(#137)。
-///
-/// 同播那一行删掉之后,同一台设备在抽屉里只剩一颗「输出到 xx」:点它是遥控
-/// 那台去放。两行并存时点错了不报错,只是声音从另一台机器出来。
-#[test]
-fn listed_devices_show_up_only_as_outputs() {
-    use slint::{ModelRc, VecModel};
-
-    let ui = playing_app();
-    ui.global::<Shell>().set_destination(0);
-    ui.global::<Shell>().set_devices(ModelRc::new(
-        VecModel::from(vec![ui::DeviceRow {
-            id: "pc1".into(),
-            name: "pc1".into(),
-            ..Default::default()
-        }]),
-    ));
-
-    open_drawer(&ui);
-
-    assert!(
-        key(&ui, "输出到 pc1").is_some(),
-        "名册里的设备该列成输出设备"
-    );
-    // 每台设备旁那颗小键把它加进 / 移出播放组(#137 ⑤),本机也有一颗。
-    assert!(
-        key(&ui, "加入 pc1").is_some(),
-        "不在组里的显示「加入」"
-    );
-    assert!(
-        key(&ui, "移出 本机").is_some(),
-        "本机默认就是那一台输出"
-    );
-    assert!(
-        !present(&ui, "SyncStrip::sync-label"),
-        "同播那一行不该还在"
-    );
-}
-
 /// 抽屉向**上**长:开合前后主条纹丝不动,而抽屉整个落在主条上方。
 /// 播放页那根曾经被一层 HorizontalLayout 把高度锁在 84px —— 条身自己算出的
 /// 262px 用不上,于是抽屉从条的位置往下铺,盖住主条、越过窗口下缘。

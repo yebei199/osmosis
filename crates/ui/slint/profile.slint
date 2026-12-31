@@ -8,11 +8,11 @@ import { Theme, Radius, Space, TextSize, Weight, Tracking, Layout } from "theme.
 import { Card, CardRow, EmptyState } from "widgets.slint";
 import { Icons } from "icons.slint";
 import { PlainHero, SectionCard, RowButton } from "sections.slint";
-import { OutputStrip } from "controls.slint";
+import { DeviceList, DeviceFoot } from "devices.slint";
 import { BarMetrics } from "playerbar.slint";
 import { Poster } from "globals/poster.slint";
 import { Shell } from "globals/shell.slint";
-import { ArtistRankRow, DeviceRow } from "types.slint";
+import { ArtistRankRow } from "types.slint";
 
 // 一个数一张整块颜色的卡:说明在上,大数字带单位在下。
 component StatCard inherits Rectangle {
@@ -184,11 +184,6 @@ export component ProfilePage inherits Flickable {
     in property <string> distinct-tracks;
     in property <string> streak-days;
     in property <[ArtistRankRow]> top-artists;
-    // 与抽屉里输出设备那一行同一份名册。
-    in property <[DeviceRow]> devices;
-    // 当前输出设备的 id,空串 = 本机(docs/adr/0032)。
-    in property <string> output-current;
-    callback set-output(string);
 
     // ── 网易云绑定 ──
     in property <bool> netease-bound;
@@ -207,7 +202,7 @@ export component ProfilePage inherits Flickable {
     property <length> page-x: Shell.compact ? Layout.page-x-compact : Layout.page-x;
     property <length> column-w: root.width - 2 * root.page-x;
     property <length> gap: root.narrow ? Space.md : Space.lg;
-    // 够宽才分两栏:左边歌手榜,右边绑定与设备。右边宽一些,设备那一排芯片要地方。
+    // 够宽才分两栏:左边歌手榜,右边绑定与设备。右边宽一些,设备那几行带着音量条。
     property <bool> two-columns: root.width >= 860px;
     property <length> left-w: root.two-columns ? (root.column-w - root.gap) * 0.45 : root.column-w;
     property <length> right-w: root.two-columns ? root.column-w - root.gap - root.left-w : root.column-w;
@@ -223,7 +218,7 @@ export component ProfilePage inherits Flickable {
         alignment: start;
         spacing: root.gap;
         padding-top: Shell.compact ? Layout.page-top-compact : Layout.page-top;
-        // 控制条压在页面底部,而一列排时这一页的最后一行正是「输出设备」——
+        // 控制条压在页面底部,而一列排时这一页的最后一张卡正是「在哪放」——
         // 没放过歌时那是**进遥控器模式的唯一入口**。不为条留出这一块,它们看得见、
         // 点不着,Flickable 也滚不出来(#108 F-002 / AC-8)。
         //
@@ -415,31 +410,14 @@ export component ProfilePage inherits Flickable {
                     }
                 }
 
-                // 名册这张卡就是输出设备的选择器 —— 芯片本身把在线的那几台列全了,
-                // 再在旁边画一遍名字就是同一份名册说两遍。
-                //
-                // 抽屉里那一行只在有曲目时出得来,冷启动、还没放过歌时只有这里选得了被控设备,
-                // 而产品规则正是「点歌之前先选」(#102 之五)。同一个 `OutputStrip`,同一个回调。
+                // 与条上点开的面板是同一份列表。留着这张卡是因为没放过歌时没有条:冷启动时只有这里
+                // 选得了设备,而产品规则正是「点歌之前先选」(#102 之五)。
                 SectionCard {
-                    title: "输出设备";
-                    icon: Icons.devices;
+                    title: "在哪放";
+                    icon: Icons.speaker-hifi;
                     hue: 7;
-                    VerticalLayout {
-                        padding-top: Space.sm;
-                        padding-bottom: Space.lg;
-                        spacing: Space.sm;
-                        output-strip := OutputStrip {
-                            devices: root.devices;
-                            current: root.output-current;
-                            set-output(id) => { root.set-output(id); }
-                        }
-
-                        if root.devices.length == 0: Text {
-                            text: "没有其他设备";
-                            font-size: TextSize.small;
-                            color: Theme.text-dim;
-                        }
-                    }
+                    device-list := DeviceList { inks: Theme.playing-inks; }
+                    DeviceFoot { inks: Theme.playing-inks; }
                 }
             }
         }

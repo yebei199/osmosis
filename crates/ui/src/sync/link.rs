@@ -8,13 +8,12 @@
 //! 事件回调跑在信令自己的后台线程上,所以凡是碰 Slint 的动作都要
 //! `upgrade_in_event_loop` 切回 UI 线程。
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use slint::{ComponentHandle, ModelRc, VecModel};
 use syncplay::{Client, DeviceDto, Event, Roster};
 
-use crate::Shell;
-use crate::{DeviceRow, MainWindow};
+use crate::{DeviceRow, MainWindow, Shell};
 
 /// 读不到主机名时用的名字。
 const UNKNOWN_HOST: &str = "device";
@@ -45,13 +44,31 @@ pub(crate) fn local_device_id() -> String {
     identity().id
 }
 
+/// 平台入口报上来的设备名(安卓)。
+static DEVICE_NAME: OnceLock<String> = OnceLock::new();
+
+/// 记下平台入口报的设备名。只认第一次。
+pub(crate) fn set_device_name(name: String) {
+    let _ = DEVICE_NAME.set(name);
+}
+
+/// 这台设备叫什么:平台报的,没报就是主机名。
+fn host() -> String {
+    DEVICE_NAME
+        .get()
+        .cloned()
+        .or_else(|| {
+            std::fs::read_to_string(HOSTNAME_FILE)
+                .map(|name| name.trim().to_owned())
+                .ok()
+        })
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| UNKNOWN_HOST.to_owned())
+}
+
 /// 本机在名册里的身份。
 fn identity() -> DeviceDto {
-    let host = std::fs::read_to_string(HOSTNAME_FILE)
-        .map(|name| name.trim().to_owned())
-        .ok()
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| UNKNOWN_HOST.to_owned());
+    let host = host();
     let pid = std::process::id();
 
     identity_from(
@@ -74,8 +91,44 @@ fn identity_from(
 ) -> DeviceDto {
     DeviceDto {
         id,
-        name: format!("{host} #{pid}"),
+        name: format!("{host}{INSTANCE_MARK}{pid}"),
     }
+}
+
+/// 名册上名字与进程号之间的那一截。
+const INSTANCE_MARK: &str = " #";
+
+/// 名册换上给人看的名字:去掉进程号;去掉之后有重名的,那几台留着。
+fn named_for_display(
+    devices: &[DeviceDto],
+) -> Vec<DeviceDto> {
+    let host_of = |device: &DeviceDto| {
+        device
+            .name
+            .rsplit_once(INSTANCE_MARK)
+            .map_or(device.name.as_str(), |(host, _)| host)
+            .to_owned()
+    };
+    let hosts: Vec<String> =
+        devices.iter().map(host_of).collect();
+    devices
+        .iter()
+        .zip(&hosts)
+        .map(|(device, host)| {
+            let twins = hosts
+                .iter()
+                .filter(|other| *other == host)
+                .count();
+            DeviceDto {
+                id: device.id.clone(),
+                name: if twins > 1 {
+                    device.name.clone()
+                } else {
+                    host.clone()
+                },
+            }
+        })
+        .collect()
 }
 
 /// 连上信令,把名册与播放组接到界面上。返回音乐页要用的组把手。
@@ -86,6 +139,7 @@ pub fn bind(ui: &MainWindow) -> crate::sync::group::Group {
         Arc::new(Mutex::new(Roster::new(me.id.clone())));
 
     let group = crate::sync::group::new(ui, &me.id);
+    ui.global::<Shell>().set_local_name(host().into());
 
     let weak = ui.as_weak();
     let client = Arc::new(Client::start(
@@ -125,7 +179,7 @@ pub(crate) fn handle(
             let others = {
                 let mut roster = lock(roster);
                 roster.update(devices);
-                roster.others().to_vec()
+                named_for_display(roster.others())
             };
             show_devices(weak, others.clone());
             group.set_names(&others);

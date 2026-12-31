@@ -1,5 +1,5 @@
 import { Palette } from "std-widgets.slint";
-import { DeviceRow } from "../types.slint";
+import { DeviceRow, SoundPlace } from "../types.slint";
 import { Library } from "library.slint";
 import { Player } from "player.slint";
 import { Session } from "session.slint";
@@ -40,15 +40,13 @@ export global Shell {
     in property <[DeviceRow]> devices: [];
 
     // ── 播放组(#142):服务端持有全局播放状态,组里设备对等。 ──
-    // 输出设备那一行,如「输出: 本机、pc1」。由 Rust 渲染后推送。
-    in property <string> output-text;
-    // 正在出声的那台设备的 id(只有一台远端出声时)。空串 = 本机 —— 芯片按它决定谁被选中。
-    in property <string> output-id;
+    // 声音此刻在哪,与音箱键上写的那几个字(「小米13」「2 台」「本机没声音」,空串 = 不写)。
+    // 唯一写者是 ui/src/sync/group.rs,下面几条同。
+    in property <SoundPlace> sound-place: SoundPlace.here;
+    in property <string> sound-label;
     // 组横幅,如「与 小米13 一起播放」「正在遥控 pc1」,独奏时组在放则是「组里正在播放: 歌名」。
     // 空串 = 横幅不出现。
     in property <string> group-banner;
-    // 本机在组里、却连不上服务端:出声设备已经停下。
-    in property <bool> output-stale: false;
     // 手上这批歌还没同步到服务端的队列里(docs/adr/0031 八)。
     //
     // **不是错误**:服务端不可达时本机照常起播,只是这一份还没拿到 queue_id。
@@ -62,9 +60,10 @@ export global Shell {
     callback set-device-volume(string, float);
     // 本机在不在出声(独奏时恒为真)。
     in property <bool> local-member: true;
-    // 组那一行:哪台报了故障、哪台的路由没校准。空串 = 不出现。
-    // 唯一写者是 ui/src/sync/group.rs。
-    in property <string> group-text;
+    // 本机那一行:叫什么名字,出了什么事(DeviceRow 的 note / faulty)。
+    in property <string> local-name;
+    in property <string> local-note;
+    in property <bool> local-faulty: false;
     // 组状态变了,去重新对准本机播放。由 Rust 自己 invoke,界面不碰它。
     callback group-changed();
     // 横幅上的「退出」:本机退出组,回到独奏。

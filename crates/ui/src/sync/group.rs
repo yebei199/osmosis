@@ -5,7 +5,7 @@
 //!
 //! - 收事件(信令的后台线程上):组状态、各台的执行事实、连上与断开;
 //! - 发意图(UI 线程上):成了就当场换上应答里的那一版,没成就说一句为什么;
-//! - 把横幅、输出设备那一排、组那一行推到界面上。
+//! - 把横幅、音箱键与设备那几行推到界面上。
 //!
 //! 本机怎么跟着状态出声在 `music::playback::group`;规则在 `app_core::GlobalGroup`。
 
@@ -62,7 +62,8 @@ struct Inner {
     /// 之前就交出去,客户端要等它返回才拿得到,所以是 `OnceLock`。
     client: OnceLock<Arc<Client>>,
     view: Mutex<GlobalGroup>,
-    /// 各台出声设备报上来的执行事实,按设备 id。只用于显示。
+    /// 各台出声设备报上来的执行事实,按设备 id。只用于显示。本机自己的那份也记在这里,
+    /// 独奏时一样记:出不了声要写在自己那一行上。
     reports: Mutex<HashMap<String, DeviceReportDto>>,
     /// 设备 id → 名字,来自名册。横幅上写的是人看得懂的那个。
     names: Mutex<HashMap<String, String>>,
@@ -313,8 +314,17 @@ impl Group {
         self.refresh();
     }
 
-    /// 出声设备报本机的执行事实。不出声、没连上就不报。
+    /// 出声设备报本机的执行事实。不出声、没连上就只记给自己看。
     pub fn report(&self, report: DeviceReportDto) {
+        let said = |report: &DeviceReportDto| {
+            (report.fault.clone(), report.route)
+        };
+        let before = lock(&self.inner.reports)
+            .insert(self.inner.me.clone(), report.clone());
+        if before.as_ref().map(said) != Some(said(&report))
+        {
+            self.refresh();
+        }
         let view = lock(&self.inner.view);
         if view.standing() != Standing::Output
             || !view.is_online()
@@ -807,7 +817,7 @@ impl Group {
         (rules::describe_banner(standing, &fellows), false)
     }
 
-    /// 横幅、输出设备那一排、组那一行推到界面上。
+    /// 横幅、音箱键与设备那几行推到界面上。
     pub fn refresh(&self) {
         let paint = self.painting();
         let _ = self
@@ -827,83 +837,75 @@ impl Group {
     fn painting(
         &self,
     ) -> impl FnOnce(&MainWindow) + Send + 'static {
-        let (standing, outputs, offline) = {
+        let me = &self.inner.me;
+        let (standing, outputs, reachable) = {
             let view = lock(&self.inner.view);
             (
                 view.standing(),
                 view.state()
                     .map(|state| state.outputs.clone())
                     .unwrap_or_default(),
-                view.is_member() && !view.is_online(),
+                view.is_online(),
             )
         };
         let (banner, joinable) = self.banner();
-        let member = standing != Standing::Solo;
-        let output_text =
-            rules::describe_output(&if member {
-                outputs
-                    .iter()
-                    .map(|id| self.name_of(id))
-                    .collect::<Vec<_>>()
-            } else {
-                Vec::new()
-            });
-        // 出声的别台报上来的音量,那一排每台一条音量条(#151)。
-        let volumes: HashMap<String, f32> = {
-            let reports = lock(&self.inner.reports);
+        // 独奏时出声的就是本机,不看组里那几台。
+        let outputs = if standing == Standing::Solo {
+            vec![me.clone()]
+        } else {
             outputs
-                .iter()
-                .filter(|id| **id != self.inner.me)
-                .filter_map(|id| {
-                    Some((
-                        id.clone(),
-                        reports.get(id)?.volume?,
-                    ))
-                })
-                .collect()
         };
-        let line = {
-            let reports = lock(&self.inner.reports);
-            if member {
-                rules::describe_group(
-                    &outputs,
-                    &reports,
-                    |id| self.name_of(id),
-                )
-            } else {
-                String::new()
-            }
-        };
-        // 输出设备那一排:在组里时标出正在出声的那几台(本机是空串);独奏时本机亮着。
-        let marked: Vec<String> = if member {
-            outputs
-                .iter()
-                .map(|id| {
-                    if *id == self.inner.me {
+        let reports = lock(&self.inner.reports).clone();
+        let marks: Vec<Mark> = outputs
+            .iter()
+            .map(|id| {
+                let report = reports.get(id);
+                let (note, faulty) = report
+                    .and_then(|report| {
+                        rules::describe_note(
+                            report,
+                            outputs.len() > 1,
+                        )
+                    })
+                    .unwrap_or_default();
+                Mark {
+                    id: if id == me {
                         String::new()
                     } else {
                         id.clone()
-                    }
+                    },
+                    note,
+                    faulty,
+                    volume: report
+                        .and_then(|report| report.volume),
+                }
+            })
+            .collect();
+        let live: Vec<rules::Sounding> = {
+            let online = lock(&self.inner.online);
+            outputs
+                .iter()
+                .zip(&marks)
+                .filter(|(id, _)| {
+                    *id == me || online.contains(*id)
+                })
+                .map(|(id, mark)| rules::Sounding {
+                    name: self.name_of(id),
+                    here: id == me,
+                    faulty: mark.faulty,
                 })
                 .collect()
-        } else {
-            vec![String::new()]
         };
-        let first = marked
-            .iter()
-            .find(|id| !id.is_empty())
-            .cloned()
-            .filter(|_| !marked.contains(&String::new()))
-            .unwrap_or_default();
+        let (place, label) = rules::describe_place(
+            standing, reachable, joinable, &live,
+        );
         move |ui: &MainWindow| {
             let shell = ui.global::<Shell>();
             shell.set_group_banner(banner.into());
             shell.set_group_joinable(joinable);
-            shell.set_output_text(output_text.into());
-            shell.set_output_id(first.into());
-            shell.set_group_text(line.into());
-            shell.set_output_stale(offline);
-            mark_members(ui, &marked, &volumes);
+            shell.set_sound_place(place);
+            shell.set_sound_label(label.into());
+            mark_members(ui, &marks);
         }
     }
 
@@ -1049,35 +1051,54 @@ enum GroupIntent {
     },
 }
 
-/// 名册那一排芯片上标出谁在出声(空串是本机)。「加入 / 移出」那颗小键照它显示。
-pub(crate) fn mark_members(
-    ui: &MainWindow,
-    member_ids: &[String],
-    volumes: &HashMap<String, f32>,
-) {
+/// 一台出声设备那一行上要画的。
+struct Mark {
+    /// `DeviceRow` 的 id,空串是本机。
+    id: String,
+    note: String,
+    faulty: bool,
+    /// 它报上来的音量(#151)。
+    volume: Option<f32>,
+}
+
+/// 设备那几行标出谁在出声、出了什么事。
+fn mark_members(ui: &MainWindow, marks: &[Mark]) {
     use slint::Model as _;
 
+    let mark_of =
+        |id: &str| marks.iter().find(|mark| mark.id == id);
     let rows = ui.global::<Shell>().get_devices();
     for index in 0..rows.row_count() {
         let Some(row) = rows.row_data(index) else {
             continue;
         };
-        let member = member_ids
-            .iter()
-            .any(|id| *id == row.id.as_str());
-        let volume = volumes.get(row.id.as_str()).copied();
+        let mark = mark_of(&row.id);
+        let volume = mark.and_then(|mark| mark.volume);
         let updated = crate::DeviceRow {
-            member,
+            member: mark.is_some(),
             has_volume: volume.is_some(),
             volume: volume.unwrap_or(row.volume),
+            note: mark
+                .map_or_else(Default::default, |mark| {
+                    mark.note.as_str().into()
+                }),
+            faulty: mark.is_some_and(|mark| mark.faulty),
             ..row.clone()
         };
         if updated != row {
             rows.set_row_data(index, updated);
         }
     }
-    ui.global::<Shell>().set_local_member(
-        member_ids.iter().any(String::is_empty),
+    let shell = ui.global::<Shell>();
+    let here = mark_of("");
+    shell.set_local_member(here.is_some());
+    shell.set_local_note(
+        here.map_or_else(Default::default, |mark| {
+            mark.note.as_str().into()
+        }),
+    );
+    shell.set_local_faulty(
+        here.is_some_and(|mark| mark.faulty),
     );
 }
 

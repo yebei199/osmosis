@@ -60,7 +60,7 @@ window() { mcp "$1" list_windows '{}' | python3 -c 'import json,sys; print(json.
 root() { mcp "$1" get_window_properties "{\"windowHandle\":$(window "$1")}" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["rootElementHandle"]))'; }
 
 # handles <设备> <元素 id> —— 每行一个句柄。从窗口根往下找:find_elements_by_id 找不到
-# `if` / `for` 里长出来的元素(输出芯片就在 for 里,#142 F-7)。
+# `if` / `for` 里长出来的元素(设备那几行就在 for 里,#142 F-7)。
 handles() {
   mcp "$1" query_element_descendants "{\"elementHandle\":$(root "$1"),\"findAll\":true,\"queryStack\":[{\"matchElementId\":\"$2\"}]}" \
     | python3 -c 'import json,sys; [print(json.dumps(h,separators=(",",":"))) for h in json.load(sys.stdin).get("elementHandles",[])]'
@@ -83,11 +83,12 @@ gate() {
   kill "-$([ "$2" = cut ] && echo USR1 || echo USR2)" "$pid"
 }
 
-# 设备在名册里叫什么:「主机名 #进程号」(见 ui::sync::syncplay::identity)。
+# 设备在界面上叫什么(见 ui::sync::link):桌面是主机名,安卓是系统里的设备名。有重名时界面
+# 在后面补进程号,下面都按开头认。
 name_of() {
   case "$(kind "$1")" in
-    ns) echo "$(cat /etc/hostname) #$(cat "$(arg "$1")/ns.pid")" ;;
-    android) echo "device #$(adb shell pidof io.github.osmosis | tr -d '\r')" ;;
+    ns) cat /etc/hostname ;;
+    android) adb shell settings get global device_name | tr -d '\r' ;;
   esac
 }
 
@@ -113,17 +114,17 @@ go_on() {
   click "$1" "$h"
 }
 
-# 个人页:输出芯片摆在那里(已经开着就不动)。
+# 个人页:设备列表摆在那里(已经开着就不动)。
 open_profile() {
-  [ -n "$(handles "$1" OutputChip::touch)" ] && return
+  [ -n "$(handles "$1" OutputRow::pick)" ] && return
   go_on "$1" 个人
   sleep 1.5
 }
 
-# chip <设备> <标签> —— 标签完全一致的那颗输出芯片的句柄。
+# chip <设备> <标签> —— 那台设备那一行的句柄。
 chip() {
   local h
-  for h in $(handles "$1" OutputChip::touch); do
+  for h in $(handles "$1" OutputRow::pick); do
     [[ "$(label_of "$1" "$h")" == "输出到 $2"* ]] && { echo "$h"; return; }
   done
   return 1
@@ -210,7 +211,7 @@ group_version() { sql "select coalesce(max(version), 0) from play_groups;"; }
 
 silent() { ! playing "$1"; }
 
-# PEER 让 OUT 出声(点 OUT 那颗芯片);WITH_PEER=1 时再按「加入 本机」,两台一起出声。
+# PEER 让 OUT 出声(点 OUT 的名字);WITH_PEER=1 时再按「加入 本机」,两台一起出声。
 # 然后在 PEER 上点一首歌 —— 在组里点歌只改全局状态,起播记账由服务端记。
 form_group() {
   local out_name; out_name=$(name_of "$OUT")

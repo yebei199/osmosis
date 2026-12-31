@@ -119,12 +119,20 @@ export struct ArtistRow {
 export struct DeviceRow {
     id: string,
     name: string,
-    // 在不在播放组里(#137 ⑤)。「加入 / 移出」那颗小键照它显示。
+    // 在不在出声的那几台里(#137 ⑤)。
     member: bool,
     // 它报上来的音量(#151)。只有正在出声、报过音量的那台 has-volume 才为真,出音量条。
     volume: float,
     has-volume: bool,
+    // 它出了什么事、或者同步得准不准。空串 = 没什么要说的。
+    note: string,
+    // `note` 说的是出不了声。
+    faulty: bool,
 }
+
+// 声音此刻在哪。条上那颗音箱键照它画。
+// here 只在本机;elsewhere 在别处,或几台一起;invited 本机独奏、别的设备在放;silent 该响的没响。
+export enum SoundPlace { here, elsewhere, invited, silent }
 
 // 歌词的一行。界面拿到的是整首,唱到第几行另由 Viz.lyric-current 说。
 //

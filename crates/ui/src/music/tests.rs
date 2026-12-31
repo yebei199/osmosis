@@ -18,6 +18,8 @@ mod radio;
 #[cfg(not(target_arch = "wasm32"))]
 mod restore;
 #[cfg(not(target_arch = "wasm32"))]
+mod roster;
+#[cfg(not(target_arch = "wasm32"))]
 mod shuffle;
 mod views;
 

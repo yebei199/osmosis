@@ -223,6 +223,7 @@ fn assert_row_is_clear(ui: &MainWindow, what: &str) {
         "喜欢",
         "随机播放",
         "循环: 关",
+        "在哪放",
         "更多",
     ] {
         row.extend(key(ui, label).map(|key| (label, key)));

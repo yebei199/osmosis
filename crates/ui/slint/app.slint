@@ -12,7 +12,7 @@ import { ListView, Palette } from "std-widgets.slint";
 
 // 通用零件与控制条各自搬去了一个文件,本文件因此只剩「主窗口在摆什么」。
 // 数据结构与 Nav 留在这里:它们是本窗口与 Rust 之间的契约,不是可复用的零件。
-import { TrackRow, DeviceRow, PlaylistRow, ArtistRow, ArtistRankRow, LyricRow } from "types.slint";
+import { TrackRow, DeviceRow, SoundPlace, PlaylistRow, ArtistRow, ArtistRankRow, LyricRow } from "types.slint";
 import { Profile } from "globals/profile.slint";
 import { Player } from "globals/player.slint";
 import { Viz } from "globals/viz.slint";
@@ -60,12 +60,11 @@ export component MainWindow inherits Window {
     // 不设的话落到系统默认字体,这台开发机上就是等宽的 Maple Mono(MEO-1877 F-001)。
     default-font-family: Type.sans;
     // 只观察需要提醒的组投影，播放版本、曲目与进度不重新展开。
-    property <string> group-notice-state: Shell.group-banner + "\n" + Shell.output-text
-        + "\n" + Shell.group-text + (Shell.group-joinable ? "join" : "leave")
-        + (Shell.output-stale ? "stale" : "online");
-    // 完整提示与面板独立，读面板时状态更新保留面板。
+    // 谁出了什么事写在音箱键与设备那一行上,不归这条提示说。
+    property <string> group-notice-state: Shell.group-banner + "\n" + (Shell.group-joinable ? "join" : "leave");
     property <bool> group-expanded: false;
-    property <bool> group-panel-open: false;
+    // 还没放过歌就没有播放条,也就没有音箱键:这时「加入」只有这条提示给得了,它一直留着。
+    property <bool> group-notice-stays: Shell.group-joinable && !Player.has-track;
     // 按住操作键时暂停计时，松手重新给完整四秒。
     property <bool> group-action-pressed: false;
     // 展开立即出现，收起在二百毫秒内释放布局高度。
@@ -74,15 +73,14 @@ export component MainWindow inherits Window {
     changed group-notice-state => {
         if Shell.group-banner == "" {
             root.group-expanded = false;
-            root.group-panel-open = false;
-        } else if !root.group-panel-open {
+        } else {
             root.group-expanded = true;
             group-timer.restart();
         }
     }
     group-timer := Timer {
         interval: 4s;
-        running: root.group-expanded && !root.group-action-pressed && !root.group-panel-open;
+        running: root.group-expanded && !root.group-action-pressed && !root.group-notice-stays;
         triggered => { root.group-expanded = false; }
     }
     // 播放条多宽:侧栏右边整整一列,手机上左右到边。**同一时刻全应用一个数**,条上摆几样、
@@ -139,12 +137,10 @@ export component MainWindow inherits Window {
     property <length> nav-gap: 2px;
     property <length> nav-group-gap: 20px;
     // 单个导航项高。窗口矮到排不下十行时一起收(最小高 520),而不是让沉底组压上去。
-    property <length> capsule-size: 44px;
     property <int> nav-count: root.nav-top-count + Destinations.account.length;
-    // 胶囊上下各留一格，账户组沉底。按侧栏实际可用高度折算行高。
+    // 账户组沉底,与上面至少隔一个分组间隔。按侧栏实际可用高度折算行高。
     property <length> nav-fixed-h: root.nav-pad-top + root.nav-brand-h + root.nav-pad-bottom
-        + (root.nav-count - 1) * root.nav-gap + root.nav-group-gap
-        + root.capsule-size + 2 * Space.md;
+        + (root.nav-count - 1) * root.nav-gap + 2 * root.nav-group-gap;
     out property <length> nav-slot-h: clamp((root.nav-h - root.nav-fixed-h) / root.nav-count, 32px, 40px);
     property <length> nav-w: Layout.nav-w;
     // 侧栏高跟随状态条下方的页面高度,底部安全区仍由主行消化。
@@ -202,10 +198,6 @@ export component MainWindow inherits Window {
     property <length> nav-target-x: root.nav-bar-pad-left
         + root.nav-bar-index * root.nav-slot-w + root.nav-slot-w / 2;
     property <length> nav-target: Shell.compact ? root.nav-target-x : root.nav-target-y;
-    // 播放组胶囊在宽版式侧栏里的纵向位置:上面两组七行之下留 8px。
-    property <length> nav-capsule-y: root.nav-pad-top + root.nav-brand-h
-        + root.nav-top-count * (root.nav-slot-h + root.nav-gap)
-        + root.nav-group-gap + Space.md;
     // 胶囊的两条边各跟一个弹簧:lead(快)那条先到,lag(慢)那条后到,走动时胶囊被拉长、
     // 两头冲过头再落定(Motion.lead / Motion.trail)。
     property <length> nav-lead: root.nav-target;
@@ -601,9 +593,6 @@ export component MainWindow inherits Window {
                                     distinct-tracks: Profile.distinct-tracks;
                                     streak-days: Profile.streak-days;
                                     top-artists: Profile.artists;
-                                    devices: Shell.devices;
-                                    output-current: Shell.output-id;
-                                    set-output(id) => { Shell.set-output(id); }
                                     netease-bound: Profile.netease-bound;
                                     netease-nickname: Profile.netease-nickname;
                                     netease-qr: Profile.netease-qr;
@@ -736,113 +725,6 @@ export component MainWindow inherits Window {
                 }
 
 
-            }
-        }
-
-        // 胶囊借页面起点定位，位于安全区内，完全不参与流布局。
-        if Shell.group-banner != "" && !root.group-expanded: group-capsule := Rectangle {
-            // 宽版式落在侧栏两组之下、沉底那组之上的空当里,水平居中。
-            x: Shell.compact ? root.width - root.safe-area-insets.right - 60px
-                : root.safe-area-insets.left + (root.nav-w - root.capsule-size) / 2;
-            y: page-stack.y + (Shell.compact ? 16px : root.nav-capsule-y);
-            width: root.capsule-size;
-            height: root.capsule-size;
-            border-radius: Radius.pill;
-            background: Theme.surface;
-            border-color: Theme.playing.accent;
-            border-width: 1px;
-            accessible-role: button;
-            accessible-label: "播放组";
-            accessible-action-default => { root.group-panel-open = true; }
-            capsule-touch := TouchArea {
-                mouse-cursor: pointer;
-                accessible-role: button;
-                accessible-label: "播放组";
-                accessible-action-default => { root.group-panel-open = true; }
-                clicked => { root.group-panel-open = true; }
-            }
-            // 双设备图标用语义色，在深浅主题共用同一轮廓。
-            group-icon := Icon {
-                size: 24px;
-                source: Icons.devices;
-                colorize: Theme.playing.accent-ink;
-            }
-        }
-
-        // 遮罩接住空白点击，面板自身截住事件；名册和播放状态直接读实时投影。
-        if root.group-panel-open && Shell.group-banner != "": Rectangle {
-            width: 100%;
-            height: 100%;
-            background: Theme.scrim.with-alpha(0.5);
-            TouchArea { clicked => { root.group-panel-open = false; } }
-
-            group-panel := Rectangle {
-                width: min(parent.width - root.safe-area-insets.left - root.safe-area-insets.right - 48px, 360px);
-                height: group-body.preferred-height;
-                x: root.safe-area-insets.left + (parent.width - root.safe-area-insets.left - root.safe-area-insets.right - self.width) / 2;
-                y: root.safe-area-insets.top + (parent.height - root.safe-area-insets.top - root.safe-area-insets.bottom - self.height) / 2;
-                background: Theme.surface;
-                border-radius: Radius.md;
-                border-width: 1px;
-                border-color: Theme.press;
-                TouchArea { }
-
-                group-body := VerticalLayout {
-                    padding: Space.lg;
-                    spacing: Space.md;
-                    Text {
-                        text: Shell.group-banner;
-                        color: Theme.text;
-                        font-size: TextSize.title;
-                        overflow: elide;
-                    }
-                    Text {
-                        text: Shell.output-text;
-                        color: Theme.playing.accent-ink;
-                        overflow: elide;
-                    }
-                    if Player.playback-text != "": Text {
-                        text: Player.playback-text;
-                        color: Theme.text-dim;
-                        overflow: elide;
-                    }
-                    if Shell.group-text != "": Text {
-                        text: Shell.group-text;
-                        color: Theme.text-dim;
-                        overflow: elide;
-                    }
-                    Text {
-                        text: Shell.local-member ? "本机 · 出声端"
-                            : Shell.group-joinable ? "本机 · 独奏" : "本机 · 遥控端";
-                        color: Theme.text-dim;
-                    }
-                    ListView {
-                        height: min(Shell.devices.length * 40px, 160px);
-                        for device in Shell.devices: HorizontalLayout {
-                            height: 40px;
-                            Text {
-                                text: device.name;
-                                color: Theme.text;
-                                overflow: elide;
-                                horizontal-stretch: 1;
-                            }
-                            Text {
-                                text: device.member ? "出声端" : "未出声";
-                                color: device.member ? Theme.playing.accent-ink : Theme.text-dim;
-                            }
-                        }
-                    }
-                    Button {
-                        width: 100%;
-                        height: 44px;
-                        text: Shell.group-joinable ? "加入播放组" : "退出组";
-                        clicked => {
-                            if Shell.group-joinable { Shell.join-group(); }
-                            else { Shell.leave-group(); }
-                            root.group-panel-open = false;
-                        }
-                    }
-                }
             }
         }
 

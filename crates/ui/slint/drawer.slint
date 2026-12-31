@@ -1,14 +1,12 @@
 // 播放条的抽屉:从条的上沿往上展开,与条同一块底(docs/adr/0029、0050)。
 //
 // 上面一排六块动作磁贴(喜欢、点赞、特别喜欢、不喜欢、下载、从这首开电台),下面几行:
-// 进度(时间与上一首)、随机(开关)、循环(三段)、音量(滑块)、输出(设备 chips)。
-// 条宽到自己摆得下前四样时,这里只剩输出。
+// 进度(时间与上一首)、随机(开关)、循环(三段)、音量(滑块)。
+// 条宽到自己摆得下时,这里只剩磁贴。
 // **状态由填充底色表达,不由图标明暗表达** —— 开着的磁贴是强调色的淡底加一圈线,
 // 开关与分段各有各的填充;三态直接写字,不让人辨认图标里那个小小的 1。
 
 import { Theme, Type, Radius, Motion, Space, TextSize, Weight, Inks } from "theme.slint";
-import { DeviceRow } from "types.slint";
-import { OutputStrip } from "controls.slint";
 import { VolumeControl } from "progress.slint";
 import { Icon, Icons } from "icons.slint";
 import { IconButton, Switch, Segmented, Segment } from "widgets.slint";
@@ -26,13 +24,13 @@ export global DrawerMetrics {
     out property <length> tile-h: Shell.compact ? 68px : 72px;
     // 磁贴与设置行之间。
     out property <length> gap: 8px;
-    // 设置行的高(进度、随机、循环、音量、输出)。
+    // 设置行的高(进度、随机、循环、音量)。
     out property <length> row-h: 52px;
 
     // 一排磁贴 + 几行。几行只看条有多宽(playerbar.slint),不看在哪一页 —— 抽屉在播放页里
     // 与在别处一样高、一样几行,否则「展开」在两处就不是同一件事了。
     public pure function height-of(rows: int) -> length {
-        return self.pad * 2 + self.tile-h + self.gap + self.row-h * rows;
+        return self.pad * 2 + self.tile-h + (rows > 0 ? self.gap + self.row-h * rows : 0px);
     }
 }
 
@@ -141,9 +139,6 @@ export component Drawer inherits Rectangle {
     // builtin 枚举不生成 Rust 访问器。
     in property <int> loop-mode;
     in property <float> volume;
-    in property <[DeviceRow]> devices;
-    // 当前输出设备的 id,空串 = 本机(docs/adr/0032)。
-    in property <string> output-current;
 
     // 手上有没有一首歌可下。没有时那几块灰着 —— 摆一个按了没反应的键,
     // 比不摆更让人以为功能坏了。
@@ -170,11 +165,9 @@ export component Drawer inherits Rectangle {
     // 循环直接拨到某一态(分段那三格)。
     callback loop-set(int);
     callback volume-changed(float);
-    callback set-output(string);
 
-    // 输出那一行一直在。
     out property <length> full-h: DrawerMetrics.height-of(
-        1 + (root.progress-shown ? 1 : 0) + (root.modes-shown ? 2 : 0) + (root.volume-shown ? 1 : 0));
+        (root.progress-shown ? 1 : 0) + (root.modes-shown ? 2 : 0) + (root.volume-shown ? 1 : 0));
     height: root.full-h;
     background: Theme.strip;
 
@@ -273,7 +266,7 @@ export component Drawer inherits Rectangle {
             }
         }
 
-        Rectangle { height: DrawerMetrics.gap; }
+        if root.progress-shown || root.modes-shown || root.volume-shown: Rectangle { height: DrawerMetrics.gap; }
 
         // 窄条上摆不下的:放到哪、总长多少,以及上一首。
         if root.progress-shown: HorizontalLayout {
@@ -387,40 +380,6 @@ export component Drawer inherits Rectangle {
                 fill: true;
                 volume: root.volume;
                 changed(v) => { root.volume-changed(v); }
-            }
-        }
-        if root.volume-shown: RowLine { inks: Theme.strip-inks; }
-
-        // 输出设备:点歌之前先选它。设备多了往左划。
-        HorizontalLayout {
-            height: DrawerMetrics.row-h - 1px;
-            padding-left: Space.xs;
-            spacing: 14px;
-            VerticalLayout {
-                alignment: center;
-                Text {
-                    width: Shell.compact ? 40px : 64px;
-                    text: "输出";
-                    color: Theme.strip-inks.text;
-                    font-size: TextSize.body;
-                }
-            }
-            Flickable {
-                horizontal-stretch: 1;
-                content-width: max(self.width, outputs.preferred-width);
-                outputs := HorizontalLayout {
-                    alignment: end;
-                    VerticalLayout {
-                        alignment: center;
-                        OutputStrip {
-                            inks: Theme.strip-inks;
-                            wrap: FlexboxLayoutWrap.no-wrap;
-                            devices: root.devices;
-                            current: root.output-current;
-                            set-output(id) => { root.set-output(id); }
-                        }
-                    }
-                }
             }
         }
     }

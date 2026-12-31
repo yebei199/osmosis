@@ -440,7 +440,6 @@ export component MusicPage inherits VerticalLayout {
                 placeholder: "搜歌名、歌手或歌单";
                 accepted => { Player.search(self.text); }
             }
-            if Shell.compact && Shell.group-banner != "": Rectangle { width: 56px; }
             Rectangle { horizontal-stretch: 1; }
         }
         // 搜索结果的三个页签。与搜索框同进同出 ——

@@ -175,6 +175,14 @@ pub fn set_state_dir(dir: std::path::PathBuf) {
     api::set_state_dir(dir);
 }
 
+/// 平台入口报上这台设备的名字,在别的设备上照它显示。不报就读主机名。
+///
+/// 必须赶在 [`run_with_renderers`] 之前:信令在那里面连上。
+#[cfg(not(target_arch = "wasm32"))]
+pub fn set_device_name(name: String) {
+    sync::link::set_device_name(name);
+}
+
 /// 创建窗口、绑定领域状态,然后运行事件循环直到窗口关闭。
 ///
 /// 各平台入口在初始化好渲染后端后调用。不带 bevy 的端(web / ios)走这里:

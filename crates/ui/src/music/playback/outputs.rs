@@ -56,7 +56,7 @@ pub(in crate::music) fn toggle_member(
 ) {
     let target = device_of(deck, id);
     let me = deck.group.me().to_owned();
-    // 独奏、组已经在放:只往组里加,不移出 —— 独奏时芯片上组的设备不亮,那颗键写的是
+    // 独奏、组已经在放:只往组里加,不移出 —— 独奏时列表里组的设备不亮,那颗键写的是
     // 「加入」(#149)。本机那颗照旧:独奏时它本来就在出声。
     if !deck.group.is_member()
         && target != me
@@ -119,7 +119,7 @@ fn start_group(
     }
 }
 
-/// 芯片上的 id 换成设备 id:空串是本机。
+/// 界面给的 id 换成设备 id:空串是本机。
 fn device_of(deck: &Deck, id: &str) -> String {
     if id.is_empty() {
         deck.group.me().to_owned()

@@ -39,7 +39,7 @@
 ## 界面
 
 - [0007 版式由窗口宽度决定](0007-layout-mode-by-width-not-by-platform.md)
-- [0029 播放条是主条加抽屉](0029-player-bar-is-main-bar-plus-drawer.md)(主条归 0050)
+- [0029 播放条是主条加抽屉](0029-player-bar-is-main-bar-plus-drawer.md)(主条归 0050,输出设备归 0054)
 - [0036 十个一级目的地,一层导航](0036-one-level-of-music-destinations.md)
 - [0040 日夜开关是 unicat-switch](0040-the-day-night-switch-is-unicat-switch.md)
 - [0044 每一页是一张海报,颜色来自它的封面](0044-each-page-is-a-poster-coloured-by-its-cover.md)(播放条的材料由 0050 修订)
@@ -65,6 +65,7 @@
 - [0009 设备身份是在线标识](0009-device-identity-is-presence-not-account.md)
 - [0031 播放队列是服务端实体](0031-play-queue-is-a-server-side-versioned-entity.md)(由 0032 修订)
 - [0032 组播放是服务端的一份全局状态](0032-group-playback-is-one-server-held-state.md)(洗牌由 0051 修订)
+- [0054 在哪放由播放条上的一颗键说清](0054-one-key-says-where-the-sound-is.md)
 - 已废止:[0008 同播走 WebRTC](0008-syncplay-is-webrtc-media-p2p.md)
 - 已被 0032 取代:[0030 遥控是第二种会话](0030-remote-control-is-a-second-session-shape.md)
 

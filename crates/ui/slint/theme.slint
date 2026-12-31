@@ -77,6 +77,9 @@ export struct Inks {
     accent-ink: color,
     accent-wash: color,
     accent-line: color,
+    // 出错的字与图标,和它们的淡底。
+    danger: color,
+    danger-wash: color,
     // 这块表面是深的。只给阴影、旋钮这类深浅两种画法的零件用。
     on-dark: bool,
 }
@@ -133,6 +136,8 @@ export global Theme {
             accent-ink: tone.accent-ink,
             accent-wash: tone.accent-wash,
             accent-line: tone.accent-line,
+            danger: dark ? #ff9180 : #c0412e,
+            danger-wash: dark ? #ff918024 : #c0412e1a,
             on-dark: dark,
         };
     }
@@ -173,6 +178,8 @@ export global Theme {
         accent-ink: root.bar-tone.accent-ink,
         accent-wash: root.bar-tone.accent-wash,
         accent-line: root.bar-tone.accent-line,
+        danger: #ff9180,
+        danger-wash: #ff918024,
         on-dark: true,
     };
 
@@ -254,8 +261,8 @@ export global Theme {
     // —— 出错 ——
     //
     // 只给出错提示那颗图标用,自成一族、不跟强调色共用:共用了就没法只调它。
-    out property <color> danger: root.dark ? #ff9180 : #c0412e;
-    out property <color> danger-wash: root.dark ? #ff918024 : #c0412e1a;
+    out property <color> danger: root.page-inks.danger;
+    out property <color> danger-wash: root.page-inks.danger-wash;
 
     // —— 副色板:12 对渐变端点,做封面占位、统计数字与分类图标的底 ——
     //

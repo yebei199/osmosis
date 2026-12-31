@@ -534,7 +534,5 @@ export component PageHero inherits Rectangle {
                 clicked => { root.play(root.shuffle-on); }
             }
         }
-        // 窄版式里播放组胶囊浮在页面右上角,正压着这一条的右端(app.slint):让出它那一块。
-        if Shell.compact && Shell.group-banner != "": Rectangle { width: 32px; }
     }
 }

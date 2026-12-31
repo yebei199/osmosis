@@ -1,0 +1,375 @@
+// 在哪放:条上那颗音箱键、点开的面板,与个人页那张卡共用的设备列表(docs/adr/0032、0054)。
+//
+// 一台设备一行:点名字换到它上面放,点右边的圆加入或移出「一起放」,音量与出了什么事都写在
+// 它自己那一行。两个动作各占一块,不靠长按。
+
+import { DeviceRow, SoundPlace } from "types.slint";
+import { Theme, Inks, Radius, Motion, TextSize, Space, Weight, Tracking, Elevation } from "theme.slint";
+import { Player } from "globals/player.slint";
+import { Shell } from "globals/shell.slint";
+import { Icon, Icons } from "icons.slint";
+import { VolumeControl } from "progress.slint";
+
+// 面板的行度量。条身要在面板实例化之前就知道它多高,理由与 DrawerMetrics 同一条。
+export global DeviceMetrics {
+    out property <length> row-h: 60px;
+    out property <length> gap: Space.xs;
+    out property <length> pad: Space.sm;
+    out property <length> title-h: 44px;
+    out property <length> foot-h: 52px;
+    // 面板与条之间。
+    out property <length> lift: Space.sm;
+    out property <length> panel-w: 400px;
+    // 再多就在面板里滚。
+    out property <int> most-rows: 5;
+    // 条上那颗键带字时占多宽。
+    out property <length> labelled-w: 128px;
+
+    // 本机一行,加名册;名册空着时那一行说「没有其他设备」。
+    public pure function list-h(devices: int) -> length {
+        return self.row-h * (1 + max(devices, 1)) + self.gap * max(devices, 1);
+    }
+    public pure function window-h(devices: int) -> length {
+        return min(self.list-h(devices), self.list-h(self.most-rows - 1));
+    }
+    public pure function panel-h(devices: int) -> length {
+        return self.pad * 2 + self.title-h + self.window-h(devices) + self.foot-h;
+    }
+}
+
+// 右边那颗圆:在一起放的是实底加勾,不在的是空圈加号。画出来 28px,热区 44px。
+component MemberToggle inherits Rectangle {
+    in property <string> label;
+    in property <bool> member;
+    in property <Inks> inks;
+    callback clicked();
+
+    width: 44px;
+    height: 44px;
+
+    Rectangle {
+        width: 28px;
+        height: 28px;
+        border-radius: Radius.pill;
+        background: root.member ? root.inks.accent : touch.has-hover ? root.inks.press : transparent;
+        border-width: root.member ? 0px : 1.5px;
+        border-color: root.inks.line-strong;
+        transform-scale: touch.pressed ? 0.88 : 1.0;
+        animate transform-scale { duration: Motion.press; easing: Motion.press-ease; }
+        animate background { duration: Motion.fast; easing: Motion.ease; }
+
+        Icon {
+            size: 16px;
+            source: root.member ? Icons.check : Icons.plus;
+            colorize: root.member ? root.inks.accent-text : root.inks.dim;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+
+        accessible-role: button;
+        accessible-label: (root.member ? "移出 " : "加入 ") + root.label;
+        accessible-action-default => { root.clicked(); }
+    }
+}
+
+// 一台设备。
+component OutputRow inherits Rectangle {
+    // id 空串 = 本机。
+    in property <DeviceRow> device;
+    in property <Inks> inks;
+
+    property <bool> here: root.device.id == "";
+    // 读屏与文案里叫它什么。
+    property <string> called: root.here ? "本机" : root.device.name;
+    // 有话要说就说那句;没有就说它此刻在不在响。暂停着不说「正在出声」。
+    property <string> status: root.device.note != "" ? root.device.note
+        : !root.device.member ? "在线"
+        : Player.is-playing ? "正在出声" : "在这里放";
+
+    height: DeviceMetrics.row-h;
+    border-radius: Radius.md;
+    background: root.device.member ? root.inks.accent-wash
+        : pick.has-hover ? root.inks.hover : transparent;
+    animate background { duration: Motion.fast; easing: Motion.ease; }
+
+    pick := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Shell.set-output(root.device.id); }
+
+        accessible-role: button;
+        // 读屏念得出选中没有 —— 填充底色它看不见。
+        accessible-label: "输出到 " + root.called;
+        accessible-checkable: true;
+        accessible-checked: root.device.member;
+        accessible-action-default => { Shell.set-output(root.device.id); }
+    }
+
+    HorizontalLayout {
+        padding-left: Space.md;
+        padding-right: 6px;
+        spacing: Space.sm;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: Space.xxs;
+            // 设备名由对端自报,可能是任意 CJK —— 与歌名同理,生僻字走系统字体回退。
+            name := Text {
+                text: root.here && root.device.name != "" ? "本机（" + root.device.name + "）" : root.called;
+                color: root.inks.text;
+                font-size: TextSize.row;
+                font-weight: Weight.semibold;
+                overflow: elide;
+                accessible-role: none;
+            }
+            status-line := Text {
+                text: root.status;
+                color: root.device.faulty ? root.inks.danger
+                    : root.device.member ? root.inks.accent-ink : root.inks.dim;
+                font-size: TextSize.caption;
+                overflow: elide;
+            }
+        }
+        if root.device.has-volume: VolumeControl {
+            label: "音量 " + root.called;
+            volume: root.device.volume;
+            expanded: true;
+            reach: root.width < 360px ? 64px : 92px;
+            inks: root.inks;
+            changed(v) => {
+                if root.here { Player.volume-changed(v); }
+                else { Shell.set-device-volume(root.device.id, v); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            MemberToggle {
+                label: root.called;
+                member: root.device.member;
+                inks: root.inks;
+                clicked => { Shell.toggle-member(root.device.id); }
+            }
+        }
+    }
+}
+
+// 在线的每一台,第一行永远是本机。
+export component DeviceList inherits VerticalLayout {
+    in property <Inks> inks;
+
+    spacing: DeviceMetrics.gap;
+
+    OutputRow {
+        device: {
+            id: "",
+            name: Shell.local-name,
+            member: Shell.local-member,
+            volume: Player.volume,
+            has-volume: Shell.local-member,
+            note: Shell.local-note,
+            faulty: Shell.local-faulty,
+        };
+        inks: root.inks;
+    }
+    for device in Shell.devices: OutputRow {
+        device: device;
+        inks: root.inks;
+    }
+    if Shell.devices.length == 0: Text {
+        height: DeviceMetrics.row-h;
+        text: "没有其他设备在线";
+        color: root.inks.dim;
+        font-size: TextSize.small;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// 列表底下那一条:在一起放时能退出,别人在放时能加入,平时说一句怎么用。
+export component DeviceFoot inherits HorizontalLayout {
+    in property <Inks> inks;
+    // 退出或加入之后。
+    callback done();
+
+    property <bool> grouped: Shell.group-banner != "";
+
+    height: DeviceMetrics.foot-h;
+    padding-left: Space.md;
+    padding-right: 6px;
+    spacing: Space.sm;
+
+    Text {
+        horizontal-stretch: 1;
+        text: Shell.group-joinable ? Shell.group-banner : "点名字换过去，点右边一起放";
+        color: root.inks.dim;
+        font-size: TextSize.caption;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.grouped: VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: act-label.preferred-width + 28px;
+            height: 44px;
+
+            Rectangle {
+                height: 34px;
+                border-radius: Radius.pill;
+                background: Shell.group-joinable ? root.inks.accent
+                    : act.has-hover ? root.inks.press : root.inks.hover;
+                animate background { duration: Motion.fast; easing: Motion.ease; }
+            }
+            act-label := Text {
+                text: Shell.group-joinable ? "一起放" : "退出，各放各的";
+                color: Shell.group-joinable ? root.inks.accent-text : root.inks.text;
+                font-size: TextSize.small;
+                font-weight: Weight.semibold;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+            act := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    if Shell.group-joinable { Shell.join-group(); } else { Shell.leave-group(); }
+                    root.done();
+                }
+
+                accessible-role: button;
+                accessible-label: Shell.group-joinable ? "加入播放组" : "退出组";
+                accessible-action-default => { self.clicked(); }
+            }
+        }
+    }
+}
+
+// 条上点开的那块面板。
+export component DevicePanel inherits Rectangle {
+    in property <Inks> inks;
+    callback done();
+
+    height: DeviceMetrics.panel-h(Shell.devices.length);
+    background: root.inks.raised;
+    border-radius: Radius.lg;
+    drop-shadow-offset-y: Elevation.overlay-y;
+    drop-shadow-blur: Elevation.overlay-blur;
+    drop-shadow-spread: Elevation.overlay-spread;
+    drop-shadow-color: Elevation.overlay-color;
+
+    // 吞掉面板上的空白点击,免得落到外面那层「点外面收起」上。
+    TouchArea { }
+
+    VerticalLayout {
+        padding: DeviceMetrics.pad;
+
+        HorizontalLayout {
+            height: DeviceMetrics.title-h;
+            padding-left: Space.md;
+            Text {
+                text: "在哪放";
+                color: root.inks.text;
+                font-size: TextSize.title;
+                font-weight: Weight.bold;
+                letter-spacing: Tracking.title;
+                vertical-alignment: center;
+            }
+        }
+        Flickable {
+            height: DeviceMetrics.window-h(Shell.devices.length);
+            content-height: DeviceMetrics.list-h(Shell.devices.length);
+            DeviceList {
+                width: parent.width;
+                height: DeviceMetrics.list-h(Shell.devices.length);
+                inks: root.inks;
+            }
+        }
+        DeviceFoot {
+            inks: root.inks;
+            done => { root.done(); }
+        }
+    }
+}
+
+// 条上那颗音箱键。声音只在本机时是一颗普通的键;在别处就点亮并写出在哪;别的设备在放时
+// 右上角一颗点;有设备出不了声时换成出错的颜色。
+export component DeviceKey inherits VerticalLayout {
+    in property <Inks> inks;
+    in property <length> size: 36px;
+    // 摆得下字。摆不下时只剩图标与颜色。
+    in property <bool> labelled;
+    in property <bool> open;
+    callback clicked();
+
+    property <bool> silent: Shell.sound-place == SoundPlace.silent;
+    property <bool> lit: Shell.sound-place == SoundPlace.elsewhere;
+    property <color> ink: root.silent ? root.inks.danger : root.lit ? root.inks.accent-ink : root.inks.dim;
+
+    alignment: center;
+
+    HorizontalLayout {
+        // 键靠右:字长字短,右边的抽屉键都不动。
+        alignment: end;
+        Rectangle {
+            width: max(root.size, plate.width);
+            height: root.size;
+
+            plate := Rectangle {
+                width: root.labelled && Shell.sound-label != "" ? face.preferred-width : 36px;
+                height: 36px;
+                border-radius: Radius.pill;
+                background: root.silent ? root.inks.danger-wash
+                    : root.lit ? root.inks.accent-wash
+                    : root.open ? root.inks.press
+                    : touch.has-hover ? root.inks.hover : transparent;
+                animate background { duration: Motion.fast; easing: Motion.ease; }
+
+                face := HorizontalLayout {
+                    padding-left: Space.sm;
+                    padding-right: root.labelled && Shell.sound-label != "" ? Space.md : Space.sm;
+                    spacing: 6px;
+                    VerticalLayout {
+                        alignment: center;
+                        Icon {
+                            size: 20px;
+                            source: root.silent || root.lit ? Icons.speaker-hifi-fill : Icons.speaker-hifi;
+                            colorize: root.ink;
+                        }
+                    }
+                    if root.labelled && Shell.sound-label != "": Text {
+                        max-width: DeviceMetrics.labelled-w - 46px;
+                        text: Shell.sound-label;
+                        color: root.silent ? root.inks.danger : root.inks.text;
+                        font-size: TextSize.small;
+                        font-weight: Weight.semibold;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        accessible-role: none;
+                    }
+                }
+                if Shell.sound-place == SoundPlace.invited: invite-dot := Rectangle {
+                    x: parent.width - self.width - 5px;
+                    y: 5px;
+                    width: 7px;
+                    height: 7px;
+                    border-radius: Radius.pill;
+                    background: root.inks.accent-ink;
+                }
+            }
+
+            touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.clicked(); }
+
+                accessible-role: button;
+                accessible-label: "在哪放";
+                accessible-description: Shell.sound-label;
+                accessible-checkable: true;
+                accessible-checked: root.open;
+                accessible-action-default => { root.clicked(); }
+            }
+        }
+    }
+}

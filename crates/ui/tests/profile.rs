@@ -123,7 +123,7 @@ fn the_ranking_sits_beside_the_rest_only_when_wide() {
     let ui = window();
     ui.global::<Shell>().set_destination(7);
     let place = |ui: &MainWindow, id: &str| {
-        let _ = present(ui, "ProfilePage::output-strip");
+        let _ = present(ui, "ProfilePage::device-list");
         testing::ElementHandle::find_by_element_id(ui, id)
             .next()
             .unwrap_or_else(|| panic!("找不到 {id}"))
@@ -235,7 +235,7 @@ fn the_output_device_can_be_picked_without_a_track() {
     ui.global::<Shell>().set_destination(7);
 
     assert!(
-        present(&ui, "ProfilePage::output-strip"),
+        present(&ui, "ProfilePage::device-list"),
         "没曲目时也得有一条选输出设备的路"
     );
 
@@ -253,7 +253,7 @@ fn the_output_device_can_be_picked_without_a_track() {
         "输出到 本机",
     )
     .next()
-    .expect("本机那颗芯片该在")
+    .expect("本机那一行该在")
     .invoke_accessible_default_action();
 
     assert_eq!(
@@ -263,12 +263,10 @@ fn the_output_device_can_be_picked_without_a_track() {
     );
 }
 
-/// 设备多了换行,不画出卡外;芯片与旁边那颗小键的热区都有 44px。
+/// 设备一行一台,都在卡里;点名字与右边那颗圆的热区都够 44px,互不相压。
 #[test]
-fn many_output_devices_wrap_inside_the_card() {
+fn every_device_gets_its_own_row_inside_the_card() {
     let ui = window();
-    ui.window()
-        .set_size(slint::LogicalSize::new(1280.0, 800.0));
     ui.global::<Shell>().set_destination(7);
     let devices: Vec<ui::DeviceRow> = (0..6)
         .map(|i| ui::DeviceRow {
@@ -283,41 +281,37 @@ fn many_output_devices_wrap_inside_the_card() {
     ));
     testing::mock_elapsed_time(std::time::Duration::ZERO);
 
-    let strip =
-        crate::element(&ui, "ProfilePage::output-strip");
+    let list =
+        crate::element(&ui, "ProfilePage::device-list");
     let edge =
-        strip.absolute_position().x + strip.size().width;
-    let mut tops = std::collections::BTreeSet::new();
-    for id in ["OutputChip::touch", "MemberToggle::touch"] {
+        list.absolute_position().x + list.size().width;
+    for id in ["OutputRow::pick", "MemberToggle::touch"] {
         let found: Vec<_> =
             testing::ElementHandle::find_by_element_id(
                 &ui, id,
             )
             .collect();
         assert_eq!(found.len(), 7, "本机加六台:{id}");
+        let mut below = 0.0;
         for hit in found {
             let (at, size) =
                 (hit.absolute_position(), hit.size());
-            assert!(
-                at.x + size.width <= edge + 0.5,
-                "{id} 右缘 {} 画出了 {edge}",
-                at.x + size.width
-            );
+            assert!(at.x + size.width <= edge + 0.5);
             assert!(
                 size.width >= 44.0 && size.height >= 44.0,
                 "{id} 的热区只有 {size:?}"
             );
-            tops.insert(at.y as i32);
+            assert!(at.y >= below, "{id} 压到上一行");
+            below = at.y + size.height;
         }
     }
-    assert!(tops.len() > 1, "六台该排不进一行");
 }
 
 // ── AC-8:输出芯片不许被控制条压住 ──
 
 /// 控制条一出现,个人页底部就为它多留出一块。
 ///
-/// 一列排时「输出设备」是这一页的最后一行,而那两颗芯片是**进遥控器模式的唯一入口**。
+/// 一列排时「在哪放」是这一页的最后一张卡,没放过歌时它是**选设备的唯一入口**。
 /// 不留空的话它们压在条底下:看得见、点不着,而 Flickable 也救不回来 ——
 /// 可滚的余量比条身还矮时,那一段永远滚不出来。真机上为此只能绕道控制条的
 /// 抽屉,而一首歌都没放过的时候连抽屉都不存在(#108 F-002)。
@@ -381,7 +375,7 @@ fn nothing_is_reserved_when_no_track_is_playing() {
 /// 个人页那一列此刻有多高。底部留空算在它的 padding 里,所以高度会跟着变。
 fn column_height(ui: &MainWindow) -> f32 {
     // 查一次把条件元素逼出来 —— 无头下它们惰性实例化。
-    let _ = present(ui, "ProfilePage::output-strip");
+    let _ = present(ui, "ProfilePage::device-list");
     testing::ElementHandle::find_by_element_id(
         ui,
         "ProfilePage::column",

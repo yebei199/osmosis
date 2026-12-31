@@ -5,6 +5,7 @@
 只转发、不记状态:
 
 - `controls`:系统媒体控件(`docs/adr/0020`)。
+- `device`:这台设备叫什么,给名册用。
 - `downloads`:下载落进公共「音乐」目录(MediaStore)。
 - `updater`:把核对过的 APK 交给系统安装器(#129)。
 

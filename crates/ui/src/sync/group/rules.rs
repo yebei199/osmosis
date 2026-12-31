@@ -1,23 +1,28 @@
 //! 播放组那几句文案与判断(#142)。拿出来是为了不起窗口就能测,也让字体守卫盖得到。
 
-use std::collections::HashMap;
-
 use app_core::{DeviceReportDto, OutputRouteDto, Standing};
 
-/// 没做过声学校准的路由(蓝牙、有线/USB)上的出声设备,组那一行这样标(#137 ⑤ 冻结的合同)。
-pub const UNCALIBRATED: &str = "该路由未校准,不保证同步";
+use crate::SoundPlace;
+
+/// 没做过声学校准的路由(蓝牙、有线/USB)上的出声设备,它那一行这样标(#137 ⑤ 冻结的合同)。
+pub const UNCALIBRATED: &str = "未校准，不保证同步";
 
 /// 界面上写死在 `.slint` 里的组相关文案,在这里各留一份,让字体守卫盖得到。
 ///
-/// 出处:`slint/controls.slint` 的输出设备一行,`slint/app.slint` 的组横幅。
+/// 出处:`slint/devices.slint`,`slint/app.slint` 的组横幅。
 #[cfg(test)]
 pub const SLINT_COPY: &[&str] = &[
-    "输出设备",
-    "本机",
+    "在哪放",
+    "本机（）",
+    "正在出声",
+    "在这里放",
+    "在线",
+    "没有其他设备在线",
+    "点名字换过去，点右边一起放",
+    "一起放",
+    "退出，各放各的",
     "退出",
     "加入",
-    "移出",
-    "加入播放组",
 ];
 
 /// 组横幅那一句。不在组里是空串 —— 空串就是不显示。
@@ -51,46 +56,74 @@ pub fn describe_invite(title: &str) -> String {
     format!("组里正在播放: {title}")
 }
 
-/// 输出设备那一行。不在组里就是本机;在组里列出正在出声的那几台。
-pub fn describe_output(outputs: &[String]) -> String {
-    if outputs.is_empty() {
-        return "输出: 本机".to_owned();
-    }
-    format!("输出: {}", outputs.join("、"))
+/// 一台此刻在线、该出声的设备。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sounding {
+    /// 给人看的名字,本机是「本机」。
+    pub name: String,
+    /// 是不是本机。
+    pub here: bool,
+    /// 它报了故障,出不了声。
+    pub faulty: bool,
 }
 
-/// 组那一行:各台出声设备报上来的故障,以及没校准过的路由。没有要说的就是空串。
+/// 音箱键画成哪一种、写哪几个字。
 ///
-/// `names` 把设备 id 换成名字,本机的 id 换成「本机」。
-pub fn describe_group(
-    outputs: &[String],
-    reports: &HashMap<String, DeviceReportDto>,
-    name: impl Fn(&str) -> String,
-) -> String {
-    let mut parts = Vec::new();
-    for id in outputs {
-        let Some(report) = reports.get(id) else {
-            continue;
-        };
-        if let Some(why) = &report.fault {
-            parts.push(format!("{}: {why}", name(id)));
-        }
-        if outputs.len() > 1
-            && matches!(
-                report.route,
-                Some(
-                    OutputRouteDto::Bluetooth
-                        | OutputRouteDto::Wired
-                )
-            )
-        {
-            parts.push(format!(
-                "{}: {UNCALIBRATED}",
-                name(id)
-            ));
-        }
+/// `reachable`:信令连着。`live`:在线的出声设备,独奏时就是本机自己。`invited`:独奏,而组在播。
+pub fn describe_place(
+    standing: Standing,
+    reachable: bool,
+    invited: bool,
+    live: &[Sounding],
+) -> (SoundPlace, String) {
+    if standing != Standing::Solo && !reachable {
+        return (SoundPlace::Silent, "连不上".to_owned());
     }
-    parts.join(";")
+    if let Some(broken) =
+        live.iter().find(|device| device.faulty)
+    {
+        return (
+            SoundPlace::Silent,
+            format!("{}没声音", broken.name),
+        );
+    }
+    match live {
+        _ if invited => {
+            (SoundPlace::Invited, String::new())
+        }
+        [] => (SoundPlace::Silent, "没有设备".to_owned()),
+        [only] if only.here => {
+            (SoundPlace::Here, String::new())
+        }
+        [only] => {
+            (SoundPlace::Elsewhere, only.name.clone())
+        }
+        several => (
+            SoundPlace::Elsewhere,
+            format!("{} 台", several.len()),
+        ),
+    }
+}
+
+/// 一台出声设备那一行要说的:故障原因(第二项为真),或者同步不作准。没有要说的是 `None`。
+///
+/// `together`:还有别的设备在一起出声。一台独自出声时没有同步可言。
+pub fn describe_note(
+    report: &DeviceReportDto,
+    together: bool,
+) -> Option<(String, bool)> {
+    if let Some(why) = &report.fault {
+        return Some((why.clone(), true));
+    }
+    let uncalibrated = matches!(
+        report.route,
+        Some(
+            OutputRouteDto::Bluetooth
+                | OutputRouteDto::Wired
+        )
+    );
+    (together && uncalibrated)
+        .then(|| (UNCALIBRATED.to_owned(), false))
 }
 
 /// 一条意图没成时那句话:做的是什么、为什么。
@@ -176,62 +209,131 @@ mod tests {
         );
     }
 
-    /// 输出设备那一行列出正在出声的那几台。
+    fn sounding(name: &str, faulty: bool) -> Sounding {
+        Sounding {
+            name: name.to_owned(),
+            here: name == "本机",
+            faulty,
+        }
+    }
+
+    /// 音箱键:只在本机时不写字,在别处写名字,几台写台数,别人在放时只亮一颗点。
     #[test]
-    fn the_output_line_lists_the_sounding_devices() {
-        assert_eq!(describe_output(&[]), "输出: 本机");
+    fn the_key_says_where_the_sound_is() {
+        let here = [sounding("本机", false)];
+        let phone = [sounding("小米13", false)];
+        let both = [here[0].clone(), phone[0].clone()];
+        let place =
+            |standing, invited, live: &[Sounding]| {
+                describe_place(
+                    standing, true, invited, live,
+                )
+            };
+
         assert_eq!(
-            describe_output(&names(&["本机", "pc1"])),
-            "输出: 本机、pc1"
+            place(Standing::Solo, false, &here),
+            (SoundPlace::Here, String::new())
+        );
+        assert_eq!(
+            place(Standing::Solo, true, &here),
+            (SoundPlace::Invited, String::new())
+        );
+        assert_eq!(
+            place(Standing::Remote, false, &phone),
+            (SoundPlace::Elsewhere, "小米13".to_owned())
+        );
+        assert_eq!(
+            place(Standing::Output, false, &both),
+            (SoundPlace::Elsewhere, "2 台".to_owned())
         );
     }
 
-    /// 组那一行只说故障与没校准的路由;一台出声时路由不算问题。
+    /// 该响的没响时键上说的是这件事,不管声音本来该在哪。
     #[test]
-    fn the_group_line_reports_faults_and_uncalibrated_routes()
-     {
-        let reports = HashMap::from([
-            (
-                "pc".to_owned(),
-                DeviceReportDto {
-                    entry_id: Some(1),
-                    fault: Some(
-                        "取不到媒体: 403".to_owned(),
-                    ),
-                    route: Some(OutputRouteDto::Speaker),
-                    volume: None,
-                },
+    fn the_key_turns_to_the_fault_when_something_is_silent()
+    {
+        let broken = [
+            sounding("小米13", false),
+            sounding("本机", true),
+        ];
+        assert_eq!(
+            describe_place(
+                Standing::Output,
+                true,
+                false,
+                &broken
             ),
-            (
-                "phone".to_owned(),
-                DeviceReportDto {
-                    entry_id: Some(1),
-                    fault: None,
-                    route: Some(OutputRouteDto::Bluetooth),
-                    volume: None,
-                },
+            (SoundPlace::Silent, "本机没声音".to_owned())
+        );
+        assert_eq!(
+            describe_place(
+                Standing::Solo,
+                true,
+                true,
+                &broken[1..]
+            )
+            .1,
+            "本机没声音"
+        );
+        assert_eq!(
+            describe_place(
+                Standing::Remote,
+                true,
+                false,
+                &[]
             ),
-        ]);
-        let name = |id: &str| id.to_owned();
+            (SoundPlace::Silent, "没有设备".to_owned())
+        );
+        // 独奏不靠服务端,断着也照放
+        assert_eq!(
+            describe_place(
+                Standing::Solo,
+                false,
+                false,
+                &[sounding("本机", false)]
+            )
+            .0,
+            SoundPlace::Here
+        );
+        assert_eq!(
+            describe_place(
+                Standing::Output,
+                false,
+                false,
+                &[]
+            ),
+            (SoundPlace::Silent, "连不上".to_owned())
+        );
+    }
+
+    /// 设备那一行先说故障;路由没校准只在一起出声时才值得说。
+    #[test]
+    fn a_device_row_reports_faults_before_routes() {
+        let report =
+            |fault: Option<&str>, route| DeviceReportDto {
+                entry_id: Some(1),
+                fault: fault.map(str::to_owned),
+                route: Some(route),
+                volume: None,
+            };
+        let broken = report(
+            Some("取不到媒体: 403"),
+            OutputRouteDto::Bluetooth,
+        );
+        let wireless =
+            report(None, OutputRouteDto::Bluetooth);
+        let speaker = report(None, OutputRouteDto::Speaker);
 
         assert_eq!(
-            describe_group(
-                &names(&["pc", "phone"]),
-                &reports,
-                name
-            ),
-            format!(
-                "pc: 取不到媒体: 403;phone: {UNCALIBRATED}"
-            )
+            describe_note(&broken, true),
+            Some(("取不到媒体: 403".to_owned(), true))
         );
         assert_eq!(
-            describe_group(
-                &names(&["phone"]),
-                &reports,
-                name
-            ),
-            ""
+            describe_note(&wireless, true),
+            Some((UNCALIBRATED.to_owned(), false))
         );
+        assert_eq!(describe_note(&wireless, false), None);
+        assert_eq!(describe_note(&speaker, true), None);
     }
 
     /// 本模块吐出的中文必须在子集字体里。新增文案忘了重跑 `just font-subset` 就红。
@@ -259,8 +361,7 @@ mod tests {
             ));
         }
         copy.push(describe_invite(""));
-        copy.push(describe_output(&[]));
-        copy.push(describe_output(&names(&["a", "b"])));
+        copy.push("没有设备连不上没声音 2 台".to_owned());
         copy.push(UNCALIBRATED.to_owned());
         copy.push(describe_intent_failure("点歌", "x"));
         for what in [

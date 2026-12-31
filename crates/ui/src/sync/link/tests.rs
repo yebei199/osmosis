@@ -53,6 +53,37 @@ fn a_persisted_device_id_outlives_the_process() {
     );
 }
 
+/// 界面上不写进程号;同名的几台才写,不然分不出谁是谁。
+#[test]
+fn the_process_id_shows_only_between_namesakes() {
+    let device = |id: &str, name: &str| DeviceDto {
+        id: id.to_owned(),
+        name: name.to_owned(),
+    };
+    let names = |devices: &[DeviceDto]| {
+        named_for_display(devices)
+            .into_iter()
+            .map(|device| device.name)
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        names(&[
+            device("a", "pc1 #12"),
+            device("b", "小米 13 #7"),
+        ]),
+        ["pc1", "小米 13"]
+    );
+    assert_eq!(
+        names(&[
+            device("a", "pc1 #12"),
+            device("b", "pc1 #34"),
+            device("c", "pc2 #5"),
+        ]),
+        ["pc1 #12", "pc1 #34", "pc2"]
+    );
+}
+
 /// 连接状态文案里的中文必须在子集字体里 —— 与 `music.rs` 那条同一个守卫。
 ///
 /// 覆盖得到的只有**本层写死的那部分**:失败前缀配上 `syncplay` 错误的真实

@@ -719,7 +719,7 @@ fn there_is_nothing_to_join_without_a_group() {
 }
 
 /// 组已存在时独奏的本机按「+」:在组的出声设备上追加,不拿本机播放拼一份新的去覆盖
-/// (#149)。已经在出声的那台再按也不会被移出 —— 独奏时芯片上它不亮,那颗键写的是「加入」。
+/// (#149)。已经在出声的那台再按也不会被移出 —— 独奏时列表里它不亮,那颗键写的是「加入」。
 #[test]
 fn the_plus_key_while_solo_adds_to_the_existing_group() {
     let (ui, deck) = deck_window();
@@ -1305,7 +1305,7 @@ fn a_tap_while_this_device_sounds_goes_to_the_group() {
     assert_eq!(deck.group.intents(), vec!["play 1"]);
 }
 
-/// 暂停或换曲只更新面板，组版本递增且文案不变时保持胶囊。
+/// 暂停或换曲只换状态,不把收起的提示再弹出来。
 #[test]
 fn a_new_playback_version_keeps_the_notice_collapsed() {
     use i_slint_backend_testing::{
@@ -1314,97 +1314,77 @@ fn a_new_playback_version_keeps_the_notice_collapsed() {
     use std::time::Duration;
 
     let (ui, deck) = projection_window();
+    let strip = |ui: &MainWindow| {
+        mock_elapsed_time(Duration::ZERO);
+        ElementHandle::find_by_element_id(
+            ui,
+            "MainWindow::group-strip",
+        )
+        .next()
+        .is_some()
+    };
     let mut group = state(&["pc"], true);
     deck.group.assume(Some(group.clone()));
     deck.group.paint_now(&ui);
-    mock_elapsed_time(Duration::ZERO);
-    let banner = ui.global::<Shell>().get_group_banner();
-    assert!(
-        ElementHandle::find_by_element_id(
-            &ui,
-            "MainWindow::group-strip"
-        )
-        .next()
-        .is_some()
-    );
+    assert!(strip(&ui));
     mock_elapsed_time(Duration::from_millis(4000));
     mock_elapsed_time(Duration::from_millis(200));
-    assert!(
-        ElementHandle::find_by_element_id(
-            &ui,
-            "MainWindow::group-capsule"
-        )
-        .next()
-        .is_some()
-    );
+    assert!(!strip(&ui));
+
     group.version += 1;
     group.now.as_mut().expect("组正在播放").playing = false;
     deck.group.assume(Some(group));
     deck.group.paint_now(&ui);
-    mock_elapsed_time(Duration::ZERO);
     deck.group.push_playback(&ui);
-    assert_eq!(
-        ui.global::<Shell>().get_group_banner(),
-        banner
-    );
-    assert!(
-        ElementHandle::find_by_element_id(
-            &ui,
-            "MainWindow::group-capsule"
-        )
-        .next()
-        .is_some()
-    );
-    assert!(
-        ElementHandle::find_by_element_id(
-            &ui,
-            "MainWindow::group-strip"
-        )
-        .next()
-        .is_none()
-    );
-    ElementHandle::find_by_accessible_label(&ui, "播放组")
-        .next()
-        .expect("胶囊存在")
-        .invoke_accessible_default_action();
-    assert!(
-        ElementHandle::find_by_element_id(
-            &ui,
-            "MainWindow::group-panel"
-        )
-        .next()
-        .is_some()
-    );
-    assert!(
-        ElementHandle::find_by_accessible_label(
-            &ui,
-            "组: 已暂停"
-        )
-        .next()
-        .is_some()
-    );
-    let mut resumed = state(&["pc"], true);
-    resumed.version = 5;
-    deck.group.assume(Some(resumed));
+    assert!(!strip(&ui));
+}
+
+/// 名册与各台的报告落到音箱键和设备那几行上:掉线的不算在响,本机的故障写在本机那一行。
+#[test]
+fn reports_reach_the_key_and_the_rows() {
+    use crate::SoundPlace;
+
+    let (ui, deck) = projection_window();
+    let shell = ui.global::<Shell>();
+    let report =
+        |fault: Option<&str>| app_core::DeviceReportDto {
+            entry_id: Some(12),
+            fault: fault.map(str::to_owned),
+            route: None,
+            volume: Some(0.5),
+        };
+    let phone = app_core::DeviceDto {
+        id: "pc".to_owned(),
+        name: "小米13".to_owned(),
+    };
+    deck.group.assume(Some(state(&["me", "pc"], true)));
     deck.group.paint_now(&ui);
-    mock_elapsed_time(Duration::ZERO);
-    deck.group.push_playback(&ui);
-    assert!(
-        ElementHandle::find_by_element_id(
-            &ui,
-            "MainWindow::group-panel"
-        )
-        .next()
-        .is_some()
+    assert_eq!(shell.get_sound_place(), SoundPlace::Here);
+    assert!(shell.get_local_member());
+
+    deck.group.set_names(&[phone]);
+    deck.group.paint_now(&ui);
+    assert_eq!(
+        shell.get_sound_place(),
+        SoundPlace::Elsewhere
     );
-    assert!(
-        ElementHandle::find_by_accessible_label(
-            &ui,
-            "组: 正在播放 歌 x"
-        )
-        .next()
-        .is_some()
-    );
+    assert_eq!(shell.get_sound_label(), "2 台");
+
+    deck.group.report(report(Some("声卡打不开")));
+    deck.group.paint_now(&ui);
+    assert_eq!(shell.get_sound_place(), SoundPlace::Silent);
+    assert_eq!(shell.get_sound_label(), "本机没声音");
+    assert_eq!(shell.get_local_note(), "声卡打不开");
+    assert!(shell.get_local_faulty());
+
+    // 退回独奏,故障还在:独奏时一样看得见
+    deck.group.assume(None);
+    deck.group.paint_now(&ui);
+    assert_eq!(shell.get_sound_label(), "本机没声音");
+    deck.group.report(report(None));
+    deck.group.paint_now(&ui);
+    assert_eq!(shell.get_sound_place(), SoundPlace::Here);
+    assert_eq!(shell.get_local_note(), "");
 }
 
 /// 组里屏蔽一首不在放的歌:本机那份执行副本一首都不删,条目号与歌仍逐位对得上。

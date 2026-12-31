@@ -227,7 +227,7 @@ source_stopped() {
  echo "源输出流未关闭" >&2; return 1
 }
 profile
-act "$(labelled "OutputChip::touch" "输出到 本机")"
+act "$(labelled "OutputRow::pick" "输出到 本机")"
 if [ "$MODE" = idle ]; then
  snapshot=$(sql "SELECT q.id || '|' || e.revision || '|' || e.entry_id FROM play_queues q
  JOIN play_queue_entries e ON e.queue_id=q.id WHERE q.account_id=$ACCOUNT_ID ORDER BY q.id DESC,e.revision DESC LIMIT 1;")
@@ -267,7 +267,7 @@ fi
 
 # 点击前再抓当前曲目与进度,不用开始电台时的旧快照。
 profile
-output_handle=$(labelled "OutputChip::touch" "输出到 pc1")
+output_handle=$(labelled "OutputRow::pick" "输出到 pc1")
 if [ "$MODE" != idle ]; then
  fresh_progress
  title=$(sql "SELECT title FROM play_queue_entries WHERE queue_id=$queue AND revision=$revision AND entry_id=$entry;")
@@ -285,7 +285,7 @@ if [ "$MODE" = idle ]; then
  source_stopped
  # 重启后名册异步到达,在空闲前提建立后取实际输出控件。
  for _ in $(seq 1 30); do
-  output_handle=$(labelled "OutputChip::touch" "输出到 pc1")
+  output_handle=$(labelled "OutputRow::pick" "输出到 pc1")
   [ -n "$output_handle" ] && break
   sleep 1
  done
